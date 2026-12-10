@@ -1,1 +1,359 @@
-"""OpenAPI 3.x loader, $ref dereferencer, and schema payload generator."""
+"""OpenAPI 3.x loader, local $ref dereferencer, path matcher, and payload generator."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from falsifyrest.substrate.models import Operation
+
+_HTTP_METHODS = ("get", "post", "put", "patch", "delete")
+_PATH_PARAM_RE = re.compile(r"\{([^}]+)\}")
+
+
+def _resolve_pointer(doc: dict[str, Any], ref: str) -> Any:
+    if not ref.startswith("#/"):
+        return {}
+    current: Any = doc
+    for part in ref[2:].split("/"):
+        key = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, dict) and key in current:
+            current = current[key]
+        else:
+            return {}
+    return current
+
+
+def deref(doc: dict[str, Any], node: Any, *, _seen: frozenset[str] = frozenset(), _depth: int = 0) -> Any:
+    """Resolve local JSON pointer ``$ref`` and merge ``allOf`` schemas safely."""
+    if _depth > 20:
+        return {}
+    if isinstance(node, list):
+        return [deref(doc, item, _seen=_seen, _depth=_depth + 1) for item in node]
+    if not isinstance(node, dict):
+        return node
+
+    if "$ref" in node and isinstance(node["$ref"], str):
+        ref = node["$ref"]
+        if ref in _seen:
+            return {}
+        target = _resolve_pointer(doc, ref)
+        resolved = deref(doc, target, _seen=_seen | {ref}, _depth=_depth + 1)
+        if isinstance(resolved, dict):
+            siblings = {k: deref(doc, v, _seen=_seen, _depth=_depth + 1) for k, v in node.items() if k != "$ref"}
+            return {**resolved, **siblings}
+        return resolved
+
+    out = {k: deref(doc, v, _seen=_seen, _depth=_depth + 1) for k, v in node.items()}
+
+    if "allOf" in out and isinstance(out["allOf"], list):
+        merged: dict[str, Any] = {}
+        merged_props: dict[str, Any] = {}
+        merged_req: list[str] = []
+        for sub in out["allOf"]:
+            if not isinstance(sub, dict):
+                continue
+            for k, v in sub.items():
+                if k == "properties" and isinstance(v, dict):
+                    merged_props.update(v)
+                elif k == "required" and isinstance(v, list):
+                    for req in v:
+                        if req not in merged_req:
+                            merged_req.append(req)
+                else:
+                    merged[k] = v
+        for k, v in out.items():
+            if k == "allOf":
+                continue
+            if k == "properties" and isinstance(v, dict):
+                merged_props.update(v)
+            elif k == "required" and isinstance(v, list):
+                for req in v:
+                    if req not in merged_req:
+                        merged_req.append(req)
+            else:
+                merged[k] = v
+        if merged_props:
+            merged["properties"] = merged_props
+            merged.setdefault("type", "object")
+        if merged_req:
+            merged["required"] = merged_req
+        return merged
+
+    return out
+
+
+def _effective_requires_auth(doc: dict[str, Any], op_raw: dict[str, Any]) -> bool | None:
+    """Interpret OpenAPI 3.x security requirements strictly.
+
+    - ``True``: non-empty security list with no ``{}`` optional-auth entry.
+    - ``False``: explicit ``[]`` or contains ``{}`` (anonymous explicitly allowed).
+    - ``None``: neither operation nor root declares ``security``.
+    """
+    if "security" in op_raw:
+        sec = op_raw["security"]
+    elif "security" in doc:
+        sec = doc["security"]
+    else:
+        return None
+    if not isinstance(sec, list):
+        return None
+    if len(sec) == 0:
+        return False
+    if any(isinstance(entry, dict) and len(entry) == 0 for entry in sec):
+        return False
+    return True
+
+
+def _extract_json_schema(doc: dict[str, Any], container: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(container, dict):
+        return None
+    resolved = deref(doc, container)
+    content = resolved.get("content")
+    if not isinstance(content, dict):
+        return None
+    for media_type, media_obj in content.items():
+        if "json" in media_type.lower() and isinstance(media_obj, dict) and "schema" in media_obj:
+            schema = deref(doc, media_obj["schema"])
+            return schema if isinstance(schema, dict) else None
+    return None
+
+
+def _extract_2xx_response_schema(doc: dict[str, Any], op_raw: dict[str, Any]) -> dict[str, Any] | None:
+    responses = op_raw.get("responses")
+    if not isinstance(responses, dict):
+        return None
+    for code in ("200", "201", "202", "2xx"):
+        if code in responses:
+            schema = _extract_json_schema(doc, responses[code])
+            if schema is not None:
+                return schema
+    for code, resp_obj in responses.items():
+        if str(code).startswith("2"):
+            schema = _extract_json_schema(doc, resp_obj)
+            if schema is not None:
+                return schema
+    return None
+
+
+def _compile_path_regex(template: str) -> tuple[re.Pattern[str], int]:
+    """Compile an OpenAPI path template to a regex and specificity score (static segments count)."""
+    parts = [p for p in template.strip("/").split("/") if p]
+    static_count = 0
+    regex_parts: list[str] = []
+    for part in parts:
+        if _PATH_PARAM_RE.fullmatch(part):
+            regex_parts.append(r"[^/]+")
+        elif "{" in part and "}" in part:
+            escaped = _PATH_PARAM_RE.sub(r"[^/]+", re.escape(part).replace(r"\{", "{").replace(r"\}", "}"))
+            regex_parts.append(escaped)
+        else:
+            static_count += 1
+            regex_parts.append(re.escape(part))
+    pattern = re.compile("^/" + "/".join(regex_parts) + "/?$") if regex_parts else re.compile("^/?$")
+    return pattern, static_count
+
+
+class OpenAPISpec:
+    """Parsed OpenAPI 3.x document with operation lookup and payload synthesis."""
+
+    def __init__(self, raw: dict[str, Any]) -> None:
+        version = str(raw.get("openapi", ""))
+        if not version.startswith("3."):
+            raise ValueError(f"OpenAPI 3.x document required, got openapi={version!r}")
+        self.raw = raw
+        self.operations: list[Operation] = []
+        self._by_key: dict[str, Operation] = {}
+        self._matchers: list[tuple[str, re.Pattern[str], int, int, Operation]] = []
+        self._parse_operations()
+
+    def _parse_operations(self) -> None:
+        paths = self.raw.get("paths")
+        if not isinstance(paths, dict):
+            return
+        for path, path_item in paths.items():
+            if not isinstance(path_item, dict):
+                continue
+            resolved_path_item = deref(self.raw, path_item)
+            path_level_params = resolved_path_item.get("parameters") or []
+            for method in _HTTP_METHODS:
+                op_raw = resolved_path_item.get(method)
+                if not isinstance(op_raw, dict):
+                    continue
+                op_params = [*path_level_params, *(op_raw.get("parameters") or [])]
+                resolved_params = [deref(self.raw, p) for p in op_params if isinstance(p, dict)]
+                query_params = tuple(
+                    p for p in resolved_params if isinstance(p, dict) and p.get("in") == "query" and p.get("name")
+                )
+                path_params = tuple(_PATH_PARAM_RE.findall(path))
+                req_schema = _extract_json_schema(self.raw, op_raw.get("requestBody"))
+                resp_schema = _extract_2xx_response_schema(self.raw, op_raw)
+                op = Operation(
+                    method=method.upper(),
+                    path=path,
+                    operation_id=op_raw.get("operationId"),
+                    summary=str(op_raw.get("summary") or op_raw.get("description") or ""),
+                    requires_auth=_effective_requires_auth(self.raw, op_raw),
+                    path_params=path_params,
+                    query_params=query_params,
+                    request_schema=req_schema,
+                    response_schema=resp_schema,
+                    raw=op_raw,
+                )
+                self.operations.append(op)
+                self._by_key[op.key] = op
+                regex, static_count = _compile_path_regex(path)
+                self._matchers.append((op.method, regex, static_count, len(path_params), op))
+        # Most specific first: more static segments, fewer path parameters.
+        self._matchers.sort(key=lambda item: (-item[2], item[3], item[4].path))
+
+    def get(self, method: str, path: str) -> Operation | None:
+        return self._by_key.get(f"{method.upper()} {path}")
+
+    def operations_by_method(self, method: str) -> list[Operation]:
+        target = method.upper()
+        return [op for op in self.operations if op.method == target]
+
+    def match_path(self, method: str, concrete_path: str) -> Operation | None:
+        clean_path = concrete_path.split("?", 1)[0]
+        target = method.upper()
+        exact = self._by_key.get(f"{target} {clean_path}")
+        if exact is not None:
+            return exact
+        for op_method, regex, _static, _params, op in self._matchers:
+            if op_method == target and regex.match(clean_path):
+                return op
+        return None
+
+    def extract_path_params(self, template: str, concrete_path: str) -> dict[str, str]:
+        """Extract parameter values from ``concrete_path`` matching ``template``."""
+        t_parts = [p for p in template.strip("/").split("/") if p]
+        c_parts = [p for p in concrete_path.split("?", 1)[0].strip("/").split("/") if p]
+        if len(t_parts) != len(c_parts):
+            return {}
+        extracted: dict[str, str] = {}
+        for t_seg, c_seg in zip(t_parts, c_parts, strict=True):
+            m = _PATH_PARAM_RE.fullmatch(t_seg)
+            if m:
+                extracted[m.group(1)] = c_seg
+            elif t_seg != c_seg:
+                return {}
+        return extracted
+
+
+def load_openapi(source: str | Path | dict[str, Any]) -> OpenAPISpec:
+    """Load an OpenAPI 3.x spec from a JSON/YAML file path or raw dict."""
+    if isinstance(source, dict):
+        return OpenAPISpec(source)
+    path = Path(source)
+    if not path.is_file():
+        raise FileNotFoundError(f"OpenAPI spec file not found: {path}")
+    text = path.read_text(encoding="utf-8")
+    if path.suffix.lower() == ".json":
+        doc = json.loads(text)
+    else:
+        doc = yaml.safe_load(text)
+    if not isinstance(doc, dict):
+        raise ValueError(f"OpenAPI spec must decode to a JSON/YAML object: {path}")
+    return OpenAPISpec(doc)
+
+
+def generate_payload(
+    schema: dict[str, Any] | None,
+    *,
+    overrides: dict[str, Any] | None = None,
+    seed: str = "sample",
+    _depth: int = 0,
+) -> Any:
+    """Deterministically synthesize a schema-valid JSON value from a dereferenced OpenAPI schema."""
+    if schema is None or _depth > 8:
+        return {}
+    if not isinstance(schema, dict):
+        return None
+
+    for union_key in ("oneOf", "anyOf"):
+        variants = schema.get(union_key)
+        if isinstance(variants, list) and variants:
+            non_null = [v for v in variants if isinstance(v, dict) and v.get("type") != "null"]
+            chosen = non_null[0] if non_null else variants[0]
+            return generate_payload(chosen, overrides=overrides, seed=seed, _depth=_depth + 1)
+
+    if "default" in schema and not overrides:
+        return schema["default"]
+    if "example" in schema and not overrides:
+        return schema["example"]
+    if "enum" in schema and isinstance(schema["enum"], list) and schema["enum"]:
+        return schema["enum"][0]
+
+    schema_type = schema.get("type")
+    if isinstance(schema_type, list):
+        non_null = [t for t in schema_type if t != "null"]
+        schema_type = non_null[0] if non_null else "string"
+    if schema_type is None and "properties" in schema:
+        schema_type = "object"
+    if schema_type is None and "items" in schema:
+        schema_type = "array"
+
+    if schema_type == "object":
+        props = schema.get("properties")
+        if not isinstance(props, dict):
+            return dict(overrides) if overrides else {}
+        required = set(schema.get("required") or [])
+        result: dict[str, Any] = {}
+        for prop_name, prop_schema in props.items():
+            if isinstance(prop_schema, dict) and prop_schema.get("readOnly"):
+                continue
+            if overrides and prop_name in overrides:
+                result[prop_name] = overrides[prop_name]
+            elif prop_name in required or len(props) <= 8:
+                result[prop_name] = generate_payload(
+                    prop_schema if isinstance(prop_schema, dict) else {},
+                    seed=f"{seed}_{prop_name}",
+                    _depth=_depth + 1,
+                )
+        if overrides:
+            for k, v in overrides.items():
+                result.setdefault(k, v)
+        return result
+
+    if schema_type == "array":
+        items = schema.get("items")
+        item_val = generate_payload(items if isinstance(items, dict) else {}, seed=seed, _depth=_depth + 1)
+        return [item_val] if item_val is not None else []
+
+    if schema_type == "integer":
+        minimum = schema.get("minimum")
+        return int(minimum) if isinstance(minimum, (int, float)) else 1
+
+    if schema_type == "number":
+        minimum = schema.get("minimum")
+        return float(minimum) if isinstance(minimum, (int, float)) else 1.0
+
+    if schema_type == "boolean":
+        return True
+
+    # Default: string with format awareness
+    fmt = str(schema.get("format", "")).lower()
+    if fmt == "email":
+        return f"{seed}@example.test"
+    if fmt == "uuid":
+        return "00000000-0000-4000-8000-000000000001"
+    if fmt == "date-time":
+        return "2026-01-01T00:00:00Z"
+    if fmt == "date":
+        return "2026-01-01"
+    if fmt in ("uri", "url"):
+        return f"https://example.test/{seed}"
+    if fmt == "password":
+        return "TestPass!2026"
+    min_len = int(schema.get("minLength", 0) or 0)
+    value = f"{seed}-val"
+    if len(value) < min_len:
+        value = value + ("x" * (min_len - len(value)))
+    max_len = schema.get("maxLength")
+    if isinstance(max_len, int) and max_len > 0:
+        value = value[:max_len]
+    return value

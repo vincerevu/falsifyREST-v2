@@ -1,1 +1,171 @@
-"""Authenticated HTTP transport wrapper with safety gates and observation ledger."""
+"""Authenticated HTTP transport wrapper with safety gates, budget, and ledger."""
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+
+from falsifyrest.substrate.budget import Deadline, RequestBudget
+from falsifyrest.substrate.models import Actor, Observation, Probe
+from falsifyrest.substrate.openapi import OpenAPISpec
+
+
+class ProtectedOperationError(ValueError):
+    """Raised when a probe attempts to invoke a protected operation (e.g. logout)."""
+
+
+class HTTPClient:
+    """Single HTTP dispatch point for the entire scanner.
+
+    Every request goes through:
+      1. Deadline check
+      2. Protected-operation safety gate
+      3. Budget consumption
+      4. Actor authentication injection
+      5. Recording an ``Observation`` into ``self.ledger``
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        actors: list[Actor],
+        budget: RequestBudget,
+        deadline: Deadline | None = None,
+        openapi: OpenAPISpec | None = None,
+        is_protected: Callable[[str, str], bool] | None = None,
+        transport: httpx.BaseTransport | None = None,
+        default_timeout: float = 10.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.actors: dict[str, Actor] = {actor.name: actor for actor in actors}
+        self.actors.setdefault("anonymous", Actor(name="anonymous", role="anonymous", anonymous=True))
+        self.budget = budget
+        self.deadline = deadline or Deadline()
+        self.openapi = openapi
+        self._is_protected = is_protected
+        self.default_timeout = default_timeout
+        self.ledger: list[Observation] = []
+        self._client = httpx.Client(
+            base_url=self.base_url,
+            transport=transport,
+            follow_redirects=False,
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> HTTPClient:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+    def _apply_auth(
+        self,
+        actor: Actor,
+        headers: dict[str, str],
+        query: dict[str, Any],
+    ) -> None:
+        if actor.anonymous or actor.auth is None or actor.auth.type == "none":
+            return
+        secret = actor.auth.resolve_secret()
+        if not secret:
+            raise ValueError(
+                f"Missing credential for actor {actor.name!r} "
+                f"(env={actor.auth.env!r}, type={actor.auth.type!r})"
+            )
+        auth_type = actor.auth.type.lower()
+        if auth_type == "bearer":
+            headers.setdefault(actor.auth.header, f"{actor.auth.prefix}{secret}")
+        elif auth_type == "header":
+            headers.setdefault(actor.auth.header, secret)
+        elif auth_type == "cookie":
+            if not actor.auth.cookie:
+                raise ValueError(f"Actor {actor.name!r} uses cookie auth without cookie name")
+            existing = headers.get("Cookie", "")
+            pair = f"{actor.auth.cookie}={secret}"
+            headers["Cookie"] = f"{existing}; {pair}" if existing else pair
+        elif auth_type == "query":
+            if not actor.auth.query:
+                raise ValueError(f"Actor {actor.name!r} uses query auth without query param name")
+            query.setdefault(actor.auth.query, secret)
+        else:
+            raise ValueError(f"Unsupported auth type {actor.auth.type!r} for actor {actor.name!r}")
+
+    def send(self, probe: Probe) -> Observation:
+        """Execute one Probe, enforce safety & budget, record and return its Observation."""
+        self.deadline.check()
+
+        actor = self.actors.get(probe.actor)
+        if actor is None:
+            raise KeyError(f"Unknown actor: {probe.actor!r}")
+
+        method = probe.method.upper()
+        matched_op = self.openapi.match_path(method, probe.path) if self.openapi else None
+        op_key = matched_op.key if matched_op is not None else f"{method} {probe.path.split('?', 1)[0]}"
+
+        if self._is_protected is not None:
+            if self._is_protected(method, probe.path) or (
+                matched_op is not None and self._is_protected(method, matched_op.path)
+            ):
+                raise ProtectedOperationError(f"Blocked protected operation: {op_key}")
+
+        self.budget.consume(1)
+
+        headers = dict(probe.headers)
+        query = dict(probe.query)
+        self._apply_auth(actor, headers, query)
+
+        started = time.monotonic()
+        try:
+            response = self._client.request(
+                method=method,
+                url=probe.path,
+                params=query or None,
+                headers=headers or None,
+                json=probe.body if probe.body is not None else None,
+                timeout=self.deadline.http_timeout(self.default_timeout),
+            )
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            body_text = response.text
+            content_type = response.headers.get("content-type", "")
+            body_json = _try_decode_json(body_text, content_type)
+            obs = Observation(
+                probe=probe,
+                status_code=response.status_code,
+                headers={k.lower(): v for k, v in response.headers.items()},
+                body_text=body_text,
+                body_json=body_json,
+                content_type=content_type,
+                elapsed_ms=round(elapsed_ms, 2),
+                operation_key=op_key,
+            )
+        except Exception as exc:
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            obs = Observation(
+                probe=probe,
+                status_code=None,
+                elapsed_ms=round(elapsed_ms, 2),
+                error=f"{type(exc).__name__}: {exc}",
+                operation_key=op_key,
+            )
+
+        self.ledger.append(obs)
+        return obs
+
+
+def _try_decode_json(body_text: str, content_type: str) -> Any:
+    stripped = body_text.strip()
+    if not stripped:
+        return None
+    looks_json = "json" in content_type.lower() or stripped[0] in "{["
+    if not looks_json:
+        return None
+    try:
+        return json.loads(stripped)
+    except (ValueError, TypeError):
+        return None
