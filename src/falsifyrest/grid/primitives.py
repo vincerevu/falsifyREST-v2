@@ -1,1 +1,518 @@
-"""Cell execution primitives dispatching through engine.experiment."""
+"""Cell execution primitives dispatching every 4-axis cell through engine.experiment."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from falsifyrest.engine.experiment import ExperimentRunner
+from falsifyrest.engine.fixtures import FixtureManager
+from falsifyrest.engine.observer import EffectObserver
+from falsifyrest.grid.axes import (
+    Action,
+    ActorSlot,
+    Cell,
+    CellOutcome,
+    Channel,
+    DeclaredChannel,
+    LifecycleGrantPair,
+    StateChange,
+)
+from falsifyrest.grounding.identity import IdentityBinder
+from falsifyrest.priors.naming import HIGH_PRIVILEGE_ROLE_WORDS, LOW_PRIVILEGE_ROLE_WORDS, NamePriors
+from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
+from falsifyrest.substrate.models import Actor, Anchor, Probe, Resource, ScopeEvidenceSource
+from falsifyrest.substrate.openapi import OpenAPISpec
+
+
+@dataclass(frozen=True)
+class CellMeasurement:
+    """Measured outcome of running one grid Cell."""
+
+    cell: Cell
+    actor: str
+    outcome: CellOutcome
+    anchor: Anchor | None = None
+    statuses: tuple[int, ...] = ()
+    detail: str = ""
+
+
+def _role_rank(role: str) -> int:
+    low = role.lower()
+    if any(w in low for w in HIGH_PRIVILEGE_ROLE_WORDS):
+        return 3
+    if any(w in low for w in LOW_PRIVILEGE_ROLE_WORDS):
+        return 1
+    return 2
+
+
+def resolve_actor_slots(
+    *,
+    owner: Actor,
+    tester: Actor,
+    actors: dict[str, Actor],
+) -> dict[ActorSlot, str]:
+    """Bind each abstract ``ActorSlot`` to a concrete configured actor name when available."""
+    slots: dict[ActorSlot, str] = {
+        ActorSlot.TESTER: tester.name,
+        ActorSlot.ANONYMOUS: "anonymous",
+    }
+    tester_rank = _role_rank(tester.role)
+    for name, candidate in actors.items():
+        if candidate.anonymous or name in (owner.name, tester.name):
+            continue
+        same_tenant = owner.tenant is not None and candidate.tenant == owner.tenant
+        diff_tenant = owner.tenant is not None and candidate.tenant is not None and candidate.tenant != owner.tenant
+        if diff_tenant and ActorSlot.OUTSIDER not in slots:
+            slots[ActorSlot.OUTSIDER] = name
+        elif same_tenant:
+            cand_rank = _role_rank(candidate.role)
+            if cand_rank < tester_rank and ActorSlot.LOWER_ROLE not in slots:
+                slots[ActorSlot.LOWER_ROLE] = name
+            elif cand_rank == tester_rank and ActorSlot.PEER not in slots:
+                slots[ActorSlot.PEER] = name
+    return slots
+
+
+class CellExecutor:
+    """Executes any 4-axis grid Cell using the unified ExperimentRunner and FixtureManager."""
+
+    def __init__(
+        self,
+        *,
+        client: HTTPClient,
+        openapi: OpenAPISpec,
+        runner: ExperimentRunner,
+        fixtures: FixtureManager,
+        identity: IdentityBinder,
+        priors: NamePriors | None = None,
+        observer: EffectObserver | None = None,
+        disposable: bool = False,
+    ) -> None:
+        self.client = client
+        self.openapi = openapi
+        self.runner = runner
+        self.fixtures = fixtures
+        self.identity = identity
+        self.priors = priors or NamePriors(enabled=True)
+        self.observer = observer or EffectObserver()
+        self.disposable = disposable
+        self._seq = 0
+
+    def _next_id(self, label: str) -> str:
+        self._seq += 1
+        return f"cell:{label}:{self._seq}"
+
+    def execute(
+        self,
+        cell: Cell,
+        *,
+        resource: Resource,
+        actor_name: str,
+        declared_channels: dict[str, DeclaredChannel] | None = None,
+        lifecycle_pair: LifecycleGrantPair | None = None,
+    ) -> CellMeasurement:
+        if cell.state == StateChange.MEMBERSHIP_REVOKED:
+            return self._execute_lifecycle_revoke(cell, resource=resource, actor_name=actor_name, pair=lifecycle_pair)
+
+        if cell.state in (StateChange.ACCESS_FIELD_RESTRICT, StateChange.ACCESS_FIELD_OPEN):
+            return self._execute_access_field_state(cell, resource=resource, actor_name=actor_name)
+
+        if cell.action == Action.WRITE:
+            return self._execute_write(cell, resource=resource, actor_name=actor_name)
+
+        if cell.action == Action.DELETE:
+            return self._execute_delete(cell, resource=resource, actor_name=actor_name)
+
+        return self._execute_read_channel(
+            cell,
+            resource=resource,
+            actor_name=actor_name,
+            declared_channels=declared_channels or {},
+        )
+
+    def _execute_read_channel(
+        self,
+        cell: Cell,
+        *,
+        resource: Resource,
+        actor_name: str,
+        declared_channels: dict[str, DeclaredChannel],
+    ) -> CellMeasurement:
+        path: str | None = None
+        query: dict[str, Any] | None = None
+        is_listing_channel = False
+
+        if cell.channel == Channel.BY_ID.value:
+            path = resource.item_path
+        elif cell.channel == Channel.LISTING.value:
+            path = resource.collection_path
+            is_listing_channel = True
+        elif cell.channel == Channel.OWNER_FILTER.value:
+            if resource.collection_path:
+                param = self._find_owner_query_param(resource.collection_path)
+                owner_id = self.identity.verify(resource.owner)
+                if param and owner_id:
+                    path = resource.collection_path
+                    query = {param: owner_id.principal}
+                    is_listing_channel = True
+        elif cell.channel == Channel.PARENT_EMBED.value:
+            path = resource.parent_path
+        elif cell.channel == Channel.INCLUDE.value:
+            if resource.parent_path:
+                inc_param = self._find_include_query_param(resource.parent_path)
+                child_seg = resource.operation_path.strip("/").split("/")[-2] if "/" in resource.operation_path else ""
+                if inc_param and child_seg:
+                    path = resource.parent_path
+                    query = {inc_param: child_seg}
+        elif cell.channel in declared_channels:
+            decl = declared_channels[cell.channel]
+            path = self._fill_declared_path(decl.path_template, resource)
+            query = dict(decl.query) if decl.query else None
+
+        if not path:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="CHANNEL_UNAVAILABLE")
+
+        outcome = self.runner.run_read(
+            resource=resource,
+            tester=actor_name,
+            path=path,
+            query=query,
+            repetitions=2,
+            tag=f"cell:{cell.channel}:{cell.actor_slot.value}",
+        )
+        matched_op = self.openapi.match_path("GET", path)
+        op_key = matched_op.key if matched_op else f"GET {path}"
+
+        if outcome.reproduced_effect:
+            return CellMeasurement(
+                cell=cell,
+                actor=actor_name,
+                outcome=CellOutcome.SHOWN,
+                statuses=outcome.treatment_statuses,
+                detail=f"SHOWN_VIA_{cell.channel}",
+            )
+
+        if outcome.reproduced_denial:
+            refusal_statuses = tuple(o.status_code for o in outcome.treatment_observations if o.status_code is not None)
+            anchor = Anchor(
+                kind="SERVER_REFUSAL",
+                source=ScopeEvidenceSource.SERVER_REFUSAL,
+                operation=op_key,
+                actor=actor_name,
+                statuses=refusal_statuses,
+                detail=f"Denied repeatedly on {cell.channel}",
+            )
+            return CellMeasurement(
+                cell=cell,
+                actor=actor_name,
+                outcome=CellOutcome.WITHHELD,
+                anchor=anchor,
+                statuses=refusal_statuses,
+                detail="DENIED_REPRODUCED",
+            )
+
+        # Listing omission: owner's listing showed the resource (control_ok=True),
+        # while tester received valid 2xx responses that omit the resource.
+        if (
+            is_listing_channel
+            and outcome.control_ok
+            and outcome.treatment_observations
+            and all(o.is_2xx and not o.is_html for o in outcome.treatment_observations)
+            and all(not eff.has_effect for eff in outcome.treatment_effects)
+        ):
+            anchor = Anchor(
+                kind="LISTING_EXCLUSION",
+                source=ScopeEvidenceSource.LISTING_EXCLUSION,
+                operation=op_key,
+                actor=actor_name,
+                statuses=outcome.treatment_statuses,
+                detail=f"Owner listing includes {resource.resource_id}, {actor_name} listing omits it",
+            )
+            return CellMeasurement(
+                cell=cell,
+                actor=actor_name,
+                outcome=CellOutcome.WITHHELD,
+                anchor=anchor,
+                statuses=outcome.treatment_statuses,
+                detail="LISTING_OMITTED",
+            )
+
+        return CellMeasurement(
+            cell=cell,
+            actor=actor_name,
+            outcome=CellOutcome.UNAVAILABLE,
+            statuses=outcome.treatment_statuses,
+            detail=outcome.reason or outcome.status,
+        )
+
+    def _execute_write(self, cell: Cell, *, resource: Resource, actor_name: str) -> CellMeasurement:
+        if not resource.collection_path or not self.disposable:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="WRITE_UNAVAILABLE")
+
+        method, changes = self._pick_write_mutation(resource)
+        if not method or not changes:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="NO_WRITABLE_FIELD")
+
+        outcome = self.runner.run_write(
+            owner=resource.owner,
+            tester=actor_name,
+            collection_path=resource.collection_path,
+            changes=changes,
+            method=method,
+            repetitions=2,
+            disposable=self.disposable,
+            tag=f"cell:WRITE:{cell.actor_slot.value}",
+        )
+        op_key = f"{method} {resource.operation_path}"
+        if outcome.reproduced_effect:
+            return CellMeasurement(cell, actor_name, CellOutcome.SHOWN, statuses=outcome.treatment_statuses, detail="WRITE_REPRODUCED")
+        if outcome.reproduced_denial:
+            anchor = Anchor(
+                kind="SERVER_REFUSAL",
+                source=ScopeEvidenceSource.SERVER_REFUSAL,
+                operation=op_key,
+                actor=actor_name,
+                statuses=outcome.treatment_statuses,
+                detail="Write denied repeatedly",
+            )
+            return CellMeasurement(cell, actor_name, CellOutcome.WITHHELD, anchor=anchor, statuses=outcome.treatment_statuses, detail="WRITE_DENIED")
+        return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
+
+    def _execute_delete(self, cell: Cell, *, resource: Resource, actor_name: str) -> CellMeasurement:
+        if not resource.collection_path or not self.disposable:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="DELETE_UNAVAILABLE")
+
+        outcome = self.runner.run_delete(
+            owner=resource.owner,
+            tester=actor_name,
+            collection_path=resource.collection_path,
+            repetitions=2,
+            disposable=self.disposable,
+            tag=f"cell:DELETE:{cell.actor_slot.value}",
+        )
+        op_key = f"DELETE {resource.operation_path}"
+        if outcome.reproduced_effect:
+            return CellMeasurement(cell, actor_name, CellOutcome.SHOWN, statuses=outcome.treatment_statuses, detail="DELETE_REPRODUCED")
+        if outcome.reproduced_denial:
+            anchor = Anchor(
+                kind="SERVER_REFUSAL",
+                source=ScopeEvidenceSource.SERVER_REFUSAL,
+                operation=op_key,
+                actor=actor_name,
+                statuses=outcome.treatment_statuses,
+                detail="Delete denied repeatedly",
+            )
+            return CellMeasurement(cell, actor_name, CellOutcome.WITHHELD, anchor=anchor, statuses=outcome.treatment_statuses, detail="DELETE_DENIED")
+        return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
+
+    def _execute_access_field_state(self, cell: Cell, *, resource: Resource, actor_name: str) -> CellMeasurement:
+        """P1 state cell: create fresh object, compare actor reachability between OPEN and RESTRICTED."""
+        if not self.disposable or not resource.collection_path:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="STATE_UNAVAILABLE")
+        field_plan = self._find_access_field_plan(resource)
+        if field_plan is None:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="NO_ACCESS_FIELD_IN_SCHEMA")
+        field_name, open_val, restricted_val = field_plan
+
+        first_val, second_val = (
+            (open_val, restricted_val)
+            if cell.state == StateChange.ACCESS_FIELD_RESTRICT
+            else (restricted_val, open_val)
+        )
+        if not self.client.budget.can_afford(8):
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="BUDGET_INSUFFICIENT")
+
+        with self.fixtures.managed_fixture(
+            owner=resource.owner,
+            collection_path=resource.collection_path,
+            overrides={field_name: first_val},
+        ) as fx:
+            if fx is None:
+                return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="STATE_FIXTURE_FAILED")
+            first_out = self.runner.run_read(resource=fx.resource, tester=actor_name, repetitions=2, tag="cell:state_1")
+            mut = self.fixtures.mutate_fixture(fx, actor=resource.owner, changes={field_name: second_val}, tag="cell:state_toggle")
+            if mut is None or not mut.is_2xx:
+                return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="STATE_MUTATION_FAILED")
+            second_out = self.runner.run_read(resource=fx.resource, tester=actor_name, repetitions=2, tag="cell:state_2")
+
+        open_out, rest_out = (
+            (first_out, second_out)
+            if cell.state == StateChange.ACCESS_FIELD_RESTRICT
+            else (second_out, first_out)
+        )
+        if open_out.reproduced_effect and rest_out.reproduced_denial:
+            anchor = Anchor(
+                kind="SERVER_REFUSAL",
+                source=ScopeEvidenceSource.STATE_RESTRICTION,
+                operation=f"GET {resource.operation_path}",
+                actor=actor_name,
+                statuses=rest_out.treatment_statuses,
+                detail=f"Field {field_name!r} restricts access ({open_val!r} -> {restricted_val!r})",
+            )
+            return CellMeasurement(cell, actor_name, CellOutcome.FOLLOWS_STATE, anchor=anchor, statuses=rest_out.treatment_statuses, detail=f"FOLLOWS_{field_name}")
+        if open_out.reproduced_effect and rest_out.reproduced_effect:
+            return CellMeasurement(cell, actor_name, CellOutcome.IGNORES_STATE, statuses=rest_out.treatment_statuses, detail=f"IGNORES_{field_name}")
+        if open_out.reproduced_denial and rest_out.reproduced_denial:
+            return CellMeasurement(cell, actor_name, CellOutcome.WITHHELD, statuses=rest_out.treatment_statuses, detail="WITHHELD_BOTH_STATES")
+        return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="STATE_INCONCLUSIVE")
+
+    def _execute_lifecycle_revoke(
+        self,
+        cell: Cell,
+        *,
+        resource: Resource,
+        actor_name: str,
+        pair: LifecycleGrantPair | None,
+    ) -> CellMeasurement:
+        """C4 lifecycle cell: create -> grant -> control(2x) -> revoke -> retry(2x) -> cleanup."""
+        if not self.disposable or pair is None or not resource.collection_path:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="LIFECYCLE_UNAVAILABLE")
+        member_id = self.identity.verify(actor_name)
+        if member_id is None:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="MEMBER_IDENTITY_UNVERIFIED")
+        if not self.client.budget.can_afford(10):
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="BUDGET_INSUFFICIENT")
+
+        with self.fixtures.managed_fixture(
+            owner=resource.owner,
+            collection_path=resource.collection_path,
+        ) as fx:
+            if fx is None:
+                return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="LIFECYCLE_FIXTURE_FAILED")
+
+            grant_path = self._fill_lifecycle_path(pair.grant_path, fx.resource.resource_id, member_id.principal)
+            revoke_path = self._fill_lifecycle_path(pair.revoke_path, fx.resource.resource_id, member_id.principal)
+            grant_body = {pair.member_field: member_id.principal, **pair.extra_body}
+
+            try:
+                grant_obs = self.client.send(
+                    Probe(self._next_id("grant"), resource.owner, pair.grant_method, grant_path, body=grant_body, tag="lifecycle_grant")
+                )
+            except ProtectedOperationError:
+                return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="GRANT_PROTECTED")
+            if not grant_obs.is_2xx:
+                return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail=f"GRANT_FAILED:{grant_obs.status_code}")
+
+            # Positive control: member must succeed twice AFTER grant.
+            ctrl_granted = self.runner.run_read(resource=fx.resource, tester=actor_name, repetitions=2, tag="lifecycle_control")
+            if not ctrl_granted.reproduced_effect:
+                return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="GRANT_CONTROL_FAILED")
+
+            try:
+                revoke_obs = self.client.send(
+                    Probe(self._next_id("revoke"), resource.owner, pair.revoke_method, revoke_path, tag="lifecycle_revoke")
+                )
+            except ProtectedOperationError:
+                return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="REVOKE_PROTECTED")
+            if not revoke_obs.is_2xx:
+                return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail=f"REVOKE_FAILED:{revoke_obs.status_code}")
+
+            # Treatment: member retries twice AFTER revoke.
+            after_revoke = self.runner.run_read(resource=fx.resource, tester=actor_name, repetitions=2, tag="lifecycle_after_revoke")
+
+        if after_revoke.reproduced_effect:
+            anchor = Anchor(
+                kind="SERVER_REFUSAL",
+                source=ScopeEvidenceSource.REVOKED_ACCESS_PERSISTS,
+                operation=f"GET {resource.operation_path}",
+                actor=actor_name,
+                statuses=after_revoke.treatment_statuses,
+                detail=f"Access persisted after {pair.revoke_method} {pair.revoke_path}",
+            )
+            return CellMeasurement(
+                cell=cell,
+                actor=actor_name,
+                outcome=CellOutcome.SHOWN,
+                anchor=anchor,
+                statuses=after_revoke.treatment_statuses,
+                detail="REVOKED_ACCESS_PERSISTS",
+            )
+        if after_revoke.reproduced_denial:
+            return CellMeasurement(
+                cell=cell,
+                actor=actor_name,
+                outcome=CellOutcome.WITHHELD,
+                statuses=after_revoke.treatment_statuses,
+                detail="REVOKE_ENFORCED",
+            )
+        return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail=after_revoke.reason)
+
+    def _find_owner_query_param(self, collection_path: str) -> str | None:
+        op = self.openapi.match_path("GET", collection_path)
+        if op is None:
+            return None
+        for qp in op.query_params:
+            name = str(qp.get("name", ""))
+            if self.priors.is_owner_query_param(name):
+                return name
+        return None
+
+    def _find_include_query_param(self, parent_path: str) -> str | None:
+        op = self.openapi.match_path("GET", parent_path)
+        if op is None:
+            return None
+        for qp in op.query_params:
+            name = str(qp.get("name", ""))
+            if name.lower() in ("include", "expand", "embed", "with"):
+                return name
+        return None
+
+    def _fill_declared_path(self, template: str, resource: Resource) -> str | None:
+        out = template
+        if "{id}" in out:
+            out = out.replace("{id}", resource.resource_id)
+        if "{parentId}" in out:
+            if not resource.parent_id:
+                return None
+            out = out.replace("{parentId}", resource.parent_id)
+        if "{" in out:
+            return None
+        return out
+
+    def _fill_lifecycle_path(self, template: str, resource_id: str, member_principal: str) -> str:
+        out = template
+        for token in ("{id}", "{docId}", "{projectId}", "{resourceId}"):
+            out = out.replace(token, resource_id)
+        for token in ("{userId}", "{memberId}", "{principal}"):
+            out = out.replace(token, member_principal)
+        return out
+
+    def _pick_write_mutation(self, resource: Resource) -> tuple[str | None, dict[str, Any]]:
+        for method in ("PATCH", "PUT"):
+            op = self.openapi.match_path(method, resource.item_path)
+            if op is None or not isinstance(op.request_schema, dict):
+                continue
+            props = op.request_schema.get("properties")
+            if not isinstance(props, dict):
+                continue
+            for prop_name, prop_schema in props.items():
+                if not isinstance(prop_schema, dict) or prop_schema.get("readOnly"):
+                    continue
+                if prop_schema.get("type") == "string" and not prop_schema.get("enum"):
+                    return method, {prop_name: "falsifyrest-canary-update"}
+        return None, {}
+
+    def _find_access_field_plan(self, resource: Resource) -> tuple[str, Any, Any] | None:
+        schemas: list[dict[str, Any]] = []
+        for method in ("PATCH", "PUT"):
+            op = self.openapi.match_path(method, resource.item_path)
+            if op and isinstance(op.request_schema, dict):
+                schemas.append(op.request_schema)
+        for schema in schemas:
+            props = schema.get("properties")
+            if not isinstance(props, dict):
+                continue
+            for fname, fschema in props.items():
+                if not isinstance(fschema, dict) or fschema.get("readOnly"):
+                    continue
+                enum_vals = fschema.get("enum")
+                if isinstance(enum_vals, list) and len(enum_vals) >= 2:
+                    opens = [v for v in enum_vals if isinstance(v, str) and self.priors.classify_access_enum_value(v) == "OPEN"]
+                    rests = [v for v in enum_vals if isinstance(v, str) and self.priors.classify_access_enum_value(v) == "RESTRICTED"]
+                    if len(opens) == 1 and len(rests) == 1:
+                        return fname, opens[0], rests[0]
+                if fschema.get("type") == "boolean" and self.priors.is_access_control_field(fname):
+                    if "private" in fname.lower():
+                        return fname, False, True
+                    return fname, True, False
+        return None

@@ -1,1 +1,54 @@
-"""Competing intent hypotheses (OWNER_PRIVATE, TENANT_SHARED, ROLE_ENTITLED, FIELD_PRIVATE, PUBLIC)."""
+"""Competing authorization intent hypotheses for a resource under test."""
+from __future__ import annotations
+
+from enum import Enum
+
+from falsifyrest.substrate.models import Actor
+
+
+class IntentHypothesis(str, Enum):
+    OWNER_PRIVATE = "OWNER_PRIVATE"
+    TENANT_SHARED = "TENANT_SHARED"
+    ROLE_ENTITLED = "ROLE_ENTITLED"
+    FIELD_PRIVATE = "FIELD_PRIVATE"
+    PUBLIC = "PUBLIC"
+
+
+ALLOWED_HYPOTHESES: frozenset[IntentHypothesis] = frozenset(
+    {
+        IntentHypothesis.TENANT_SHARED,
+        IntentHypothesis.ROLE_ENTITLED,
+        IntentHypothesis.FIELD_PRIVATE,
+        IntentHypothesis.PUBLIC,
+    }
+)
+
+
+def initial_hypotheses(
+    owner: Actor,
+    tester: Actor,
+    *,
+    spec_requires_auth: bool | None = None,
+) -> set[IntentHypothesis]:
+    """Return the initial competing hypotheses given actor relation and OpenAPI auth."""
+    if tester.anonymous:
+        if spec_requires_auth is True:
+            # OpenAPI explicitly forbids anonymous access; no allowed hypothesis applies.
+            return {IntentHypothesis.OWNER_PRIVATE}
+        return {IntentHypothesis.OWNER_PRIVATE, IntentHypothesis.PUBLIC}
+
+    same_tenant = owner.tenant is not None and tester.tenant is not None and owner.tenant == tester.tenant
+    different_tenant = owner.tenant is not None and tester.tenant is not None and owner.tenant != tester.tenant
+
+    hypotheses: set[IntentHypothesis] = {
+        IntentHypothesis.OWNER_PRIVATE,
+        IntentHypothesis.FIELD_PRIVATE,
+        IntentHypothesis.PUBLIC,
+    }
+    if not different_tenant:
+        hypotheses.add(IntentHypothesis.TENANT_SHARED)
+        hypotheses.add(IntentHypothesis.ROLE_ENTITLED)
+    if same_tenant:
+        # Both are in the same tenant; TENANT_SHARED and ROLE_ENTITLED are primary allowed candidates.
+        hypotheses.add(IntentHypothesis.TENANT_SHARED)
+    return hypotheses
