@@ -1,1 +1,444 @@
-"""Single ExperimentRunner: provision -> control -> repeat(treatment) -> observe -> cleanup."""
+"""Unified ExperimentRunner: provision -> control -> repeat(treatment) -> observe -> cleanup."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from falsifyrest.engine.fixtures import FixtureManager
+from falsifyrest.engine.observer import EffectObserver, EffectResult
+from falsifyrest.engine.queries import QueryCarrier
+from falsifyrest.grounding.identity import IdentityBinder
+from falsifyrest.substrate.budget import BudgetExhaustedError
+from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
+from falsifyrest.substrate.models import Observation, Probe, Resource
+
+
+@dataclass(frozen=True)
+class ExperimentOutcome:
+    """Uniform result produced by every controlled read, write, or delete experiment."""
+
+    status: str  # EFFECT_REPRODUCED | DENIED_REPRODUCED | INCONSISTENT | CONTROL_FAILED | IDENTITY_UNVERIFIED | BUDGET_EXHAUSTED | CLEANUP_FAILED | NOT_APPLICABLE
+    control_ok: bool
+    identity_verified: bool
+    cleanup_ok: bool = True
+    reason: str = ""
+    control_observation: Observation | None = None
+    treatment_observations: tuple[Observation, ...] = ()
+    treatment_effects: tuple[EffectResult, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def reproduced_effect(self) -> bool:
+        return self.status == "EFFECT_REPRODUCED"
+
+    @property
+    def reproduced_denial(self) -> bool:
+        return self.status == "DENIED_REPRODUCED"
+
+    @property
+    def treatment_statuses(self) -> tuple[int, ...]:
+        return tuple(o.status_code for o in self.treatment_observations if o.status_code is not None)
+
+
+class ExperimentRunner:
+    """Single controlled-experiment execution engine shared by all grid cells."""
+
+    def __init__(
+        self,
+        *,
+        client: HTTPClient,
+        identity: IdentityBinder,
+        fixtures: FixtureManager,
+        observer: EffectObserver | None = None,
+        queries: QueryCarrier | None = None,
+    ) -> None:
+        self.client = client
+        self.identity = identity
+        self.fixtures = fixtures
+        self.observer = observer or EffectObserver()
+        self.queries = queries or QueryCarrier()
+        self._seq = 0
+
+    def _next_id(self, prefix: str) -> str:
+        self._seq += 1
+        return f"exp:{prefix}:{self._seq}"
+
+    def run_read(
+        self,
+        *,
+        resource: Resource,
+        tester: str,
+        path: str | None = None,
+        query: dict[str, Any] | None = None,
+        repetitions: int = 2,
+        require_identity: bool = True,
+        tag: str = "treatment",
+    ) -> ExperimentOutcome:
+        """Execute a controlled READ experiment: owner positive control + repeated tester reads."""
+        target_path = path or resource.item_path
+        op_key = f"GET {resource.operation_path}"
+
+        if require_identity and not self.identity.is_verified_pair(resource.owner, tester):
+            return ExperimentOutcome(
+                status="IDENTITY_UNVERIFIED",
+                control_ok=False,
+                identity_verified=False,
+                reason="ACTOR_IDENTITY_NOT_VERIFIED",
+            )
+
+        needed = 1 + repetitions
+        if not self.client.budget.can_afford(needed):
+            return ExperimentOutcome(
+                status="BUDGET_EXHAUSTED",
+                control_ok=False,
+                identity_verified=True,
+                reason="INSUFFICIENT_BUDGET",
+            )
+
+        owner_query = dict(query) if query is not None else self.queries.queries_for(op_key, resource.owner)
+        tester_query = dict(query) if query is not None else self.queries.queries_for(op_key, tester)
+
+        try:
+            ctrl_obs = self.client.send(
+                Probe(self._next_id("ctrl"), resource.owner, "GET", target_path, query=owner_query, tag="control")
+            )
+        except (ProtectedOperationError, BudgetExhaustedError) as exc:
+            return ExperimentOutcome(
+                status="BUDGET_EXHAUSTED" if isinstance(exc, BudgetExhaustedError) else "NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason=str(exc),
+            )
+
+        ctrl_effect = self.observer.observe_read(ctrl_obs, expected_resource=resource)
+        if not ctrl_effect.has_effect:
+            return ExperimentOutcome(
+                status="CONTROL_FAILED",
+                control_ok=False,
+                identity_verified=True,
+                reason=f"OWNER_CONTROL_FAILED:{ctrl_effect.detail}",
+                control_observation=ctrl_obs,
+            )
+
+        t_obs: list[Observation] = []
+        t_effects: list[EffectResult] = []
+        for _ in range(repetitions):
+            try:
+                obs = self.client.send(
+                    Probe(self._next_id("treat"), tester, "GET", target_path, query=tester_query, tag=tag)
+                )
+            except BudgetExhaustedError:
+                return ExperimentOutcome(
+                    status="BUDGET_EXHAUSTED",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason="BUDGET_EXHAUSTED_MID_TRIAL",
+                    control_observation=ctrl_obs,
+                    treatment_observations=tuple(t_obs),
+                    treatment_effects=tuple(t_effects),
+                )
+            except ProtectedOperationError as exc:
+                return ExperimentOutcome(
+                    status="NOT_APPLICABLE",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason=str(exc),
+                    control_observation=ctrl_obs,
+                )
+            t_obs.append(obs)
+            t_effects.append(self.observer.observe_read(obs, expected_resource=resource))
+
+        return _summarize_trials(ctrl_obs, t_obs, t_effects)
+
+    def run_write(
+        self,
+        *,
+        owner: str,
+        tester: str,
+        collection_path: str,
+        changes: dict[str, Any],
+        method: str = "PATCH",
+        repetitions: int = 2,
+        disposable: bool = True,
+        require_identity: bool = True,
+        tag: str = "treatment_write",
+    ) -> ExperimentOutcome:
+        """Controlled WRITE experiment on fresh independent fixtures with guaranteed cleanup."""
+        if not disposable:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=False,
+                reason="TARGET_NOT_DISPOSABLE",
+            )
+        if require_identity and not self.identity.is_verified_pair(owner, tester):
+            return ExperimentOutcome(
+                status="IDENTITY_UNVERIFIED",
+                control_ok=False,
+                identity_verified=False,
+                reason="ACTOR_IDENTITY_NOT_VERIFIED",
+            )
+
+        # Each trial needs: create(1) + before_read(1) + mutate(1) + after_read(1) + cleanup(1) = 5
+        per_trial_cost = 5
+        if not self.client.budget.can_afford(per_trial_cost * (1 + repetitions)):
+            return ExperimentOutcome(
+                status="BUDGET_EXHAUSTED",
+                control_ok=False,
+                identity_verified=True,
+                reason="INSUFFICIENT_BUDGET_FOR_WRITE",
+            )
+
+        # 1. Owner positive control on a fresh fixture
+        ctrl_fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+        if ctrl_fx is None:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason="FIXTURE_PROVISION_FAILED",
+            )
+        ctrl_cleanup_ok = False
+        try:
+            before_ctrl = self.client.send(
+                Probe(self._next_id("w_ctrl_before"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+            )
+            mut_ctrl = self.fixtures.mutate_fixture(ctrl_fx, actor=owner, changes=changes, method=method, tag="control")
+            if mut_ctrl is None:
+                return ExperimentOutcome(
+                    status="NOT_APPLICABLE",
+                    control_ok=False,
+                    identity_verified=True,
+                    reason="UPDATE_OPERATION_UNAVAILABLE",
+                )
+            after_ctrl = self.client.send(
+                Probe(self._next_id("w_ctrl_after"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+            )
+            ctrl_eff = self.observer.observe_write(mut_ctrl, before_ctrl, after_ctrl, expected_changes=changes)
+        finally:
+            ctrl_cleanup_ok = self.fixtures.cleanup(ctrl_fx)
+
+        if not ctrl_cleanup_ok:
+            return ExperimentOutcome(
+                status="CLEANUP_FAILED",
+                control_ok=ctrl_eff.has_effect,
+                identity_verified=True,
+                cleanup_ok=False,
+                reason="CONTROL_CLEANUP_FAILED",
+                control_observation=mut_ctrl,
+            )
+        if not ctrl_eff.has_effect:
+            return ExperimentOutcome(
+                status="CONTROL_FAILED",
+                control_ok=False,
+                identity_verified=True,
+                reason=f"OWNER_WRITE_CONTROL_FAILED:{ctrl_eff.detail}",
+                control_observation=mut_ctrl,
+            )
+
+        # 2. Repeated independent tester trials on separate fresh fixtures
+        t_obs: list[Observation] = []
+        t_effects: list[EffectResult] = []
+        all_clean = True
+        for _ in range(repetitions):
+            fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+            if fx is None:
+                return ExperimentOutcome(
+                    status="INCONSISTENT",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason="TRIAL_FIXTURE_PROVISION_FAILED",
+                    control_observation=mut_ctrl,
+                    treatment_observations=tuple(t_obs),
+                    treatment_effects=tuple(t_effects),
+                )
+            try:
+                before = self.client.send(
+                    Probe(self._next_id("w_before"), owner, "GET", fx.resource.item_path, tag="observe")
+                )
+                write_obs = self.fixtures.mutate_fixture(fx, actor=tester, changes=changes, method=method, tag=tag)
+                if write_obs is None:
+                    return ExperimentOutcome(
+                        status="NOT_APPLICABLE",
+                        control_ok=True,
+                        identity_verified=True,
+                        reason="WRITE_BLOCKED_OR_MISSING",
+                        control_observation=mut_ctrl,
+                    )
+                after = self.client.send(
+                    Probe(self._next_id("w_after"), owner, "GET", fx.resource.item_path, tag="observe")
+                )
+                t_obs.append(write_obs)
+                t_effects.append(self.observer.observe_write(write_obs, before, after, expected_changes=changes))
+            finally:
+                all_clean = self.fixtures.cleanup(fx) and all_clean
+
+        if not all_clean:
+            return ExperimentOutcome(
+                status="CLEANUP_FAILED",
+                control_ok=True,
+                identity_verified=True,
+                cleanup_ok=False,
+                reason="TRIAL_CLEANUP_FAILED",
+                control_observation=mut_ctrl,
+                treatment_observations=tuple(t_obs),
+                treatment_effects=tuple(t_effects),
+            )
+        return _summarize_trials(mut_ctrl, t_obs, t_effects)
+
+    def run_delete(
+        self,
+        *,
+        owner: str,
+        tester: str,
+        collection_path: str,
+        repetitions: int = 2,
+        disposable: bool = True,
+        require_identity: bool = True,
+        tag: str = "treatment_delete",
+    ) -> ExperimentOutcome:
+        """Controlled DELETE experiment on fresh independent fixtures with cleanup."""
+        if not disposable:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=False,
+                reason="TARGET_NOT_DISPOSABLE",
+            )
+        if require_identity and not self.identity.is_verified_pair(owner, tester):
+            return ExperimentOutcome(
+                status="IDENTITY_UNVERIFIED",
+                control_ok=False,
+                identity_verified=False,
+                reason="ACTOR_IDENTITY_NOT_VERIFIED",
+            )
+
+        per_trial_cost = 5
+        if not self.client.budget.can_afford(per_trial_cost * (1 + repetitions)):
+            return ExperimentOutcome(
+                status="BUDGET_EXHAUSTED",
+                control_ok=False,
+                identity_verified=True,
+                reason="INSUFFICIENT_BUDGET_FOR_DELETE",
+            )
+
+        # 1. Owner positive control: create -> read -> owner delete -> confirm gone
+        ctrl_fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+        if ctrl_fx is None:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason="FIXTURE_PROVISION_FAILED",
+            )
+        try:
+            before_ctrl = self.client.send(
+                Probe(self._next_id("d_ctrl_before"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+            )
+            del_ctrl = self.client.send(
+                Probe(self._next_id("d_ctrl"), owner, "DELETE", ctrl_fx.resource.item_path, tag="control")
+            )
+            after_ctrl = self.client.send(
+                Probe(self._next_id("d_ctrl_after"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+            )
+            ctrl_eff = self.observer.observe_delete(
+                del_ctrl, before_ctrl, after_ctrl, resource_id=ctrl_fx.resource.resource_id
+            )
+            if ctrl_eff.has_effect:
+                ctrl_fx.cleaned_up = True
+        finally:
+            if not ctrl_fx.cleaned_up:
+                self.fixtures.cleanup(ctrl_fx)
+
+        if not ctrl_eff.has_effect:
+            return ExperimentOutcome(
+                status="CONTROL_FAILED",
+                control_ok=False,
+                identity_verified=True,
+                reason=f"OWNER_DELETE_CONTROL_FAILED:{ctrl_eff.detail}",
+                control_observation=del_ctrl,
+            )
+
+        # 2. Repeated independent tester delete trials
+        t_obs: list[Observation] = []
+        t_effects: list[EffectResult] = []
+        all_clean = True
+        for _ in range(repetitions):
+            fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+            if fx is None:
+                return ExperimentOutcome(
+                    status="INCONSISTENT",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason="TRIAL_FIXTURE_PROVISION_FAILED",
+                    control_observation=del_ctrl,
+                    treatment_observations=tuple(t_obs),
+                    treatment_effects=tuple(t_effects),
+                )
+            try:
+                before = self.client.send(
+                    Probe(self._next_id("d_before"), owner, "GET", fx.resource.item_path, tag="observe")
+                )
+                del_obs = self.client.send(
+                    Probe(self._next_id("d_treat"), tester, "DELETE", fx.resource.item_path, tag=tag)
+                )
+                after = self.client.send(
+                    Probe(self._next_id("d_after"), owner, "GET", fx.resource.item_path, tag="observe")
+                )
+                eff = self.observer.observe_delete(del_obs, before, after, resource_id=fx.resource.resource_id)
+                if eff.has_effect:
+                    fx.cleaned_up = True
+                t_obs.append(del_obs)
+                t_effects.append(eff)
+            finally:
+                if not fx.cleaned_up:
+                    all_clean = self.fixtures.cleanup(fx) and all_clean
+
+        if not all_clean:
+            return ExperimentOutcome(
+                status="CLEANUP_FAILED",
+                control_ok=True,
+                identity_verified=True,
+                cleanup_ok=False,
+                reason="TRIAL_CLEANUP_FAILED",
+                control_observation=del_ctrl,
+                treatment_observations=tuple(t_obs),
+                treatment_effects=tuple(t_effects),
+            )
+        return _summarize_trials(del_ctrl, t_obs, t_effects)
+
+
+def _summarize_trials(
+    control_obs: Observation,
+    treatment_obs: list[Observation],
+    treatment_effects: list[EffectResult],
+) -> ExperimentOutcome:
+    if treatment_effects and all(e.has_effect for e in treatment_effects):
+        return ExperimentOutcome(
+            status="EFFECT_REPRODUCED",
+            control_ok=True,
+            identity_verified=True,
+            reason="ALL_TREATMENTS_PRODUCED_EFFECT",
+            control_observation=control_obs,
+            treatment_observations=tuple(treatment_obs),
+            treatment_effects=tuple(treatment_effects),
+        )
+    if treatment_obs and all(o.is_denied for o in treatment_obs):
+        return ExperimentOutcome(
+            status="DENIED_REPRODUCED",
+            control_ok=True,
+            identity_verified=True,
+            reason="ALL_TREATMENTS_DENIED",
+            control_observation=control_obs,
+            treatment_observations=tuple(treatment_obs),
+            treatment_effects=tuple(treatment_effects),
+        )
+    return ExperimentOutcome(
+        status="INCONSISTENT",
+        control_ok=True,
+        identity_verified=True,
+        reason="MIXED_OR_NO_EFFECT_OUTCOMES",
+        control_observation=control_obs,
+        treatment_observations=tuple(treatment_obs),
+        treatment_effects=tuple(treatment_effects),
+    )
