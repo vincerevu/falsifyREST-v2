@@ -1,0 +1,1 @@
+"""Competing intent hypotheses (OWNER_PRIVATE, TENANT_SHARED, ROLE_ENTITLED, FIELD_PRIVATE, PUBLIC)."""
