@@ -49,14 +49,16 @@ def _is_empty_payload(obs: Observation) -> bool:
 
 
 def _matches_distinguishing_body(body_json: Any, expected_body: dict[str, Any]) -> bool:
-    """Fallback match: check if non-trivial scalar strings from owner's body appear in response."""
-    if not expected_body or body_json is None:
+    """Fallback match only when the response is a single object without a resource_id field."""
+    if not expected_body or not isinstance(body_json, dict):
         return False
+    # Never match generic short/enum/status fields across unrelated objects.
+    ignored_keys = {"visibility", "status", "type", "role", "tenant", "state", "scope", "kind"}
     dumped = json.dumps(body_json, ensure_ascii=False)
     candidates = [
         str(v)
-        for v in expected_body.values()
-        if isinstance(v, str) and len(v.strip()) >= 6
+        for k, v in expected_body.items()
+        if k.lower() not in ignored_keys and isinstance(v, str) and len(v.strip()) >= 10
     ]
     return bool(candidates) and any(val in dumped for val in candidates)
 
@@ -85,9 +87,9 @@ class EffectObserver:
 
         matched = False
         if obs.is_json:
-            matched = contains_resource(obs.body_json, expected_resource.resource_id) or (
-                _matches_distinguishing_body(obs.body_json, expected_resource.body)
-            )
+            matched = contains_resource(obs.body_json, expected_resource.resource_id)
+            if not matched and not expected_resource.resource_id:
+                matched = _matches_distinguishing_body(obs.body_json, expected_resource.body)
         else:
             matched = expected_resource.resource_id in obs.body_text
 

@@ -158,6 +158,11 @@ class IdentityBinder:
             return None
 
         if self.priors.enabled:
+            priority_order = ("id", "user_id", "userid", "principalid", "accountid", "sub", "username", "email")
+            by_lower = {k.lower(): k for k in disjoint_keys}
+            for wanted in priority_order:
+                if wanted in by_lower:
+                    return by_lower[wanted]
             preferred = [k for k in disjoint_keys if k.lower() in PRINCIPAL_FIELD_NAMES]
             if preferred:
                 return preferred[0]
