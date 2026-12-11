@@ -237,7 +237,10 @@ class LLMProposer:
         headers = {"Content-Type": "application/json"}
         api_key = self.config.resolve_api_key()
         if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+            if ".azure.com" in self.config.base_url.lower():
+                headers["api-key"] = api_key
+            else:
+                headers["Authorization"] = f"Bearer {api_key}"
 
         base = self.config.base_url.rstrip("/")
         use_responses = base.endswith("/responses") or self.config.provider == "openai_responses"
@@ -261,7 +264,7 @@ class LLMProposer:
                 ],
             }
         try:
-            with httpx.Client(transport=self._transport, timeout=25.0) as client:
+            with httpx.Client(transport=self._transport, timeout=90.0) as client:
                 resp = client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
                 return None
