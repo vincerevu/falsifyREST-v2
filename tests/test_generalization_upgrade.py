@@ -711,3 +711,214 @@ def test_block5_pipeline_llm_param_producer_and_sample_payload_e2e(tmp_path: Pat
     assert "GET /v1/items/{id}" in violated_ops
     assert "DELETE /v1/items/{id}" in violated_ops
 
+
+def test_embedded_child_harvest_sub_get_and_anonymous_delete(tmp_path: Path) -> None:
+    """Embedded child harvesting unlocks nested /prompts/{id}, item sub-GET /runs/{id}/related, and anonymous DELETE."""
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "NestedAPI", "version": "1.0"},
+        "paths": {
+            "/v1/me": {"get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}}},
+            "/v1/sets": {
+                "get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}},
+                "post": {
+                    "security": [{"bearer": []}],
+                    "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}}}},
+                    "responses": {"201": {"description": "ok"}},
+                },
+            },
+            "/v1/sets/{id}": {
+                "get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}},
+                # Intentionally empty security [] in spec, yet server excludes anonymous from listing -> must still catch anonymous DELETE!
+                "delete": {"security": [], "responses": {"204": {"description": "ok"}}},
+            },
+            "/v1/sets/{id}/related": {
+                "get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}},
+            },
+            "/v1/sets/prompts/{id}": {
+                "get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    sets: dict[str, dict[str, Any]] = {
+        "s1": {"id": "s1", "owner": "ua", "name": "Alice Set", "prompts": [{"id": "p1", "text": "Alice Prompt"}]},
+        "s2": {"id": "s2", "owner": "ub", "name": "Bob Set", "prompts": [{"id": "p2", "text": "Bob Prompt"}]},
+    }
+    prompts: dict[str, dict[str, Any]] = {
+        "p1": {"id": "p1", "owner": "ua", "text": "Alice Prompt"},
+        "p2": {"id": "p2", "owner": "ub", "text": "Bob Prompt"},
+    }
+    seq = 10
+    tok_user = {"tok-a": "ua", "tok-b": "ub"}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        tok = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        uid = tok_user.get(tok)
+        path = req.url.path.rstrip("/")
+        if path == "/v1/me":
+            return httpx.Response(200, json={"id": uid, "role": "user"}) if uid else httpx.Response(401)
+        if path == "/v1/sets":
+            if not uid:
+                return httpx.Response(401, json={"error": "unauth"})
+            if req.method == "GET":
+                # List view omits embedded prompts (forcing detail fetch to discover them!)
+                return httpx.Response(200, json=[{"id": s["id"], "name": s["name"]} for s in sets.values() if s["owner"] == uid])
+            if req.method == "POST":
+                seq += 1
+                sid = f"s{seq}"
+                body = json.loads(req.content.decode("utf-8"))
+                sets[sid] = {"id": sid, "owner": uid, "name": body.get("name", "x"), "prompts": []}
+                return httpx.Response(201, json={"id": sid, "name": sets[sid]["name"]})
+        if path.startswith("/v1/sets/prompts/"):
+            if not uid:
+                return httpx.Response(401)
+            pid = path.split("/")[-1]
+            p = prompts.get(pid)
+            # BOLA: any authenticated user can read any prompt by ID
+            return httpx.Response(200, json=p) if p else httpx.Response(404)
+        if path.endswith("/related") and path.startswith("/v1/sets/"):
+            if not uid:
+                return httpx.Response(401)
+            sid = path.split("/")[-2]
+            s = sets.get(sid)
+            return httpx.Response(200, json={"id": sid, "related": [f"rel-{sid}"]}) if s else httpx.Response(404)
+        if path.startswith("/v1/sets/"):
+            sid = path.split("/")[-1]
+            s = sets.get(sid)
+            if s is None:
+                return httpx.Response(404)
+            if req.method == "GET":
+                if not uid or s["owner"] != uid:
+                    return httpx.Response(403, json={"error": "denied"})
+                return httpx.Response(200, json=s)
+            if req.method == "DELETE":
+                # Vulnerability: even anonymous can delete!
+                del sets[sid]
+                return httpx.Response(204)
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://test.local", openapi=spec_path, disposable=True),
+        actors=[
+            Actor(name="anonymous", role="ANONYMOUS", anonymous=True),
+            Actor(name="alice", role="user", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor(name="bob", role="user", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ],
+        budget=BudgetConfig(max_requests=500, timeout_seconds=30),
+        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True, allow_non_refusal_owner_field=True),
+        output_dir=tmp_path / "out",
+    )
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    violated = {(f.operation, f.tester) for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert ("DELETE /v1/sets/{id}", "anonymous") in violated
+    assert any(op == "GET /v1/sets/{id}/related" for op, _ in violated)
+    assert any(op == "GET /v1/sets/prompts/{id}" for op, _ in violated)
+
+
+def test_2param_association_and_post_bfla_and_observed_param_concept_split(tmp_path: Path) -> None:
+    """Tests 2-param POST/DELETE associations, 0-param POST BFLA, and 1-param observed-value ROLE_CONCEPT_SPLIT."""
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "AssocAndSplitAPI", "version": "1.0"},
+        "security": [{"bearer": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/groups": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/groups/{id}": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/groups/{id}/members/{userId}": {
+                "post": {"responses": {"200": {"description": "ok"}}},
+                "delete": {"responses": {"200": {"description": "ok"}}},
+            },
+            "/api/categories": {
+                "get": {"responses": {"200": {"description": "ok"}}},
+                "post": {
+                    "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}}}},
+                    "responses": {"201": {"description": "ok"}},
+                },
+            },
+            "/api/categories/{id}": {
+                "get": {"responses": {"200": {"description": "ok"}}},
+                "delete": {"responses": {"204": {"description": "ok"}}},
+            },
+            "/api/categories/{item_type}/dropdown": {
+                "get": {"responses": {"200": {"description": "ok"}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    memberships: set[tuple[str, str]] = set()
+    cats: dict[str, dict[str, Any]] = {"1": {"id": "1", "name": "Laptops", "category_type": "asset"}}
+    seq = 10
+    tok_role = {"tok-adm": ("u-adm", "admin"), "tok-low": ("u-low", "no_permission")}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        tok = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        if tok not in tok_role:
+            return httpx.Response(401)
+        uid, role = tok_role[tok]
+        path = req.url.path.rstrip("/")
+        if path == "/api/me":
+            return httpx.Response(200, json={"id": uid, "role": role})
+        if path == "/api/groups":
+            return httpx.Response(200, json=[{"id": "g1", "name": "Core"}]) if role == "admin" else httpx.Response(403)
+        if path == "/api/groups/g1":
+            return httpx.Response(200, json={"id": "g1", "name": "Core"}) if role == "admin" else httpx.Response(403)
+        if path.startswith("/api/groups/g1/members/"):
+            target_uid = path.split("/")[-1]
+            # BOLA: forgets role check on both POST and DELETE association!
+            if req.method == "POST":
+                memberships.add(("g1", target_uid))
+                return httpx.Response(200, json={"ok": True, "added": target_uid})
+            if req.method == "DELETE":
+                memberships.discard(("g1", target_uid))
+                return httpx.Response(200, json={"ok": True, "removed": target_uid})
+        if path == "/api/categories":
+            if req.method == "GET":
+                return httpx.Response(200, json=list(cats.values())) if role == "admin" else httpx.Response(403)
+            if req.method == "POST":
+                # BFLA: no_permission refused GET /api/categories (403) yet allowed POST /api/categories!
+                seq += 1
+                cid = str(seq)
+                body = json.loads(req.content.decode("utf-8"))
+                cats[cid] = {"id": cid, "name": body.get("name", "c"), "category_type": "asset"}
+                return httpx.Response(201, json={"status": "success", "payload": cats[cid]})
+        if path == "/api/categories/asset/dropdown":
+            # BFLA: no_permission refused GET /api/categories (403) yet allowed GET /api/categories/asset/dropdown!
+            return httpx.Response(200, json={"results": [{"id": "1", "text": "Laptops"}]})
+        if path.startswith("/api/categories/"):
+            cid = path.split("/")[-1]
+            if req.method == "GET":
+                return httpx.Response(200, json=cats[cid]) if (role == "admin" and cid in cats) else httpx.Response(403)
+            if req.method == "DELETE":
+                cats.pop(cid, None)
+                return httpx.Response(204)
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://test.local", openapi=spec_path, disposable=True),
+        actors=[
+            Actor(name="admin", role="admin", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-adm")),
+            Actor(name="noperm", role="no_permission", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-low")),
+        ],
+        budget=BudgetConfig(max_requests=500, timeout_seconds=30),
+        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        output_dir=tmp_path / "out",
+    )
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "POST /api/groups/{id}/members/{userId}" in violated_ops
+    assert "DELETE /api/groups/{id}/members/{userId}" in violated_ops
+    assert "GET /api/categories/{item_type}/dropdown" in violated_ops
+    assert "POST /api/categories" in violated_ops
+    # Verify guaranteed cleanup deleted all temporary POST-probed categories and detached memberships
+    assert set(cats.keys()) == {"1"}
+    assert len(memberships) == 0
+
+

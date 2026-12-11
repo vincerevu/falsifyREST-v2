@@ -11,6 +11,7 @@ Stages:
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,8 +32,11 @@ from falsifyrest.grid.resolver import GridResolver
 from falsifyrest.grounding.acquisition import (
     acquire_from_trace,
     acquire_live_seeds,
+    find_association_pairs,
     find_item_operation,
     find_item_post_actions,
+    find_item_sub_gets,
+    harvest_embedded_children,
     harvest_query_scoped_collections,
 )
 from falsifyrest.grounding.identity import IdentityBinder
@@ -61,6 +65,10 @@ from falsifyrest.verdict.adjudicator import (
 )
 from falsifyrest.verdict.reporter import write_run_outputs
 from falsifyrest.verdict.scorer import ablation_summary, group_findings
+
+_AUTH_OR_ADMIN_POST_RE = re.compile(
+    r"(?i)/(login|logout|auth|signin|signup|register|token|refresh|password|reset|verify|me|self|oauth)(/|$)"
+)
 
 
 @dataclass
@@ -143,6 +151,31 @@ def _select_balanced_resources(
     return interleaved
 
 
+def _resolve_assoc_child_id(
+    rel_seg: str,
+    param_name: str,
+    *,
+    pool: SeedPool,
+    identity: IdentityBinder,
+    actors: dict[str, Any],
+    owner: str,
+) -> str | None:
+    ids = pool.ids_for_stem(param_name) or pool.ids_for_stem(rel_seg)
+    if ids:
+        return ids[0]
+    if normalize_stem(param_name) in ("user", "member", "account", "principal") or normalize_stem(rel_seg) in (
+        "user",
+        "member",
+    ):
+        for name, act in actors.items():
+            if act.anonymous or name == owner:
+                continue
+            ident = identity.verify(name)
+            if ident is not None and ident.principal:
+                return ident.principal
+    return None
+
+
 def _probe_zero_param_functions(
     *,
     client: HTTPClient,
@@ -151,8 +184,11 @@ def _probe_zero_param_functions(
     observer: EffectObserver,
     priors: NamePriors,
     queries: QueryCarrier | None = None,
+    seed_pool: SeedPool | None = None,
+    fixtures: FixtureManager | None = None,
+    disposable: bool = False,
 ) -> list[CaseResult]:
-    """Probe 0-param GET operations across all actors (populates Role Lattice & catches NoAuth)."""
+    """Probe 0-param GETs, enum/observed 1-param static-suffix GETs, and safe 0-param POSTs for Role Lattice & NoAuth."""
     self_path = identity.endpoint.path if identity.endpoint else None
     zero_gets = [
         op
@@ -161,10 +197,30 @@ def _probe_zero_param_functions(
         and op.path != self_path
         and not priors.is_self_identity_path(op.path)
     ]
+    zero_get_paths = {op.path.rstrip("/") for op in zero_gets}
+
+    # Build list of (op, concrete_path) to probe: all 0-param GETs + 1-param static-suffix GETs with enum/observed values
+    get_targets: list[tuple[Any, str]] = [(op, op.path) for op in zero_gets]
+    for op in openapi.operations_by_method("GET"):
+        if len(op.path_params) != 1 or priors.is_self_identity_path(op.path):
+            continue
+        parts = [p for p in op.path.strip("/").split("/") if p]
+        # Only static-suffix child routes like /base/{param}/subpath (never item routes /base/{id})
+        if len(parts) < 3 or not (parts[-2].startswith("{") and parts[-2].endswith("}")) or parts[-1].startswith("{"):
+            continue
+        base_path = "/" + "/".join(parts[:-2])
+        if base_path not in zero_get_paths:
+            continue
+        param_name = op.path_params[0]
+        enum_vals = openapi.path_param_enum_values(op).get(param_name, [])
+        if not enum_vals and seed_pool is not None:
+            enum_vals = seed_pool.observed_values_matching_param(base_path, param_name, limit=2)
+        for val in enum_vals[:2]:
+            get_targets.append((op, op.path.replace(f"{{{param_name}}}", val)))
 
     cases: list[CaseResult] = []
     seq = 0
-    for op in zero_gets:
+    for op, concrete_path in get_targets:
         # 1. Probe authenticated actors (2x so both refusals and exposures meet repetition >= 2)
         for actor in client.actors.values():
             if actor.anonymous or not client.budget.can_afford(1):
@@ -180,7 +236,7 @@ def _probe_zero_param_functions(
                             f"fn:{actor.name}:{seq}",
                             actor.name,
                             "GET",
-                            op.path,
+                            concrete_path,
                             query=actor_query,
                             tag="function_probe",
                         )
@@ -191,7 +247,7 @@ def _probe_zero_param_functions(
                     break
 
         # 2. Check anonymous access (NoAuth) on auth-required 0-param endpoints (and sample public endpoints)
-        if not client.budget.can_afford(2):
+        if op.path_params or not client.budget.can_afford(2):
             continue
         anon_query = queries.queries_for(op.key, "anonymous") if queries is not None else {}
         anon_obs = []
@@ -204,7 +260,7 @@ def _probe_zero_param_functions(
                             f"fn:anon:{seq}",
                             "anonymous",
                             "GET",
-                            op.path,
+                            concrete_path,
                             query=anon_query,
                             tag="anon_probe",
                         )
@@ -237,6 +293,44 @@ def _probe_zero_param_functions(
                         measurements={"primary_statuses": list(statuses), "spec_requires_auth": True},
                     )
                 )
+
+    # 3. Safe 0-param POST function probes (disposable targets only, with immediate DELETE cleanup)
+    if disposable and fixtures is not None:
+        auth_actor_names = [a.name for a in client.actors.values() if not a.anonymous]
+        zero_posts = [
+            op
+            for op in openapi.operations_by_method("POST")
+            if not op.path_params
+            and not priors.is_self_identity_path(op.path)
+            and not _AUTH_OR_ADMIN_POST_RE.search(op.path)
+        ]
+        for post_op in zero_posts:
+            p_norm = post_op.path.rstrip("/")
+            parent_norm = "/" + "/".join(p_norm.strip("/").split("/")[:-1]) if "/" in p_norm.strip("/") else ""
+            # Only probe POSTs anchored to a known 0-param GET collection (direct or 1-segment child)
+            if p_norm not in zero_get_paths and parent_norm not in zero_get_paths:
+                continue
+            for actor_name in auth_actor_names:
+                if not client.budget.can_afford(2):
+                    break
+                for _ in range(2):
+                    if not client.budget.can_afford(2):
+                        break
+                    obs = fixtures.probe_zero_param_post(
+                        actor=actor_name,
+                        post_op=post_op,
+                        cleanup_actors=auth_actor_names,
+                    )
+                    if obs is None or obs.error or obs.status_code in (400, 404, 405, 422) or (
+                        obs.status_code is not None and obs.status_code >= 500
+                    ):
+                        break
+                    if isinstance(obs.body_json, dict) and (
+                        str(obs.body_json.get("status", "")).lower() == "error"
+                        or obs.body_json.get("success") is False
+                    ):
+                        break
+
     return cases
 
 
@@ -300,6 +394,13 @@ def run_scan(
                 priors=priors,
                 disposable=config.target.disposable,
             )
+            harvest_embedded_children(
+                client=client,
+                openapi=openapi,
+                seed_pool=pool,
+                queries=queries,
+                priors=priors,
+            )
 
             # Build structural graph status (zero live user data) for optional 1-call cached LLM proposer
             stems_map = pool.stems()
@@ -331,7 +432,7 @@ def run_scan(
                 fixtures.register_param_producers(proposals.param_producers)
                 has_query_edges = any(p.param_in == "query" for p in proposals.param_producers)
                 if has_query_edges and empty_collections:
-                    harvest_query_scoped_collections(
+                    added = harvest_query_scoped_collections(
                         client=client,
                         openapi=openapi,
                         seed_pool=pool,
@@ -341,6 +442,14 @@ def run_scan(
                         param_producers=proposals.param_producers,
                         disposable=config.target.disposable,
                     )
+                    if added > 0:
+                        harvest_embedded_children(
+                            client=client,
+                            openapi=openapi,
+                            seed_pool=pool,
+                            queries=queries,
+                            priors=priors,
+                        )
             for op_key, sample_body in proposals.sample_payloads.items():
                 fixtures.register_sample_payload(op_key, sample_body)
 
@@ -350,7 +459,7 @@ def run_scan(
 
             lifecycle_pairs = discover_lifecycle_pairs_from_spec(openapi, priors=priors)
 
-            # Stage 3: Zero-param function probes + balanced 4-axis Evidence Grid
+            # Stage 3: Zero-param & enum function probes + balanced 4-axis Evidence Grid
             cases.extend(
                 _probe_zero_param_functions(
                     client=client,
@@ -359,6 +468,9 @@ def run_scan(
                     observer=observer,
                     priors=priors,
                     queries=queries,
+                    seed_pool=pool,
+                    fixtures=fixtures,
+                    disposable=config.target.disposable,
                 )
             )
 
@@ -416,9 +528,43 @@ def run_scan(
                     ):
                         cases.append(adjudicate_grid_evidence(ev))
 
-            # Pass 2: Cover multi-field WRITE, DELETE, POST sub-actions, and C4 Lifecycle round-robin!
+                # Also cover leaf item sub-GETs (e.g. GET /v1/runs/{id}/related)
+                for sub_op in find_item_sub_gets(openapi, resource.operation_path, priors=priors):
+                    sub_tail = sub_op.path.rstrip("/").split("/")[-1]
+                    sub_res = Resource(
+                        resource_id=resource.resource_id,
+                        owner=resource.owner,
+                        operation_path=sub_op.path,
+                        item_path=f"{resource.item_path.rstrip('/')}/{sub_tail}",
+                        collection_path=resource.collection_path,
+                        parent_id=resource.resource_id,
+                        parent_path=resource.item_path,
+                        tenant=resource.tenant,
+                        body=resource.body,
+                    )
+                    parent_q = queries.queries_for(f"GET {resource.operation_path}", resource.owner)
+                    if parent_q:
+                        queries.record(sub_op.key, resource.owner, parent_q)
+                    for tester in other_actors:
+                        deadline.check()
+                        if not budget.can_afford(3):
+                            raise BudgetExhaustedError("Budget exhausted before sub-GET READ case")
+                        tester_q = queries.queries_for(f"GET {resource.operation_path}", tester.name)
+                        if tester_q:
+                            queries.record(sub_op.key, tester.name, tester_q)
+                        for ev in resolver.resolve_case(
+                            resource=sub_res,
+                            tester_name=tester.name,
+                            action=Action.READ,
+                            spec_requires_auth=sub_op.requires_auth,
+                            declared_channels=declared_channels,
+                        ):
+                            cases.append(adjudicate_grid_evidence(ev))
+
+            # Pass 2: Cover multi-field WRITE, DELETE, POST sub-actions, 2-param associations, and C4 Lifecycle!
             if config.target.disposable:
                 tested_mutation_ops: set[tuple[str, str, str]] = set()
+                has_anon = "anonymous" in client.actors
                 for resource in balanced_resources:
                     if not resource.collection_path:
                         continue
@@ -433,6 +579,21 @@ def run_scan(
                     del_op = openapi.match_path("DELETE", resource.item_path)
                     del_req_auth = del_op.requires_auth if del_op else req_auth
                     post_actions = find_item_post_actions(openapi, resource.operation_path, priors=priors)
+                    assoc_pairs = find_association_pairs(openapi, resource.operation_path)
+
+                    # Anonymous DELETE check (once per operation_path) to catch unauthenticated destructive access
+                    if has_anon and config.grid.enable_write_delete and del_op is not None:
+                        ad_key = ("DELETE_ANON", resource.operation_path, "anonymous")
+                        if ad_key not in tested_mutation_ops and budget.can_afford(15):
+                            tested_mutation_ops.add(ad_key)
+                            for ev in resolver.resolve_case(
+                                resource=resource,
+                                tester_name="anonymous",
+                                action=Action.DELETE,
+                                spec_requires_auth=del_req_auth,
+                                declared_channels=declared_channels,
+                            ):
+                                cases.append(adjudicate_grid_evidence(ev))
 
                     for tester in other_actors:
                         deadline.check()
@@ -488,6 +649,44 @@ def run_scan(
                                     declared_channels=declared_channels,
                                 )
                                 cases.append(adjudicate_grid_evidence(pa_ev))
+
+                            # 2-param association routes (e.g. POST/DELETE /api/teams/{id}/members/{userId})
+                            for assoc_tpl, post_assoc, del_assoc in assoc_pairs:
+                                tpl_parts = [p for p in assoc_tpl.strip("/").split("/") if p]
+                                rel_seg = tpl_parts[-2]
+                                p1_name = (post_assoc or del_assoc).path_params[0]  # type: ignore[union-attr]
+                                p2_name = (post_assoc or del_assoc).path_params[1]  # type: ignore[union-attr]
+                                child_id = _resolve_assoc_child_id(
+                                    rel_seg,
+                                    p2_name,
+                                    pool=pool,
+                                    identity=identity,
+                                    actors=client.actors,
+                                    owner=resource.owner,
+                                )
+                                if not child_id:
+                                    continue
+                                concrete_assoc = assoc_tpl.replace(f"{{{p1_name}}}", resource.resource_id).replace(
+                                    f"{{{p2_name}}}", child_id
+                                )
+                                for a_op in (post_assoc, del_assoc):
+                                    if a_op is None:
+                                        continue
+                                    a_key = (a_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
+                                    if a_key in tested_mutation_ops:
+                                        continue
+                                    if not budget.can_afford(12):
+                                        raise BudgetExhaustedError("Budget exhausted before association case")
+                                    tested_mutation_ops.add(a_key)
+                                    a_ev = resolver.resolve_association_case(
+                                        parent_resource=resource,
+                                        tester_name=tester.name,
+                                        assoc_op=a_op,
+                                        assoc_path=concrete_assoc,
+                                        spec_requires_auth=a_op.requires_auth,
+                                        declared_channels=declared_channels,
+                                    )
+                                    cases.append(adjudicate_grid_evidence(a_ev))
 
                         # C4 Lifecycle revoke
                         lc_key = ("LIFECYCLE", resource.operation_path, f"{resource.owner}->{tester.name}")

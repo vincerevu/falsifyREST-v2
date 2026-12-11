@@ -246,6 +246,33 @@ class OpenAPISpec:
                 return op
         return None
 
+    def path_param_enum_values(self, op: Operation) -> dict[str, list[str]]:
+        """Return OpenAPI-declared ``enum`` or ``example`` scalar values for path parameters of ``op``."""
+        paths = self.raw.get("paths")
+        if not isinstance(paths, dict):
+            return {}
+        path_item = deref(self.raw, paths.get(op.path) or {})
+        raw_params = [*(path_item.get("parameters") or []), *(op.raw.get("parameters") or [])]
+        out: dict[str, list[str]] = {}
+        for p in raw_params:
+            rp = deref(self.raw, p) if isinstance(p, dict) else {}
+            if not isinstance(rp, dict) or rp.get("in") != "path":
+                continue
+            pname = str(rp.get("name", "")).strip()
+            schema = rp.get("schema") if isinstance(rp.get("schema"), dict) else {}
+            vals: list[str] = []
+            if isinstance(schema.get("enum"), list):
+                vals.extend(str(v).strip() for v in schema["enum"] if v is not None and str(v).strip())
+            for ex_key in ("example", "default"):
+                ex = rp.get(ex_key) if ex_key in rp else schema.get(ex_key)
+                if isinstance(ex, (str, int)) and not isinstance(ex, bool) and str(ex).strip():
+                    s = str(ex).strip()
+                    if s not in vals:
+                        vals.append(s)
+            if pname and vals:
+                out[pname] = vals
+        return out
+
     def extract_path_params(self, template: str, concrete_path: str) -> dict[str, str]:
         """Extract parameter values from ``concrete_path`` matching ``template``."""
         t_parts = [p for p in template.strip("/").split("/") if p]
@@ -362,7 +389,13 @@ def generate_payload(
     if schema_type == "boolean":
         return True
 
-    # Default: string with format awareness
+    # Default: string with format awareness (and basic untyped field-name fallback)
+    if schema_type is None:
+        low_seed = seed.lower()
+        if low_seed.endswith("_date") or low_seed.endswith("date"):
+            return "2026-01-01"
+        if any(low_seed.endswith(sfx) for sfx in ("_qty", "qty", "_count", "_months", "_amount")):
+            return 1
     fmt = str(schema.get("format", "")).lower()
     if fmt == "email":
         return f"{seed}@example.test"

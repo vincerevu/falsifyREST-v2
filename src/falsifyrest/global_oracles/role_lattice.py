@@ -93,8 +93,10 @@ def _is_allow(obs: Observation) -> bool:
         return False
     if obs.probe.method.upper() == "GET" and obs.status_code == 204:
         return False
-    if _is_soft_auth_refusal(obs):
-        return False
+    # Reject application-level error envelopes returned with HTTP 200 (e.g. validation or auth errors)
+    if isinstance(obs.body_json, dict):
+        if str(obs.body_json.get("status", "")).lower() == "error" or obs.body_json.get("success") is False:
+            return False
     return True
 
 
@@ -356,9 +358,14 @@ def analyze_role_lattice(
                             )
                         )
 
-        # 3. Same-concept ROLE_CONCEPT_SPLIT: role refused on parent 0-param GET <base>,
-        #    not allowed on item GET <base>/{...}, yet allowed with non-empty records on static child GET <base>/<subpath>.
+        # 3. Same-concept ROLE_CONCEPT_SPLIT:
+        #    (a) role refused on parent 0-param GET <base>, not allowed on GET <base>/{id},
+        #        yet allowed with non-empty records on child GET <base>/<subpath> or GET <base>/{param}/<subpath>.
+        #    (b) role refused on parent 0-param GET <base> (read denied), yet allowed on 0-param POST <base>[/<subpath>].
         zero_param_gets = [op for op in ops if op.startswith("GET ") and "{" not in op]
+        child_gets = [op for op in ops if op.startswith("GET ")]
+        zero_param_posts = [op for op in ops if op.startswith("POST ") and "{" not in op]
+        emitted_splits: set[tuple[str, str]] = set()
         for role in roles:
             for r_op in zero_param_gets:
                 if cell.get((role, r_op)) != "REFUSE":
@@ -377,38 +384,86 @@ def analyze_role_lattice(
                     and cell.get((role, op)) == "ALLOW"
                     for op in ops
                 )
-                if has_item_allow:
-                    continue
-                for a_op in zero_param_gets:
-                    if a_op == r_op or (role, a_op) in emitted_channel_denials:
+                if not has_item_allow:
+                    for a_op in child_gets:
+                        if a_op == r_op or (role, a_op) in emitted_channel_denials or (role, a_op) in emitted_splits:
+                            continue
+                        if cell.get((role, a_op)) != "ALLOW":
+                            continue
+                        a_path = a_op[4:].rstrip("/")
+                        if not a_path.startswith(base_path + "/"):
+                            continue
+                        tail = a_path[len(base_path) + 1 :]
+                        tail_parts = [p for p in tail.split("/") if p]
+                        # Accept either <base>/<static_subpath> or <base>/{param}/<static_subpath> (never <base>/{id})
+                        if len(tail_parts) == 1:
+                            subpath = tail_parts[0]
+                            if subpath.startswith("{"):
+                                continue
+                        elif len(tail_parts) == 2 and tail_parts[0].startswith("{") and not tail_parts[1].startswith("{"):
+                            subpath = tail_parts[1]
+                        else:
+                            continue
+                        if subpath.lower() in _NON_RECORD_SUBPATHS:
+                            continue
+                        a_obs = role_allows.get((tenant, role, a_op), ())
+                        if not any(_has_non_empty_records(o) for o in a_obs):
+                            continue
+                        tester_actor = a_obs[0].probe.actor
+                        emitted_splits.add((role, a_op))
+                        anchor = Anchor(
+                            kind="ROLE_REFUSAL",
+                            source=ScopeEvidenceSource.ROLE_CONCEPT_SPLIT,
+                            operation=r_op,
+                            actor=tester_actor,
+                            statuses=r_statuses,
+                            detail=(
+                                f"Role {role!r} refused parent collection {r_op} "
+                                f"but received non-empty records via child endpoint {a_op}"
+                            ),
+                        )
+                        anomalies.append(
+                            RoleAnomaly(
+                                kind="ROLE_CONCEPT_SPLIT",
+                                operation=a_op,
+                                allowed_group=role,
+                                refused_group=role,
+                                tenant=tenant,
+                                witness_operations=(r_op,),
+                                anchor=anchor,
+                                repeated_refusals=len(r_statuses),
+                                tester_actor=tester_actor,
+                            )
+                        )
+
+                # (b) Read-refused / Write-allowed on same 0-param concept (e.g. GET <base> 403, POST <base>[/<subpath>] 2xx)
+                for p_op in zero_param_posts:
+                    if (role, p_op) in emitted_splits or cell.get((role, p_op)) != "ALLOW":
                         continue
-                    if cell.get((role, a_op)) != "ALLOW":
+                    p_path = p_op[5:].rstrip("/")
+                    if p_path != base_path:
+                        if not p_path.startswith(base_path + "/"):
+                            continue
+                        p_sub = p_path[len(base_path) + 1 :]
+                        if "/" in p_sub or p_sub.lower() in _NON_RECORD_SUBPATHS:
+                            continue
+                    p_obs = role_allows.get((tenant, role, p_op), ())
+                    if not p_obs or not any(_has_non_empty_records(o) or o.status_code == 201 for o in p_obs):
                         continue
-                    a_path = a_op[4:].rstrip("/")
-                    if not a_path.startswith(base_path + "/"):
-                        continue
-                    subpath = a_path[len(base_path) + 1 :]
-                    if not subpath or "/" in subpath or subpath.lower() in _NON_RECORD_SUBPATHS:
-                        continue
-                    a_obs = role_allows.get((tenant, role, a_op), ())
-                    if not any(_has_non_empty_records(o) for o in a_obs):
-                        continue
-                    tester_actor = a_obs[0].probe.actor
+                    tester_actor = p_obs[0].probe.actor
+                    emitted_splits.add((role, p_op))
                     anchor = Anchor(
                         kind="ROLE_REFUSAL",
                         source=ScopeEvidenceSource.ROLE_CONCEPT_SPLIT,
                         operation=r_op,
                         actor=tester_actor,
                         statuses=r_statuses,
-                        detail=(
-                            f"Role {role!r} refused parent collection {r_op} "
-                            f"but received non-empty records via child endpoint {a_op}"
-                        ),
+                        detail=f"Role {role!r} refused read on {r_op} yet allowed write on {p_op}",
                     )
                     anomalies.append(
                         RoleAnomaly(
                             kind="ROLE_CONCEPT_SPLIT",
-                            operation=a_op,
+                            operation=p_op,
                             allowed_group=role,
                             refused_group=role,
                             tenant=tenant,

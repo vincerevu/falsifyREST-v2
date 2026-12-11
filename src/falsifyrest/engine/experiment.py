@@ -229,6 +229,8 @@ class ExperimentRunner:
         disposable: bool = True,
         require_identity: bool = True,
         tag: str = "treatment_write",
+        parent_id: str | None = None,
+        parent_path: str | None = None,
     ) -> ExperimentOutcome:
         """Controlled WRITE experiment on fresh independent fixtures with guaranteed cleanup."""
         if not disposable:
@@ -257,7 +259,12 @@ class ExperimentRunner:
             )
 
         # 1. Owner positive control on a fresh fixture
-        ctrl_fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+        ctrl_fx = self.fixtures.create_fixture(
+            owner=owner,
+            collection_path=collection_path,
+            parent_id=parent_id,
+            parent_path=parent_path,
+        )
         if ctrl_fx is None:
             return ExperimentOutcome(
                 status="NOT_APPLICABLE",
@@ -331,7 +338,12 @@ class ExperimentRunner:
         t_effects: list[EffectResult] = []
         all_clean = True
         for _ in range(repetitions):
-            fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+            fx = self.fixtures.create_fixture(
+                owner=owner,
+                collection_path=collection_path,
+                parent_id=parent_id,
+                parent_path=parent_path,
+            )
             if fx is None:
                 return ExperimentOutcome(
                     status="INCONSISTENT",
@@ -404,6 +416,8 @@ class ExperimentRunner:
         disposable: bool = True,
         require_identity: bool = True,
         tag: str = "treatment_delete",
+        parent_id: str | None = None,
+        parent_path: str | None = None,
     ) -> ExperimentOutcome:
         """Controlled DELETE experiment on fresh independent fixtures with cleanup."""
         if not disposable:
@@ -431,7 +445,12 @@ class ExperimentRunner:
             )
 
         # 1. Owner positive control: create -> read -> owner delete -> confirm gone
-        ctrl_fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+        ctrl_fx = self.fixtures.create_fixture(
+            owner=owner,
+            collection_path=collection_path,
+            parent_id=parent_id,
+            parent_path=parent_path,
+        )
         if ctrl_fx is None:
             return ExperimentOutcome(
                 status="NOT_APPLICABLE",
@@ -522,7 +541,12 @@ class ExperimentRunner:
         t_effects: list[EffectResult] = []
         all_clean = True
         for _ in range(repetitions):
-            fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+            fx = self.fixtures.create_fixture(
+                owner=owner,
+                collection_path=collection_path,
+                parent_id=parent_id,
+                parent_path=parent_path,
+            )
             if fx is None:
                 return ExperimentOutcome(
                     status="INCONSISTENT",
@@ -620,6 +644,8 @@ class ExperimentRunner:
         disposable: bool = True,
         require_identity: bool = True,
         tag: str = "treatment_post_action",
+        parent_id: str | None = None,
+        parent_path: str | None = None,
     ) -> ExperimentOutcome:
         """Controlled POST sub-action experiment (e.g. ``POST /api/items/{id}/archive``) on fresh fixtures."""
         if not disposable:
@@ -649,7 +675,12 @@ class ExperimentRunner:
         suffix = action_suffix.strip("/")
 
         # 1. Owner positive control on a fresh fixture
-        ctrl_fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+        ctrl_fx = self.fixtures.create_fixture(
+            owner=owner,
+            collection_path=collection_path,
+            parent_id=parent_id,
+            parent_path=parent_path,
+        )
         if ctrl_fx is None:
             return ExperimentOutcome(
                 status="NOT_APPLICABLE",
@@ -719,7 +750,12 @@ class ExperimentRunner:
         t_effects: list[EffectResult] = []
         all_clean = True
         for _ in range(repetitions):
-            fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+            fx = self.fixtures.create_fixture(
+                owner=owner,
+                collection_path=collection_path,
+                parent_id=parent_id,
+                parent_path=parent_path,
+            )
             if fx is None:
                 return ExperimentOutcome(
                     status="INCONSISTENT",
@@ -787,6 +823,122 @@ class ExperimentRunner:
                 treatment_effects=tuple(t_effects),
             )
         return _summarize_trials(post_ctrl, t_obs, t_effects)
+
+    def run_association(
+        self,
+        *,
+        owner: str,
+        tester: str,
+        method: str,
+        assoc_path: str,
+        inverse_method: str | None = None,
+        body: dict[str, Any] | None = None,
+        repetitions: int = 2,
+        disposable: bool = True,
+        require_identity: bool = True,
+        tag: str = "treatment_assoc",
+    ) -> ExperimentOutcome:
+        """Controlled idempotent experiment for 2-param association routes (POST/DELETE /parent/{id}/rel/{childId})."""
+        if not disposable:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=False,
+                reason="TARGET_NOT_DISPOSABLE",
+            )
+        if require_identity and not self.identity.is_verified_pair(owner, tester):
+            return ExperimentOutcome(
+                status="IDENTITY_UNVERIFIED",
+                control_ok=False,
+                identity_verified=False,
+                reason="ACTOR_IDENTITY_NOT_VERIFIED",
+            )
+        if not self.client.budget.can_afford(4 * (1 + repetitions)):
+            return ExperimentOutcome(
+                status="BUDGET_EXHAUSTED",
+                control_ok=False,
+                identity_verified=True,
+                reason="INSUFFICIENT_BUDGET_FOR_ASSOCIATION",
+            )
+
+        m = method.upper()
+        inv = inverse_method.upper() if inverse_method else ("DELETE" if m == "POST" else "POST")
+
+        def _is_clean_2xx(obs: Observation) -> bool:
+            if not obs.is_2xx or obs.is_html:
+                return False
+            if isinstance(obs.body_json, dict) and (
+                str(obs.body_json.get("status", "")).lower() == "error" or obs.body_json.get("success") is False
+            ):
+                return False
+            return True
+
+        def _send_safe(actor_name: str, http_method: str, label: str, req_tag: str) -> Observation:
+            req_body = body if http_method == "POST" else None
+            return self.client.send(Probe(self._next_id(label), actor_name, http_method, assoc_path, body=req_body, tag=req_tag))
+
+        # 1. Owner positive control (prepare inverse state if needed, run target method, restore cleanly)
+        try:
+            if m == "DELETE":
+                _send_safe(owner, "POST", "assoc_prep", "control")
+            ctrl_obs = _send_safe(owner, m, "assoc_ctrl", "control")
+            if not _is_clean_2xx(ctrl_obs) and m == "POST":
+                # Link may already exist; detach first as owner and retry once
+                _send_safe(owner, "DELETE", "assoc_detach", "control")
+                ctrl_obs = _send_safe(owner, m, "assoc_ctrl_retry", "control")
+            if _is_clean_2xx(ctrl_obs) and m == "POST":
+                _send_safe(owner, inv, "assoc_ctrl_clean", "cleanup")
+        except ProtectedOperationError as exc:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason=str(exc),
+            )
+
+        if not _is_clean_2xx(ctrl_obs):
+            return ExperimentOutcome(
+                status="CONTROL_FAILED",
+                control_ok=False,
+                identity_verified=True,
+                reason=f"OWNER_ASSOC_CONTROL_FAILED:{ctrl_obs.status_code}",
+                control_observation=ctrl_obs,
+            )
+
+        # 2. Repeated tester trials with guaranteed owner state restoration
+        t_obs: list[Observation] = []
+        t_effects: list[EffectResult] = []
+        for _ in range(repetitions):
+            try:
+                if m == "DELETE":
+                    _send_safe(owner, "POST", "assoc_tprep", "control")
+                obs = _send_safe(tester, m, "assoc_treat", tag)
+                ok = _is_clean_2xx(obs)
+                t_obs.append(obs)
+                t_effects.append(
+                    EffectResult(
+                        has_effect=ok,
+                        kind="POST_ACTION" if m == "POST" else "DELETE",
+                        detail=f"ASSOC_{m}_{'OK' if ok else obs.status_code}",
+                        evidence_tags=(f"ASSOC_{m}_EFFECT",) if ok else (),
+                    )
+                )
+            except ProtectedOperationError as exc:
+                return ExperimentOutcome(
+                    status="NOT_APPLICABLE",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason=str(exc),
+                    control_observation=ctrl_obs,
+                )
+            finally:
+                try:
+                    # Leave association detached (clean) after each trial
+                    _send_safe(owner, "DELETE", "assoc_clean", "cleanup")
+                except ProtectedOperationError:
+                    pass
+
+        return _summarize_trials(ctrl_obs, t_obs, t_effects)
 
 
 def _summarize_trials(

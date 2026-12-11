@@ -77,6 +77,8 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
         )
 
     # Primary outcome is SHOWN (verified, repeated effect!)
+    strong_anchors = [a for a in ev.anchors if a.source in _STRONG_ANCHOR_SOURCES]
+
     # Case 1: Anonymous tester
     if ev.tester_anonymous:
         if ev.spec_requires_auth is True:
@@ -89,6 +91,20 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
                 verdict=Verdict.VIOLATED,
                 reason="SPEC_AUTHENTICATION_VIOLATION",
                 violation_basis=ViolationBasis.SPEC_AUTHENTICATION,
+                evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+                anchors=list(ev.anchors),
+                measurements=measurements_summary,
+            )
+        if ev.action in (Action.WRITE, Action.DELETE) and strong_anchors:
+            return CaseResult(
+                case_id=ev.case_id,
+                operation=ev.operation,
+                tester=ev.tester,
+                owner=ev.resource.owner,
+                resource_id=ev.resource.resource_id,
+                verdict=Verdict.VIOLATED,
+                reason="REFUSAL_ANCHORED_ANONYMOUS_MUTATION",
+                violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
                 evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
                 anchors=list(ev.anchors),
                 measurements=measurements_summary,
@@ -116,7 +132,6 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
         )
 
     # Case 2: Authenticated cross-actor effect
-    strong_anchors = [a for a in ev.anchors if a.source in _STRONG_ANCHOR_SOURCES]
     allowed_alive = ev.alive_hypotheses & ALLOWED_HYPOTHESES
     anon_shown = any(
         m.cell.actor_slot == ActorSlot.ANONYMOUS and m.outcome == CellOutcome.SHOWN

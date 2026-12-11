@@ -240,6 +240,59 @@ class CellExecutor:
             )
         return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
 
+    def execute_association(
+        self,
+        *,
+        parent_resource: Resource,
+        actor_name: str,
+        assoc_op: Operation,
+        assoc_path: str,
+    ) -> CellMeasurement:
+        """Execute a controlled 2-param association POST/DELETE experiment on ``assoc_path``."""
+        act = Action.DELETE if assoc_op.method.upper() == "DELETE" else Action.WRITE
+        cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.BY_ID.value, state=StateChange.DEFAULT, action=act)
+        if not self.disposable:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="ASSOC_UNAVAILABLE")
+
+        body = generate_payload(assoc_op.request_schema, seed="assoc") if assoc_op.request_schema else None
+        outcome = self.runner.run_association(
+            owner=parent_resource.owner,
+            tester=actor_name,
+            method=assoc_op.method,
+            assoc_path=assoc_path,
+            body=body if isinstance(body, dict) else None,
+            repetitions=2,
+            disposable=self.disposable,
+            tag=f"cell:ASSOC:{assoc_op.method.upper()}",
+        )
+        if outcome.reproduced_effect:
+            return CellMeasurement(
+                cell,
+                actor_name,
+                CellOutcome.SHOWN,
+                statuses=outcome.treatment_statuses,
+                detail=f"ASSOC_{assoc_op.method.upper()}_REPRODUCED",
+                evidence_tags=outcome.evidence_tags,
+            )
+        if outcome.reproduced_denial:
+            anchor = Anchor(
+                kind="SERVER_REFUSAL",
+                source=ScopeEvidenceSource.SERVER_REFUSAL,
+                operation=assoc_op.key,
+                actor=actor_name,
+                statuses=outcome.treatment_statuses,
+                detail=f"Association {assoc_op.key} denied repeatedly",
+            )
+            return CellMeasurement(
+                cell,
+                actor_name,
+                CellOutcome.WITHHELD,
+                anchor=anchor,
+                statuses=outcome.treatment_statuses,
+                detail="ASSOC_DENIED",
+            )
+        return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
+
     def _execute_read_channel(
         self,
         cell: Cell,
@@ -399,6 +452,8 @@ class CellExecutor:
             repetitions=2,
             disposable=self.disposable,
             tag=f"cell:WRITE:{cell.actor_slot.value}",
+            parent_id=resource.parent_id,
+            parent_path=resource.parent_path,
         )
         op_key = f"{method} {resource.operation_path}"
         if outcome.reproduced_effect:
@@ -433,6 +488,8 @@ class CellExecutor:
             repetitions=2,
             disposable=self.disposable,
             tag=f"cell:DELETE:{cell.actor_slot.value}",
+            parent_id=resource.parent_id,
+            parent_path=resource.parent_path,
         )
         op_key = f"DELETE {resource.operation_path}"
         if outcome.reproduced_effect:

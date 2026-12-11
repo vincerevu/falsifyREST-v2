@@ -23,12 +23,26 @@ _SKIP_FK_KEYS = frozenset(
 
 def _coerce_fk_value(raw_id: str, prop_schema: dict[str, Any] | None) -> Any:
     schema_type = str((prop_schema or {}).get("type", "")).lower()
-    if schema_type in ("integer", "number"):
+    if schema_type == "string":
+        return str(raw_id)
+    if schema_type in ("integer", "number") or (not schema_type and raw_id.isdigit()):
         try:
             return int(raw_id)
         except ValueError:
             return raw_id
     return str(raw_id)
+
+
+def _is_soft_error(obs: Observation | None) -> bool:
+    """Return True if a 2xx JSON response explicitly signals an application-level error envelope."""
+    if obs is None or not obs.is_2xx or not isinstance(obs.body_json, dict):
+        return False
+    return str(obs.body_json.get("status", "")).lower() == "error" or obs.body_json.get("success") is False
+
+
+_UNIQUE_LIKE_KEYS: frozenset[str] = frozenset(
+    {"slug", "email", "username", "serial", "asset_tag", "tag", "code", "key"}
+)
 
 
 def _is_fk_field(field_name: str, prop_schema: dict[str, Any] | None, known_stems: set[str]) -> bool:
@@ -121,8 +135,9 @@ class FixtureManager:
         owner: str,
         body: Any,
         overrides: dict[str, Any] | None = None,
+        collection_path: str | None = None,
     ) -> Any:
-        """Populate foreign-key fields in ``body`` with real observed IDs from ``seed_pool``."""
+        """Populate foreign-key and untyped required fields in ``body`` with real observed values from ``seed_pool``."""
         if not isinstance(body, dict):
             return body
         if self.seed_pool is None:
@@ -135,6 +150,7 @@ class FixtureManager:
             else {}
         )
         known_stems = set(self.seed_pool.stems().keys())
+        col_for_lookup = collection_path or op.path
 
         for key in list(filled.keys()):
             if key in override_keys or key.lower() in _SKIP_FK_KEYS:
@@ -152,8 +168,20 @@ class FixtureManager:
                 ids = self.seed_pool.ids_for_stem(key, actor=owner) or self.seed_pool.ids_for_stem(key)
                 if ids:
                     chosen_id = ids[0]
+                else:
+                    chosen_id = self.seed_pool.nested_field_id(col_for_lookup, key)
             if chosen_id is not None:
                 filled[key] = _coerce_fk_value(chosen_id, prop_schema)
+                continue
+            # For untyped required fields with synthetic placeholders, prefer an observed real scalar value.
+            if (
+                key.lower() not in _UNIQUE_LIKE_KEYS
+                and isinstance(filled[key], str)
+                and filled[key].endswith("-val")
+            ):
+                obs_vals = self.seed_pool.observed_field_values(col_for_lookup, key)
+                if obs_vals:
+                    filled[key] = obs_vals[0]
         return filled
 
     def _next_id(self, label: str) -> str:
@@ -168,9 +196,12 @@ class FixtureManager:
         post_op: Operation,
         seed: str,
         overrides: dict[str, Any] | None,
+        tag: str = "fixture_create",
+        lookup_collection: str | None = None,
     ) -> Observation | None:
         is_multipart = "multipart/form-data" in post_op.request_media_type.lower()
         query = self.queries.queries_for(post_op.key, owner) if self.queries is not None else {}
+        col_lookup = lookup_collection or collection_path
         try:
             if is_multipart:
                 form_data, files = generate_multipart(post_op.request_schema, seed=seed)
@@ -186,7 +217,7 @@ class FixtureManager:
                         query=query,
                         body=form_data or None,
                         files=files,
-                        tag="fixture_create",
+                        tag=tag,
                     )
                 )
             base_payload = generate_payload(
@@ -195,7 +226,9 @@ class FixtureManager:
                 seed=seed,
                 required_only=True,
             )
-            payload = self._fill_foreign_keys(post_op, owner, base_payload, overrides=overrides)
+            payload = self._fill_foreign_keys(
+                post_op, owner, base_payload, overrides=overrides, collection_path=col_lookup
+            )
             obs = self.client.send(
                 Probe(
                     self._next_id("create"),
@@ -204,12 +237,12 @@ class FixtureManager:
                     collection_path,
                     query=query,
                     body=payload,
-                    tag="fixture_create",
+                    tag=tag,
                 )
             )
             # Validation-aware fallback 1: retry once using sanitized clone of observed seed + FK resolution.
-            if obs.status_code in (400, 422) and self.client.budget.can_afford(1):
-                template = self._seed_templates.get(collection_path.rstrip("/"))
+            if (obs.status_code in (400, 422) or _is_soft_error(obs)) and self.client.budget.can_afford(1):
+                template = self._seed_templates.get(col_lookup.rstrip("/"))
                 if template:
                     cloned = _clone_seed_body_for_create(template, overrides=overrides)
                     base_dict = base_payload if isinstance(base_payload, dict) else {}
@@ -218,6 +251,7 @@ class FixtureManager:
                         owner,
                         {**base_dict, **cloned},
                         overrides=overrides,
+                        collection_path=col_lookup,
                     )
                     if fallback_body and fallback_body != payload:
                         obs = self.client.send(
@@ -228,17 +262,19 @@ class FixtureManager:
                                 collection_path,
                                 query=query,
                                 body=fallback_body,
-                                tag="fixture_create",
+                                tag=tag,
                             )
                         )
             # Validation-aware fallback 2: retry once using spec-validated sample payload + FK resolution.
-            if obs.status_code in (400, 422) and self.client.budget.can_afford(1):
+            if (obs.status_code in (400, 422) or _is_soft_error(obs)) and self.client.budget.can_afford(1):
                 sample = self._sample_payloads.get(post_op.key)
                 if sample:
                     sample_body = dict(sample)
                     if overrides:
                         sample_body.update(overrides)
-                    sample_body = self._fill_foreign_keys(post_op, owner, sample_body, overrides=overrides)
+                    sample_body = self._fill_foreign_keys(
+                        post_op, owner, sample_body, overrides=overrides, collection_path=col_lookup
+                    )
                     if sample_body and sample_body != payload:
                         obs = self.client.send(
                             Probe(
@@ -248,12 +284,34 @@ class FixtureManager:
                                 collection_path,
                                 query=query,
                                 body=sample_body,
-                                tag="fixture_create",
+                                tag=tag,
                             )
                         )
             return obs
         except ProtectedOperationError:
             return None
+
+    def _find_nested_create_path(self, collection_path: str, parent_path: str | None) -> tuple[Operation, str] | None:
+        """If ``POST <collection_path>`` is absent, look for ``POST <parent_path>/<child_seg>`` matching stem."""
+        if not parent_path:
+            return None
+        col_stem = normalize_stem(collection_path)
+        if not col_stem:
+            return None
+        parent_op = self.openapi.match_path("GET", parent_path)
+        if parent_op is None:
+            return None
+        prefix = parent_op.path.rstrip("/") + "/"
+        for op in self.openapi.operations_by_method("POST"):
+            if not op.path.startswith(prefix):
+                continue
+            tail = op.path[len(prefix) :].strip("/")
+            if not tail or "/" in tail or tail.startswith("{"):
+                continue
+            t_stem = normalize_stem(tail)
+            if t_stem == col_stem or col_stem.endswith(t_stem):
+                return op, f"{parent_path.rstrip('/')}/{tail}"
+        return None
 
     def create_fixture(
         self,
@@ -264,9 +322,14 @@ class FixtureManager:
         parent_id: str | None = None,
         parent_path: str | None = None,
     ) -> ProvisionedFixture | None:
-        """Create one fresh resource as ``owner`` via ``POST <collection_path>``."""
+        """Create one fresh resource as ``owner`` via ``POST <collection_path>`` (or nested parent create)."""
         post_op = self.openapi.match_path("POST", collection_path)
+        post_target_path = collection_path
         item_op = find_item_operation(self.openapi, post_op.path if post_op else collection_path)
+        if post_op is None and item_op is not None and parent_path:
+            nested = self._find_nested_create_path(collection_path, parent_path)
+            if nested is not None:
+                post_op, post_target_path = nested
         if post_op is None or item_op is None:
             return None
         if not self.client.budget.can_afford(2):
@@ -275,12 +338,18 @@ class FixtureManager:
         seed = f"fx_{owner}_{self._seq + 1}"
         create_obs = self._send_create(
             owner=owner,
-            collection_path=collection_path,
+            collection_path=post_target_path,
             post_op=post_op,
             seed=seed,
             overrides=overrides,
+            lookup_collection=collection_path,
         )
-        if create_obs is None or not create_obs.is_2xx or not isinstance(create_obs.body_json, dict):
+        if (
+            create_obs is None
+            or not create_obs.is_2xx
+            or _is_soft_error(create_obs)
+            or not isinstance(create_obs.body_json, dict)
+        ):
             return None
 
         rid = extract_resource_id(create_obs.body_json)
@@ -301,6 +370,45 @@ class FixtureManager:
             body=create_obs.body_json,
         )
         return ProvisionedFixture(resource=res)
+
+    def probe_zero_param_post(
+        self,
+        *,
+        actor: str,
+        post_op: Operation,
+        cleanup_actors: list[str] | None = None,
+    ) -> Observation | None:
+        """Send one FK-grounded 0-param POST probe for Role Lattice BFLA and immediately clean up any created item."""
+        if not self.client.budget.can_afford(2):
+            return None
+        seed = f"fnpost_{actor}_{self._seq + 1}"
+        obs = self._send_create(
+            owner=actor,
+            collection_path=post_op.path,
+            post_op=post_op,
+            seed=seed,
+            overrides=None,
+            tag="function_probe_post",
+        )
+        if obs is not None and obs.is_2xx and not _is_soft_error(obs) and isinstance(obs.body_json, dict):
+            rid = extract_resource_id(obs.body_json)
+            if rid:
+                del_path = f"{post_op.path.rstrip('/')}/{rid}"
+                del_op = self.openapi.match_path("DELETE", del_path)
+                if del_op is not None:
+                    for cleaner in [actor, *(cleanup_actors or [])]:
+                        if not self.client.budget.can_afford(1):
+                            break
+                        q = self.queries.queries_for(del_op.key, cleaner) if self.queries is not None else {}
+                        try:
+                            del_obs = self.client.send(
+                                Probe(self._next_id("fn_cleanup"), cleaner, "DELETE", del_path, query=q, tag="cleanup")
+                            )
+                        except ProtectedOperationError:
+                            break
+                        if del_obs.is_2xx or del_obs.is_not_found:
+                            break
+        return obs
 
     def mutate_fixture(
         self,

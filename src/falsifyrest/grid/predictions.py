@@ -101,7 +101,7 @@ def predict(
 
     if (
         cell.actor_slot == ActorSlot.TESTER
-        and cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value)
+        and cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value, Channel.PARENT_EMBED.value)
         and hypothesis == IntentHypothesis.FIELD_PRIVATE
     ):
         # If FIELD_PRIVATE justifies TESTER's access to this object (meaning the access field is

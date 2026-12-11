@@ -47,6 +47,8 @@ class SeedPool:
         self._stem_to_paths: dict[str, list[str]] = defaultdict(list)
         # Observed scalar values per (collection_path, field_name) for valid-format mutation fallback
         self._field_values: dict[tuple[str, str], list[Any]] = defaultdict(list)
+        # Observed raw sample bodies per collection_path (up to 3) for nested FK / date extraction
+        self._sample_bodies: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     def record_container_id(self, collection_path: str, actor: str, resource_id: str) -> None:
         """Index an observed ID from any 0-param GET collection (even without a GET /{id} item route)."""
@@ -68,11 +70,22 @@ class SeedPool:
         if not isinstance(source, dict):
             return
         norm_path = collection_path.rstrip("/") or "/"
+        if len(self._sample_bodies[norm_path]) < 3:
+            self._sample_bodies[norm_path].append(dict(source))
         for k, v in source.items():
             if isinstance(v, (str, int, float, bool)) and v is not None:
                 vals = self._field_values[(norm_path, k)]
                 if v not in vals and len(vals) < 12:
                     vals.append(v)
+            elif isinstance(v, dict):
+                # Capture wrapped scalar dates (e.g. {"date": "2026-01-01", "formatted": "..."})
+                for sub_k in ("date", "datetime", "value"):
+                    sv = v.get(sub_k)
+                    if isinstance(sv, (str, int, float)) and not isinstance(sv, bool) and str(sv).strip():
+                        vals = self._field_values[(norm_path, k)]
+                        if sv not in vals and len(vals) < 12:
+                            vals.append(sv)
+                        break
 
     def add(self, resource: Resource) -> None:
         key = (resource.operation_path, resource.resource_id)
@@ -148,3 +161,41 @@ class SeedPool:
         """Return distinct scalar values observed for ``field_name`` in ``collection_path``."""
         norm_path = collection_path.rstrip("/") or "/"
         return list(self._field_values.get((norm_path, field_name), ()))
+
+    def observed_values_matching_param(self, collection_path: str, param_name: str, *, limit: int = 2) -> list[str]:
+        """Return observed scalar string values on ``collection_path`` matching ``param_name`` or its tail token."""
+        norm_path = collection_path.rstrip("/") or "/"
+        target_low = param_name.lower()
+        tail_token = target_low.split("_")[-1]
+        out: list[str] = []
+        for (cpath, fname), vals in self._field_values.items():
+            if cpath != norm_path:
+                continue
+            fl = fname.lower()
+            if fl == target_low or (len(tail_token) >= 3 and (fl.endswith(f"_{tail_token}") or fl == tail_token)):
+                for v in vals:
+                    if isinstance(v, str) and v.strip() and "/" not in v and len(v.strip()) <= 40:
+                        s = v.strip()
+                        if s not in out:
+                            out.append(s)
+                            if len(out) >= limit:
+                                return out
+        return out
+
+    def nested_field_id(self, collection_path: str, fk_field: str) -> str | None:
+        """Extract a real ID from nested objects inside observed bodies of ``collection_path`` (e.g. ``asset_id`` -> ``body['asset']['id']``)."""
+        norm_path = collection_path.rstrip("/") or "/"
+        stem = normalize_stem(fk_field)
+        if not stem:
+            return None
+        for body in self._sample_bodies.get(norm_path, ()):
+            for k, v in body.items():
+                if not isinstance(v, dict):
+                    continue
+                k_stem = normalize_stem(k)
+                if k_stem == stem or (len(stem) >= 4 and (k_stem.startswith(stem) or stem.endswith(k_stem))):
+                    for pk in ("id", "uuid", "_id"):
+                        raw = v.get(pk)
+                        if isinstance(raw, (str, int)) and not isinstance(raw, bool) and str(raw).strip():
+                            return str(raw).strip()
+        return None
