@@ -288,6 +288,11 @@ def test_block2_fk_aware_fixture_creation_and_observed_value_patch_fallback() ->
         assert store["101"]["category_code"] == "CAT-BETA"
         assert fm.cleanup(fx) is True
 
+        # Regression: scalar (non-dict) request_schema payload must never raise ValueError in _fill_foreign_keys
+        scalar_op = spec.get("POST", "/api/v1/assets")
+        assert scalar_op is not None
+        assert fm._fill_foreign_keys(scalar_op, "alice", "test-val") == "test-val"
+
 
 def test_block3_role_concept_split_and_soft_refusal() -> None:
     """ROLE_CONCEPT_SPLIT detects parent-refused / child-allowed non-empty leaks (incl. soft-403) and ignores empty lists."""

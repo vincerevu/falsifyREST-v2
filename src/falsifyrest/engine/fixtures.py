@@ -119,11 +119,13 @@ class FixtureManager:
         self,
         op: Operation,
         owner: str,
-        body: dict[str, Any],
+        body: Any,
         overrides: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> Any:
         """Populate foreign-key fields in ``body`` with real observed IDs from ``seed_pool``."""
-        if self.seed_pool is None or not isinstance(body, dict):
+        if not isinstance(body, dict):
+            return body
+        if self.seed_pool is None:
             return dict(body)
         filled = dict(body)
         override_keys = set(overrides.keys()) if overrides else set()
@@ -210,10 +212,11 @@ class FixtureManager:
                 template = self._seed_templates.get(collection_path.rstrip("/"))
                 if template:
                     cloned = _clone_seed_body_for_create(template, overrides=overrides)
+                    base_dict = base_payload if isinstance(base_payload, dict) else {}
                     fallback_body = self._fill_foreign_keys(
                         post_op,
                         owner,
-                        {**base_payload, **cloned},
+                        {**base_dict, **cloned},
                         overrides=overrides,
                     )
                     if fallback_body and fallback_body != payload:
