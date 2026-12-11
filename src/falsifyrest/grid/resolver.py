@@ -37,6 +37,50 @@ _OWNER_FIELD_KEYS: frozenset[str] = frozenset(
         "author",
     }
 )
+_SUMMARY_STUB_KEYS: frozenset[str] = frozenset(
+    {
+        "id",
+        "uuid",
+        "_id",
+        "key",
+        "slug",
+        "code",
+        "number",
+        "name",
+        "title",
+        "label",
+        "text",
+        "color",
+        "colour",
+        "visible",
+        "active",
+        "enabled",
+        "archived",
+        "type",
+        "status",
+        "parent",
+        "parentid",
+        "parent_id",
+        "parenttitle",
+        "parent_title",
+        "meta",
+        "metafields",
+        "meta_fields",
+    }
+)
+
+
+def _is_compact_summary_stub(
+    measurement: CellMeasurement,
+    detail_keys: frozenset[str],
+) -> bool:
+    """Return True when a LISTING item is strictly a compact reference/dropdown stub of a rich detail object."""
+    if not measurement.matched_item_keys or len(detail_keys) < 6:
+        return False
+    if len(measurement.matched_item_keys) * 2 >= len(detail_keys):
+        return False
+    # All non-empty string values in the listing item must be basic display/identifier labels.
+    return measurement.matched_item_string_keys.issubset(_SUMMARY_STUB_KEYS)
 
 
 @dataclass
@@ -335,6 +379,9 @@ class GridResolver:
                 evidence.anchors.append(primary_m.anchor)
             results = [evidence]
             if action == Action.READ and primary_m.anchor is not None and not tester_actor.anonymous:
+                detail_keys = primary_m.control_keys
+                if not detail_keys and isinstance(resource.body, dict):
+                    detail_keys = frozenset(str(k).lower() for k in resource.body.keys())
                 results.extend(
                     self._discover_cross_channel_leaks(
                         resource=resource,
@@ -342,6 +389,7 @@ class GridResolver:
                         refusal_anchor=primary_m.anchor,
                         same_tenant=same_tenant,
                         declared_channels=declared_channels,
+                        detail_keys=detail_keys,
                     )
                 )
             return results
@@ -566,6 +614,7 @@ class GridResolver:
         refusal_anchor: Anchor,
         same_tenant: bool,
         declared_channels: list[DeclaredChannel] | None,
+        detail_keys: frozenset[str] = frozenset(),
     ) -> list[GridEvidence]:
         """P2 Grid Discovery: BY_ID was refused -> probe other channels for the same object."""
         declared_map = {d.name: d for d in (declared_channels or [])}
@@ -578,6 +627,8 @@ class GridResolver:
                 declared_channels=declared_map,
             )
             if m.outcome != CellOutcome.SHOWN:
+                continue
+            if cell.channel == Channel.LISTING.value and _is_compact_summary_stub(m, detail_keys):
                 continue
             cross_anchor = Anchor(
                 kind="SERVER_REFUSAL",

@@ -13,6 +13,8 @@ from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationErro
 from falsifyrest.substrate.models import Operation, Probe, Resource
 from falsifyrest.substrate.openapi import OpenAPISpec, generate_multipart, generate_payload
 
+_DIRECT_USER_PARAM_WORDS: tuple[str, ...] = ("creator", "owner", "user", "author")
+
 
 def extract_items(body_json: Any) -> list[dict[str, Any]]:
     """Extract a list of item objects from bare JSON arrays or wrapped collection envelopes."""
@@ -191,82 +193,54 @@ def acquire_from_trace(
     return seed_pool
 
 
-def acquire_live_seeds(
+def _is_direct_user_filter_param(param_name: str) -> bool:
+    low = param_name.lower()
+    return any(word in low for word in _DIRECT_USER_PARAM_WORDS)
+
+
+def _extract_producer_field(item: Any, field: str) -> str:
+    if isinstance(item, dict):
+        return str(item.get(field, "") or "").strip()
+    return str(getattr(item, field, "") or "").strip()
+
+
+def _propagate_scope_query(
+    openapi: OpenAPISpec,
+    queries: QueryCarrier,
+    *,
+    col_op: Operation,
+    item_op: Operation | None,
+    actor: str,
+    qp_name: str,
+    cid: str,
+    mandatory_scope: bool,
+) -> None:
+    """Record an accepted query scope for ``col_op`` and its matching resource sibling operations."""
+    query = {qp_name: cid}
+    queries.record(col_op.key, actor, query)
+    col_norm = col_op.path.rstrip("/")
+    item_norm = item_op.path.rstrip("/") if item_op is not None else None
+    for sib in openapi.operations:
+        sib_norm = sib.path.rstrip("/")
+        is_sibling = sib_norm == col_norm or (
+            item_norm is not None and (sib_norm == item_norm or sib_norm.startswith(item_norm + "/"))
+        )
+        if not is_sibling:
+            continue
+        declares_param = any(str(qp.get("name", "")) == qp_name for qp in sib.query_params)
+        if declares_param or mandatory_scope:
+            queries.record(sib.key, actor, query)
+
+
+def _harvest_nested_children(
     *,
     client: HTTPClient,
     openapi: OpenAPISpec,
-    identity_binder: IdentityBinder | None = None,
-    seed_pool: SeedPool | None = None,
-    queries: QueryCarrier | None = None,
-    priors: NamePriors | None = None,
-    disposable: bool = False,
-) -> SeedPool:
-    """Harvest real resources from a live staging target across all authenticated actors."""
-    pool = seed_pool if seed_pool is not None else SeedPool()
-    q_carrier = queries if queries is not None else QueryCarrier()
-    name_priors = priors or NamePriors(enabled=True)
-    self_path = identity_binder.endpoint.path if identity_binder and identity_binder.endpoint else None
-
-    auth_actors = [a for a in client.actors.values() if not a.anonymous]
-    probe_seq = 0
-
-    def next_probe_id(tag: str) -> str:
-        nonlocal probe_seq
-        probe_seq += 1
-        return f"acq:{tag}:{probe_seq}"
-
-    # 1. Harvest top-level 0-param GET collections
-    collection_ops = [
-        op
-        for op in openapi.operations_by_method("GET")
-        if not op.path_params
-        and op.path != self_path
-        and not name_priors.is_self_identity_path(op.path)
-    ]
-
-    # Track which actors see each (item_op_path, rid) to prefer unique owners over shared listings.
-    seen_by: dict[tuple[str, str], list[tuple[str, Resource]]] = {}
-
-    for col_op in collection_ops:
-        item_op = find_item_operation(openapi, col_op.path)
-        if item_op is None:
-            continue
-        for actor in auth_actors:
-            if not client.budget.can_afford(1):
-                break
-            try:
-                obs = client.send(Probe(next_probe_id("list"), actor.name, "GET", col_op.path, tag="acquisition"))
-            except ProtectedOperationError:
-                continue
-            if not obs.is_2xx or not obs.is_json or obs.is_html:
-                continue
-            items = extract_items(obs.body_json)
-            if not items and disposable:
-                created = _try_create_seed(client, openapi, col_op.path, item_op, actor.name, actor.tenant, next_probe_id)
-                if created is not None:
-                    seen_by.setdefault((item_op.path, created.resource_id), []).append((actor.name, created))
-                continue
-            for item in items:
-                rid = extract_resource_id(item)
-                if not rid:
-                    continue
-                item_path = _fill_path(item_op.path, {item_op.path_params[-1]: rid})
-                res = Resource(
-                    resource_id=rid,
-                    owner=actor.name,
-                    operation_path=item_op.path,
-                    item_path=item_path,
-                    collection_path=col_op.path,
-                    tenant=actor.tenant,
-                    body=item,
-                )
-                seen_by.setdefault((item_op.path, rid), []).append((actor.name, res))
-
-    for (_op_path, _rid), entries in seen_by.items():
-        pool.add(_pick_best_owner_entry(entries, identity_binder))
-
-    # 2. Harvest one level of nested child collections under discovered parent resources
-    parents = list(pool.all_resources())
+    pool: SeedPool,
+    queries: QueryCarrier,
+    parents: list[Resource],
+    next_probe_id: Any,
+) -> None:
     for parent in parents:
         parent_op = openapi.get("GET", parent.operation_path)
         if parent_op is None or not parent_op.path_params:
@@ -277,9 +251,17 @@ def acquire_live_seeds(
             if child_item_op is None or not client.budget.can_afford(1):
                 continue
             concrete_col = _fill_path(child_col_op.path, {parent_param_name: parent.resource_id})
+            child_query = queries.queries_for(child_col_op.key, parent.owner)
             try:
                 obs = client.send(
-                    Probe(next_probe_id("child_list"), parent.owner, "GET", concrete_col, tag="acquisition")
+                    Probe(
+                        next_probe_id("child_list"),
+                        parent.owner,
+                        "GET",
+                        concrete_col,
+                        query=child_query,
+                        tag="acquisition",
+                    )
                 )
             except ProtectedOperationError:
                 continue
@@ -289,6 +271,7 @@ def acquire_live_seeds(
                 cid = extract_resource_id(item)
                 if not cid:
                     continue
+                pool.record_container_id(concrete_col, parent.owner, cid)
                 child_param_name = child_item_op.path_params[-1]
                 concrete_item = _fill_path(
                     child_item_op.path,
@@ -308,7 +291,314 @@ def acquire_live_seeds(
                     )
                 )
 
-    _ = q_carrier  # Reserved for query-param extraction during acquisition
+
+def harvest_query_scoped_collections(
+    *,
+    client: HTTPClient,
+    openapi: OpenAPISpec,
+    seed_pool: SeedPool,
+    queries: QueryCarrier,
+    identity_binder: IdentityBinder | None = None,
+    priors: NamePriors | None = None,
+    param_producers: list[Any] | None = None,
+    disposable: bool = False,
+    target_ops: list[Operation] | None = None,
+    mandatory_scope_paths: set[str] | None = None,
+) -> int:
+    """Harvest 0-param GET collections that require a container/scope query parameter.
+
+    Resolves candidate query parameter values from ``seed_pool`` via either explicit
+    ``param_producers`` (e.g. validated LLM graph edges) or deterministic stem matching.
+    Returns the number of newly added resources.
+    """
+    name_priors = priors or NamePriors(enabled=True)
+    self_path = identity_binder.endpoint.path if identity_binder and identity_binder.endpoint else None
+    auth_actors = [a for a in client.actors.values() if not a.anonymous]
+    mandatory_paths = mandatory_scope_paths or set()
+
+    # Build lookup from (consumer_op_key, param_name) -> [producer_paths]
+    explicit_producers: dict[tuple[str, str], list[str]] = {}
+    for edge in param_producers or ():
+        pin = _extract_producer_field(edge, "param_in").lower() or "query"
+        if pin != "query":
+            continue
+        cop = _extract_producer_field(edge, "consumer_op")
+        pname = _extract_producer_field(edge, "param_name")
+        ppath = _extract_producer_field(edge, "producer_path")
+        if cop and pname and ppath:
+            explicit_producers.setdefault((cop, pname), []).append(ppath)
+
+    if target_ops is not None:
+        candidates = list(target_ops)
+    else:
+        candidates = [
+            op
+            for op in openapi.operations_by_method("GET")
+            if not op.path_params
+            and op.path != self_path
+            and not name_priors.is_self_identity_path(op.path)
+            and (op.query_params or any(k[0] == op.key for k in explicit_producers))
+        ]
+
+    probe_seq = 0
+
+    def next_probe_id(tag: str) -> str:
+        nonlocal probe_seq
+        probe_seq += 1
+        return f"acq_q:{tag}:{probe_seq}"
+
+    seen_by: dict[tuple[str, str], list[tuple[str, Resource]]] = {}
+    before_count = len(seed_pool)
+
+    for col_op in candidates:
+        item_op = find_item_operation(openapi, col_op.path)
+        if item_op is not None and seed_pool.for_operation(item_op.path):
+            continue
+
+        # Collect candidate query param names from OpenAPI and explicit producer edges
+        qp_names: list[str] = []
+        for qp in col_op.query_params:
+            name = str(qp.get("name", "")).strip()
+            if name and name not in qp_names:
+                qp_names.append(name)
+        for (cop, pname) in explicit_producers:
+            if cop == col_op.key and pname not in qp_names:
+                qp_names.append(pname)
+
+        mandatory_scope = col_op.path.rstrip("/") in mandatory_paths
+        for qp_name in qp_names:
+            explicit_paths = explicit_producers.get((col_op.key, qp_name), [])
+            if not explicit_paths and _is_direct_user_filter_param(qp_name):
+                continue
+
+            matched_any = False
+            for actor in auth_actors:
+                if not client.budget.can_afford(1):
+                    break
+                cids: list[str] = []
+                for ppath in explicit_paths:
+                    for rid in seed_pool.ids_for_path(ppath, actor=actor.name):
+                        if rid not in cids:
+                            cids.append(rid)
+                if not cids and not explicit_paths:
+                    cids = seed_pool.ids_for_stem(qp_name, actor=actor.name)
+                if not cids:
+                    continue
+
+                # Cap to 2 container IDs per actor to keep acquisition budget tight.
+                for cid in cids[:2]:
+                    if not client.budget.can_afford(1):
+                        break
+                    try:
+                        obs = client.send(
+                            Probe(
+                                next_probe_id("qlist"),
+                                actor.name,
+                                "GET",
+                                col_op.path,
+                                query={qp_name: cid},
+                                tag="acquisition",
+                            )
+                        )
+                    except ProtectedOperationError:
+                        break
+                    if not obs.is_2xx or not obs.is_json or obs.is_html:
+                        continue
+
+                    matched_any = True
+                    _propagate_scope_query(
+                        openapi,
+                        queries,
+                        col_op=col_op,
+                        item_op=item_op,
+                        actor=actor.name,
+                        qp_name=qp_name,
+                        cid=cid,
+                        mandatory_scope=mandatory_scope,
+                    )
+                    items = extract_items(obs.body_json)
+                    if not items and disposable and item_op is not None:
+                        created = _try_create_seed(
+                            client,
+                            openapi,
+                            col_op.path,
+                            item_op,
+                            actor.name,
+                            actor.tenant,
+                            next_probe_id,
+                            query={qp_name: cid},
+                        )
+                        if created is not None:
+                            seed_pool.record_container_id(col_op.path, actor.name, created.resource_id)
+                            seen_by.setdefault((item_op.path, created.resource_id), []).append((actor.name, created))
+                            break
+                        continue
+
+                    for item in items:
+                        rid = extract_resource_id(item)
+                        if not rid:
+                            continue
+                        seed_pool.record_container_id(col_op.path, actor.name, rid)
+                        if item_op is None:
+                            continue
+                        item_path = _fill_path(item_op.path, {item_op.path_params[-1]: rid})
+                        res = Resource(
+                            resource_id=rid,
+                            owner=actor.name,
+                            operation_path=item_op.path,
+                            item_path=item_path,
+                            collection_path=col_op.path,
+                            tenant=actor.tenant,
+                            body=item,
+                        )
+                        seen_by.setdefault((item_op.path, rid), []).append((actor.name, res))
+                    if items:
+                        break
+            if matched_any:
+                break
+
+    newly_added: list[Resource] = []
+    for (_op_path, _rid), entries in seen_by.items():
+        chosen = _pick_best_owner_entry(entries, identity_binder)
+        seed_pool.add(chosen)
+        newly_added.append(chosen)
+
+    if newly_added:
+        _harvest_nested_children(
+            client=client,
+            openapi=openapi,
+            pool=seed_pool,
+            queries=queries,
+            parents=newly_added,
+            next_probe_id=next_probe_id,
+        )
+    return len(seed_pool) - before_count
+
+
+def acquire_live_seeds(
+    *,
+    client: HTTPClient,
+    openapi: OpenAPISpec,
+    identity_binder: IdentityBinder | None = None,
+    seed_pool: SeedPool | None = None,
+    queries: QueryCarrier | None = None,
+    priors: NamePriors | None = None,
+    param_producers: list[Any] | None = None,
+    disposable: bool = False,
+) -> SeedPool:
+    """Harvest real resources and container IDs from a live staging target across authenticated actors."""
+    pool = seed_pool if seed_pool is not None else SeedPool()
+    q_carrier = queries if queries is not None else QueryCarrier()
+    name_priors = priors or NamePriors(enabled=True)
+    self_path = identity_binder.endpoint.path if identity_binder and identity_binder.endpoint else None
+
+    auth_actors = [a for a in client.actors.values() if not a.anonymous]
+    probe_seq = 0
+
+    def next_probe_id(tag: str) -> str:
+        nonlocal probe_seq
+        probe_seq += 1
+        return f"acq:{tag}:{probe_seq}"
+
+    # 1. Harvest top-level 0-param GET collections (including container-only collections without GET /{id})
+    collection_ops = [
+        op
+        for op in openapi.operations_by_method("GET")
+        if not op.path_params
+        and op.path != self_path
+        and not name_priors.is_self_identity_path(op.path)
+    ]
+    all_col_paths = {op.path.rstrip("/") for op in collection_ops}
+
+    # Track which actors see each (item_op_path, rid) to prefer unique owners over shared listings.
+    seen_by: dict[tuple[str, str], list[tuple[str, Resource]]] = {}
+    query_scoped_candidates: list[Operation] = []
+    mandatory_scope_paths: set[str] = set()
+
+    for col_op in collection_ops:
+        item_op = find_item_operation(openapi, col_op.path)
+        col_norm = col_op.path.rstrip("/")
+        # Skip sub-endpoints under an existing 0-param collection when they have no item route (e.g. /items/export)
+        if item_op is None and any(
+            p != col_norm and col_norm.startswith(p + "/") for p in all_col_paths
+        ):
+            continue
+
+        found_items_here = False
+        saw_client_error = False
+        for actor in auth_actors:
+            if not client.budget.can_afford(1):
+                break
+            try:
+                obs = client.send(Probe(next_probe_id("list"), actor.name, "GET", col_op.path, tag="acquisition"))
+            except ProtectedOperationError:
+                continue
+            if obs.status_code is not None and 400 <= obs.status_code < 500:
+                saw_client_error = True
+                continue
+            if not obs.is_2xx or not obs.is_json or obs.is_html:
+                continue
+            items = extract_items(obs.body_json)
+            if not items and disposable and item_op is not None and not col_op.query_params:
+                created = _try_create_seed(client, openapi, col_op.path, item_op, actor.name, actor.tenant, next_probe_id)
+                if created is not None:
+                    found_items_here = True
+                    pool.record_container_id(col_op.path, actor.name, created.resource_id)
+                    seen_by.setdefault((item_op.path, created.resource_id), []).append((actor.name, created))
+                continue
+            for item in items:
+                rid = extract_resource_id(item)
+                if not rid:
+                    continue
+                found_items_here = True
+                pool.record_container_id(col_op.path, actor.name, rid)
+                if item_op is None:
+                    continue
+                item_path = _fill_path(item_op.path, {item_op.path_params[-1]: rid})
+                res = Resource(
+                    resource_id=rid,
+                    owner=actor.name,
+                    operation_path=item_op.path,
+                    item_path=item_path,
+                    collection_path=col_op.path,
+                    tenant=actor.tenant,
+                    body=item,
+                )
+                seen_by.setdefault((item_op.path, rid), []).append((actor.name, res))
+
+        if not found_items_here and col_op.query_params:
+            query_scoped_candidates.append(col_op)
+            if saw_client_error:
+                mandatory_scope_paths.add(col_norm)
+
+    for (_op_path, _rid), entries in seen_by.items():
+        pool.add(_pick_best_owner_entry(entries, identity_binder))
+
+    # 2. Harvest one level of nested child collections under discovered parent resources
+    _harvest_nested_children(
+        client=client,
+        openapi=openapi,
+        pool=pool,
+        queries=q_carrier,
+        parents=list(pool.all_resources()),
+        next_probe_id=next_probe_id,
+    )
+
+    # 3. Deterministic query-scoped collection harvesting using observed container IDs
+    if query_scoped_candidates and pool.stems():
+        harvest_query_scoped_collections(
+            client=client,
+            openapi=openapi,
+            seed_pool=pool,
+            queries=q_carrier,
+            identity_binder=identity_binder,
+            priors=name_priors,
+            param_producers=param_producers,
+            disposable=disposable,
+            target_ops=query_scoped_candidates,
+            mandatory_scope_paths=mandatory_scope_paths,
+        )
+
     return pool
 
 
@@ -320,6 +610,7 @@ def _try_create_seed(
     owner: str,
     tenant: str | None,
     next_id: Any,
+    query: dict[str, Any] | None = None,
 ) -> Resource | None:
     post_op = openapi.get("POST", collection_path)
     if post_op is None or not client.budget.can_afford(1):
@@ -329,12 +620,29 @@ def _try_create_seed(
         if "multipart/form-data" in post_op.request_media_type.lower():
             form_data, files = generate_multipart(post_op.request_schema, seed=seed)
             obs = client.send(
-                Probe(next_id("create"), owner, "POST", collection_path, body=form_data or None, files=files, tag="acquisition_create")
+                Probe(
+                    next_id("create"),
+                    owner,
+                    "POST",
+                    collection_path,
+                    query=dict(query or {}),
+                    body=form_data or None,
+                    files=files,
+                    tag="acquisition_create",
+                )
             )
         else:
             payload = generate_payload(post_op.request_schema, seed=seed, required_only=True)
             obs = client.send(
-                Probe(next_id("create"), owner, "POST", collection_path, body=payload, tag="acquisition_create")
+                Probe(
+                    next_id("create"),
+                    owner,
+                    "POST",
+                    collection_path,
+                    query=dict(query or {}),
+                    body=payload,
+                    tag="acquisition_create",
+                )
             )
     except ProtectedOperationError:
         return None

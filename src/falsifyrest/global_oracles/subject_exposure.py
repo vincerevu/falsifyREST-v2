@@ -19,6 +19,12 @@ _PHONE_RE = re.compile(r"^\+?[0-9][0-9\s\-().]{7,18}[0-9]$")
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _TOKEN_RE = re.compile(r"^(eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}|(sk|pk|tok|key|secret|pat)_[A-Za-z0-9_-]{8,})$")
 _ISO_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?)?$")
+_ADMIN_ROLE_WORDS: frozenset[str] = frozenset({"super", "root", "admin", "host"})
+
+
+def _is_admin_role(role: str) -> bool:
+    low = role.lower()
+    return any(w in low for w in _ADMIN_ROLE_WORDS)
 
 
 @dataclass(frozen=True)
@@ -85,10 +91,12 @@ def analyze_subject_exposure(
     observations: list[Observation],
     actors: dict[str, Actor],
     identity_values: dict[str, frozenset[str]] | None = None,
+    server_roles: dict[str, str] | None = None,
     min_exposures: int = 2,
 ) -> list[SubjectExposureEvent]:
     """Detect sensitive subject-scoped values leaking to other actors with anti-FP guards."""
     id_vals = identity_values or {}
+    roles_map = server_roles or {}
     # 1. Values ever exposed to anonymous are public -> never subject-private.
     public_values: set[str] = set()
     for obs in observations:
@@ -194,6 +202,12 @@ def analyze_subject_exposure(
         _, _, source_target = subject_of[val]
         ref_statuses = tuple(refusals_on_source.get((tester, source_target), ()))
         refusal_anchored = len(ref_statuses) >= 2
+
+        # Administrative RBAC guard: an admin/super/root/host actor reading user/account metadata
+        # without any server refusal is expected RBAC visibility, not a non-refusal privacy leak.
+        tester_role = roles_map.get(tester) or actors[tester].role
+        if not refusal_anchored and _is_admin_role(tester_role):
+            continue
 
         if not refusal_anchored and len(obs_list) < min_exposures:
             # Still record single exposure as SUSPECTED downstream via adjudicator

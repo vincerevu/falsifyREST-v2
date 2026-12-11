@@ -36,6 +36,54 @@ class CellMeasurement:
     detail: str = ""
     evidence_tags: tuple[str, ...] = ()
     query: dict[str, Any] = field(default_factory=dict)
+    control_keys: frozenset[str] = frozenset()
+    matched_item_keys: frozenset[str] = frozenset()
+    matched_item_string_keys: frozenset[str] = frozenset()
+
+
+_PRIMARY_ID_KEYS: tuple[str, ...] = ("id", "uuid", "_id", "key", "slug")
+_COLLECTION_ENVELOPE_KEYS: tuple[str, ...] = ("items", "data", "results", "records", "entries", "rows")
+
+
+def _extract_object_keys(body_json: Any) -> frozenset[str]:
+    if not isinstance(body_json, dict):
+        return frozenset()
+    source = body_json.get("data") if isinstance(body_json.get("data"), dict) else body_json
+    return frozenset(str(k).lower() for k in source.keys())
+
+
+def _extract_matched_listing_item(observations: tuple[Any, ...], resource_id: str) -> tuple[frozenset[str], frozenset[str]]:
+    """Return ``(all_keys, non_empty_string_keys)`` of the listing item matching ``resource_id``."""
+    for obs in observations:
+        if not obs.is_2xx or not obs.is_json or obs.is_html:
+            continue
+        body = obs.body_json
+        items: list[Any] | None = None
+        if isinstance(body, list):
+            items = body
+        elif isinstance(body, dict):
+            for key in _COLLECTION_ENVELOPE_KEYS:
+                if isinstance(body.get(key), list):
+                    items = body[key]
+                    break
+            if items is None:
+                list_vals = [v for v in body.values() if isinstance(v, list)]
+                if len(list_vals) == 1:
+                    items = list_vals[0]
+        if not items:
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            for pk in _PRIMARY_ID_KEYS:
+                val = item.get(pk)
+                if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip() == resource_id:
+                    all_keys = frozenset(str(k).lower() for k in item.keys())
+                    str_keys = frozenset(
+                        str(k).lower() for k, v in item.items() if isinstance(v, str) and v.strip()
+                    )
+                    return all_keys, str_keys
+    return frozenset(), frozenset()
 
 
 def _role_rank(role: str) -> int:
@@ -245,7 +293,18 @@ class CellExecutor:
         matched_op = self.openapi.match_path("GET", path)
         op_key = matched_op.key if matched_op else f"GET {path}"
 
+        control_keys = (
+            _extract_object_keys(outcome.control_observation.body_json)
+            if outcome.control_observation is not None and outcome.control_observation.is_json
+            else frozenset()
+        )
+
         if outcome.reproduced_effect:
+            matched_keys, matched_str_keys = (
+                _extract_matched_listing_item(outcome.treatment_observations, resource.resource_id)
+                if is_listing_channel
+                else (frozenset(), frozenset())
+            )
             return CellMeasurement(
                 cell=cell,
                 actor=actor_name,
@@ -253,6 +312,9 @@ class CellExecutor:
                 statuses=outcome.treatment_statuses,
                 detail=f"SHOWN_VIA_{cell.channel}",
                 query=dict(query) if query else {},
+                control_keys=control_keys,
+                matched_item_keys=matched_keys,
+                matched_item_string_keys=matched_str_keys,
             )
 
         if outcome.reproduced_denial:
@@ -272,6 +334,7 @@ class CellExecutor:
                 anchor=anchor,
                 statuses=refusal_statuses,
                 detail="DENIED_REPRODUCED",
+                control_keys=control_keys,
             )
 
         # Listing omission: owner's listing showed the resource (control_ok=True),

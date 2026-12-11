@@ -237,6 +237,11 @@ def adjudicate_role_anomaly(anomaly: RoleAnomaly) -> CaseResult:
         "repeated_refusals": anomaly.repeated_refusals,
     }
     if anomaly.repeated_refusals >= 2:
+        tier = (
+            EvidenceTier.ROLE_CONCEPT_SPLIT
+            if anomaly.kind == "ROLE_CONCEPT_SPLIT"
+            else EvidenceTier.REFUSAL_ANCHORED
+        )
         return CaseResult(
             case_id=case_id,
             operation=anomaly.operation,
@@ -244,7 +249,7 @@ def adjudicate_role_anomaly(anomaly: RoleAnomaly) -> CaseResult:
             verdict=Verdict.VIOLATED,
             reason=anomaly.kind,
             violation_basis=ViolationBasis.ROLE_REFUSAL,
-            evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+            evidence_tier=tier,
             anchors=[anomaly.anchor],
             measurements=measurements,
         )

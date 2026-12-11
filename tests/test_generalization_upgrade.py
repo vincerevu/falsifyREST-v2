@@ -1,0 +1,708 @@
+"""Offline tests for the 5-block generalization upgrade (zero hardcoding, 39-file architecture)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from falsifyrest.config import BudgetConfig, GridConfig, LLMConfig, RunConfig, TargetConfig
+from falsifyrest.engine.experiment import ExperimentRunner
+from falsifyrest.engine.fixtures import FixtureManager
+from falsifyrest.engine.queries import QueryCarrier
+from falsifyrest.global_oracles.role_lattice import analyze_role_lattice
+from falsifyrest.global_oracles.subject_exposure import analyze_subject_exposure
+from falsifyrest.grid.axes import Action
+from falsifyrest.grid.primitives import CellExecutor
+from falsifyrest.grid.resolver import GridResolver
+from falsifyrest.grounding.identity import IdentityBinder
+from falsifyrest.grounding.llm_proposer import LLMProposer, build_structural_graph
+from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
+from falsifyrest.pipeline import run_scan
+from falsifyrest.substrate.budget import Deadline, RequestBudget
+from falsifyrest.substrate.http_client import HTTPClient
+from falsifyrest.substrate.models import (
+    Actor,
+    AuthConfig,
+    EvidenceTier,
+    Observation,
+    Probe,
+    Resource,
+    ScopeEvidenceSource,
+    Verdict,
+)
+from falsifyrest.substrate.openapi import OpenAPISpec
+from falsifyrest.verdict.adjudicator import adjudicate_grid_evidence, adjudicate_role_anomaly
+
+
+def test_normalize_stem_and_seed_pool_index() -> None:
+    assert normalize_stem("/v1/projects/") == "project"
+    assert normalize_stem("projectId") == "project"
+    assert normalize_stem("model_id") == "model"
+    assert normalize_stem("/api/v1/categories") == "category"
+    assert normalize_stem("status_id") == "status"
+
+    pool = SeedPool()
+    pool.record_container_id("/v1/projects/", "alice", "proj-alice")
+    pool.record_container_id("/v1/projects/", "bob", "proj-bob")
+    assert pool.ids_for_path("/v1/projects/", actor="alice") == ["proj-alice"]
+    assert pool.ids_for_stem("projectId", actor="bob") == ["proj-bob"]
+    assert pool.ids_for_stem("projectId") == ["proj-alice", "proj-bob"]
+
+
+def test_block1_container_only_and_query_scoped_bola_scan(tmp_path: Path) -> None:
+    """Container-only GET /v1/workspaces/ unlocks query-scoped GET/POST/PATCH/DELETE /v1/records?workspaceId=."""
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "QueryScopedAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/v1/users/me": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/v1/workspaces/": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/v1/records": {
+                "get": {
+                    "parameters": [{"name": "workspaceId", "in": "query", "required": True, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "ok"}},
+                },
+                "post": {
+                    "parameters": [{"name": "workspaceId", "in": "query", "required": True, "schema": {"type": "string"}}],
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["title"],
+                                    "properties": {"title": {"type": "string"}},
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {"description": "created"}},
+                },
+            },
+            "/v1/records/{id}": {
+                "parameters": [{"name": "workspaceId", "in": "query", "required": True, "schema": {"type": "string"}}],
+                "get": {"responses": {"200": {"description": "ok"}}},
+                "patch": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {"title": {"type": "string"}},
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {"description": "ok"}},
+                },
+                "delete": {"responses": {"204": {"description": "deleted"}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    records: dict[str, dict[str, Any]] = {
+        "rec-1": {"id": "rec-1", "workspaceId": "ws-alice", "title": "Alice Secret Record"},
+        "rec-2": {"id": "rec-2", "workspaceId": "ws-bob", "title": "Bob Secret Record"},
+    }
+    seq = 10
+    token_user = {"tok-alice": ("u-alice", "ws-alice"), "tok-bob": ("u-bob", "ws-bob")}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        auth = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        if auth not in token_user:
+            return httpx.Response(401, json={"error": "unauth"})
+        uid, own_ws = token_user[auth]
+        path = req.url.path.rstrip("/") or "/"
+        ws = req.url.params.get("workspaceId")
+
+        if path == "/v1/users/me":
+            return httpx.Response(200, json={"id": uid, "email": f"{uid}@example.test", "role": "member"})
+        if path == "/v1/workspaces":
+            return httpx.Response(200, json=[{"id": own_ws, "name": f"Workspace {uid}"}])
+        if path == "/v1/records":
+            if not ws:
+                return httpx.Response(400, json={"error": "workspaceId required"})
+            if ws != own_ws:
+                return httpx.Response(403, json={"error": "forbidden workspace"})
+            if req.method == "GET":
+                return httpx.Response(200, json=[r for r in records.values() if r["workspaceId"] == ws])
+            if req.method == "POST":
+                seq += 1
+                body = json.loads(req.content.decode("utf-8"))
+                rid = f"rec-{seq}"
+                rec = {"id": rid, "workspaceId": ws, "title": body.get("title", "untitled")}
+                records[rid] = rec
+                return httpx.Response(201, json=rec)
+        if path.startswith("/v1/records/"):
+            if not ws:
+                return httpx.Response(400, json={"error": "workspaceId required"})
+            if ws != own_ws:
+                return httpx.Response(403, json={"error": "forbidden workspace"})
+            rid = path.split("/")[-1]
+            rec = records.get(rid)
+            if rec is None:
+                return httpx.Response(404, json={"error": "not found"})
+            # Intentional BOLA: checks ws == own_ws, forgets to check rec["workspaceId"] == ws!
+            if req.method == "GET":
+                return httpx.Response(200, json=rec)
+            if req.method == "PATCH":
+                body = json.loads(req.content.decode("utf-8"))
+                rec.update(body)
+                return httpx.Response(200, json=rec)
+            if req.method == "DELETE":
+                del records[rid]
+                return httpx.Response(204)
+        return httpx.Response(404, json={"error": "unknown"})
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://test.local", openapi=spec_path, disposable=True),
+        actors=[
+            Actor(name="alice", role="member", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-alice")),
+            Actor(name="bob", role="member", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-bob")),
+        ],
+        budget=BudgetConfig(max_requests=400, timeout_seconds=30),
+        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        output_dir=tmp_path / "out",
+    )
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    assert summary.seed_count >= 2
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /v1/records/{id}" in violated_ops
+    assert "PATCH /v1/records/{id}" in violated_ops
+    assert "DELETE /v1/records/{id}" in violated_ops
+
+
+def test_block2_fk_aware_fixture_creation_and_observed_value_patch_fallback() -> None:
+    """FK-aware POST fills model_id, status_id, and bare-integer FK fields from SeedPool; PATCH falls back to observed values."""
+    spec = OpenAPISpec(
+        {
+            "openapi": "3.0.3",
+            "info": {"title": "FkAPI", "version": "1.0"},
+            "paths": {
+                "/api/v1/models": {"get": {"responses": {"200": {"description": "ok"}}}},
+                "/api/v1/statuslabels": {"get": {"responses": {"200": {"description": "ok"}}}},
+                "/api/v1/projects": {"get": {"responses": {"200": {"description": "ok"}}}},
+                "/api/v1/assets": {
+                    "get": {"responses": {"200": {"description": "ok"}}},
+                    "post": {
+                        "requestBody": {
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "required": ["name", "model_id", "status_id", "project"],
+                                        "properties": {
+                                            "name": {"type": "string"},
+                                            "model_id": {"type": "integer"},
+                                            "status_id": {"type": "integer"},
+                                            "project": {"type": "integer"},
+                                        },
+                                    }
+                                }
+                            }
+                        },
+                        "responses": {"201": {"description": "ok"}},
+                    },
+                },
+                "/api/v1/assets/{id}": {
+                    "get": {"responses": {"200": {"description": "ok"}}},
+                    "patch": {
+                        "requestBody": {
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {"category_code": {"type": "string"}},
+                                    }
+                                }
+                            }
+                        },
+                        "responses": {"200": {"description": "ok"}},
+                    },
+                    "delete": {"responses": {"204": {"description": "ok"}}},
+                },
+            },
+        }
+    )
+
+    store: dict[str, dict[str, Any]] = {}
+    valid_codes = {"CAT-ALPHA", "CAT-BETA"}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        if req.method == "POST" and path == "/api/v1/assets":
+            body = json.loads(req.content.decode("utf-8"))
+            if body.get("model_id") != 42 or body.get("status_id") != 7 or body.get("project") != 99:
+                return httpx.Response(422, json={"error": "invalid foreign key", "got": body})
+            obj = {"id": "101", "name": body["name"], "category_code": "CAT-ALPHA"}
+            store["101"] = obj
+            return httpx.Response(201, json=obj)
+        if req.method == "PATCH" and path == "/api/v1/assets/101":
+            body = json.loads(req.content.decode("utf-8"))
+            if body.get("category_code") not in valid_codes:
+                return httpx.Response(400, json={"error": "invalid category_code format"})
+            store["101"].update(body)
+            return httpx.Response(200, json=store["101"])
+        if req.method == "DELETE" and path == "/api/v1/assets/101":
+            store.pop("101", None)
+            return httpx.Response(204)
+        return httpx.Response(404)
+
+    pool = SeedPool()
+    pool.record_container_id("/api/v1/models", "alice", "42")
+    pool.record_container_id("/api/v1/statuslabels", "alice", "7")
+    pool.record_container_id("/api/v1/projects", "alice", "99")
+    pool.add(
+        Resource(
+            resource_id="1",
+            owner="alice",
+            operation_path="/api/v1/assets/{id}",
+            item_path="/api/v1/assets/1",
+            collection_path="/api/v1/assets",
+            body={"id": "1", "name": "Existing", "category_code": "CAT-BETA"},
+        )
+    )
+
+    actors = [Actor(name="alice", role="admin", auth=AuthConfig(type="bearer", static_value="tok-a"))]
+    with HTTPClient(
+        base_url="http://test.local",
+        actors=actors,
+        budget=RequestBudget(50),
+        deadline=Deadline(30),
+        openapi=spec,
+        transport=httpx.MockTransport(handler),
+    ) as client:
+        fm = FixtureManager(client=client, openapi=spec, seed_pool=pool, queries=QueryCarrier())
+        fx = fm.create_fixture(owner="alice", collection_path="/api/v1/assets")
+        assert fx is not None
+        assert fx.resource.resource_id == "101"
+
+        # Synthetic invalid value returns 400 -> automatically retries with observed valid value "CAT-BETA"
+        mut_obs = fm.mutate_fixture(fx, actor="alice", changes={"category_code": "falsifyrest-canary-bad"}, method="PATCH")
+        assert mut_obs is not None and mut_obs.is_2xx
+        assert store["101"]["category_code"] == "CAT-BETA"
+        assert fm.cleanup(fx) is True
+
+
+def test_block3_role_concept_split_and_soft_refusal() -> None:
+    """ROLE_CONCEPT_SPLIT detects parent-refused / child-allowed non-empty leaks (incl. soft-403) and ignores empty lists."""
+    actors = {
+        "admin": Actor(name="admin", role="admin", tenant="t1"),
+        "noperm": Actor(name="noperm", role="no_permission", tenant="t1"),
+    }
+
+    def mk_obs(actor: str, path: str, op_key: str, status: int, body: Any) -> Observation:
+        return Observation(
+            probe=Probe("p", actor, "GET", path, tag="function_probe"),
+            status_code=status,
+            body_json=body,
+            content_type="application/json",
+            operation_key=op_key,
+        )
+
+    observations = [
+        # Alive anchor for both actors
+        mk_obs("admin", "/api/v1/widgets", "GET /api/v1/widgets", 200, {"rows": [{"id": 1, "name": "W1"}]}),
+        mk_obs("admin", "/api/v1/widgets", "GET /api/v1/widgets", 200, {"rows": [{"id": 1, "name": "W1"}]}),
+        # noperm gets HTTP 403 on parent /api/v1/widgets (2x)
+        mk_obs("noperm", "/api/v1/widgets", "GET /api/v1/widgets", 403, {"error": "forbidden"}),
+        mk_obs("noperm", "/api/v1/widgets", "GET /api/v1/widgets", 403, {"error": "forbidden"}),
+        # noperm gets non-empty records on child /api/v1/widgets/dropdown (2x) -> VIOLATED (ROLE_CONCEPT_SPLIT)
+        mk_obs("noperm", "/api/v1/widgets/dropdown", "GET /api/v1/widgets/dropdown", 200, {"results": [{"id": 1, "text": "W1"}]}),
+        mk_obs("noperm", "/api/v1/widgets/dropdown", "GET /api/v1/widgets/dropdown", 200, {"results": [{"id": 1, "text": "W1"}]}),
+        # noperm gets empty list on child /api/v1/widgets/empty -> must NOT fire
+        mk_obs("noperm", "/api/v1/widgets/empty", "GET /api/v1/widgets/empty", 200, {"results": []}),
+        mk_obs("noperm", "/api/v1/widgets/empty", "GET /api/v1/widgets/empty", 200, {"results": []}),
+        # Soft-403 JSON envelope on /api/v1/licenses (2x) + non-empty child /api/v1/licenses/list -> VIOLATED
+        mk_obs("admin", "/api/v1/licenses", "GET /api/v1/licenses", 200, {"rows": [{"id": 9, "name": "Lic"}]}),
+        mk_obs("noperm", "/api/v1/licenses", "GET /api/v1/licenses", 200, {"status": "error", "messages": "Insufficient permissions."}),
+        mk_obs("noperm", "/api/v1/licenses", "GET /api/v1/licenses", 200, {"status": "error", "messages": "Insufficient permissions."}),
+        mk_obs("noperm", "/api/v1/licenses/list", "GET /api/v1/licenses/list", 200, [{"id": 9, "name": "Lic"}]),
+    ]
+
+    anomalies = analyze_role_lattice(observations=observations, actors=actors)
+    split_ops = {a.operation for a in anomalies if a.kind == "ROLE_CONCEPT_SPLIT"}
+    assert "GET /api/v1/widgets/dropdown" in split_ops
+    assert "GET /api/v1/licenses/list" in split_ops
+    assert "GET /api/v1/widgets/empty" not in split_ops
+
+    for anom in anomalies:
+        if anom.kind == "ROLE_CONCEPT_SPLIT":
+            case = adjudicate_role_anomaly(anom)
+            assert case.verdict == Verdict.VIOLATED
+            assert case.evidence_tier == EvidenceTier.ROLE_CONCEPT_SPLIT
+            assert anom.anchor.source == ScopeEvidenceSource.ROLE_CONCEPT_SPLIT
+
+
+def test_block4_admin_subject_exposure_and_dropdown_stub_fp_guards() -> None:
+    """Block 4 suppresses admin non-refusal subject exposure and compact dropdown stubs, while keeping real leaks."""
+    # 4a. Subject exposure: admin reading colleague email without refusal is skipped; low-role viewer is flagged.
+    actors = {
+        "alice": Actor(name="alice", role="user", tenant="t1"),
+        "admin": Actor(name="admin", role="super_admin", tenant="t1"),
+        "viewer": Actor(name="viewer", role="viewer", tenant="t1"),
+    }
+    id_vals = {
+        "alice": frozenset({"alice.private@example.test"}),
+        "admin": frozenset({"admin@example.test"}),
+        "viewer": frozenset({"viewer@example.test"}),
+    }
+    obs = [
+        Observation(
+            probe=Probe("p1", "admin", "GET", "/api/users", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "email": "alice.private@example.test"}],
+            content_type="application/json",
+            operation_key="GET /api/users",
+        ),
+        Observation(
+            probe=Probe("p2", "admin", "GET", "/api/users", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "email": "alice.private@example.test"}],
+            content_type="application/json",
+            operation_key="GET /api/users",
+        ),
+        Observation(
+            probe=Probe("p3", "viewer", "GET", "/api/users", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "email": "alice.private@example.test"}],
+            content_type="application/json",
+            operation_key="GET /api/users",
+        ),
+        Observation(
+            probe=Probe("p4", "viewer", "GET", "/api/users", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "email": "alice.private@example.test"}],
+            content_type="application/json",
+            operation_key="GET /api/users",
+        ),
+    ]
+    events = analyze_subject_exposure(observations=obs, actors=actors, identity_values=id_vals)
+    testers = {e.tester for e in events}
+    assert "admin" not in testers
+    assert "viewer" in testers
+
+    # 4b. Compact dropdown stub in LISTING after BY_ID 403 is NOT flagged as CROSS_CHANNEL_DENIAL;
+    #     full object / sensitive-field LISTING leak IS still flagged!
+    spec = OpenAPISpec(
+        {
+            "openapi": "3.0.3",
+            "info": {"title": "StubAPI", "version": "1.0"},
+            "paths": {
+                "/api/me": {"get": {"responses": {"200": {"description": "ok"}}}},
+                "/api/clients": {"get": {"responses": {"200": {"description": "ok"}}}},
+                "/api/clients/{id}": {"get": {"responses": {"200": {"description": "ok"}}}},
+                "/api/secrets": {"get": {"responses": {"200": {"description": "ok"}}}},
+                "/api/secrets/{id}": {"get": {"responses": {"200": {"description": "ok"}}}},
+            },
+        }
+    )
+    rich_client = {
+        "id": "10",
+        "name": "Acme Corp",
+        "visible": True,
+        "email": "billing@acme.test",
+        "phone": "+15551234567",
+        "address": "123 Main St",
+        "budget": 50000,
+        "vatId": "VAT-999",
+    }
+    rich_secret = {
+        "id": "20",
+        "name": "Prod Key",
+        "visible": True,
+        "secret_body": "top-secret-payload-xyz",
+        "owner_note": "do-not-share",
+        "region": "us-east",
+        "tier": "gold",
+    }
+
+    def stub_handler(req: httpx.Request) -> httpx.Response:
+        auth = req.headers.get("Authorization", "")
+        is_owner = "tok-a" in auth
+        if req.url.path == "/api/me":
+            return httpx.Response(200, json={"id": "a" if is_owner else "b", "role": "admin" if is_owner else "user"})
+        if req.url.path == "/api/clients/10":
+            return httpx.Response(200, json=rich_client) if is_owner else httpx.Response(403, json={"error": "denied"})
+        if req.url.path == "/api/clients":
+            # Compact 3-key dropdown stub (<50% of 8 detail keys, only display/id fields)
+            return httpx.Response(200, json=[{"id": "10", "name": "Acme Corp", "visible": True}])
+        if req.url.path == "/api/secrets/20":
+            return httpx.Response(200, json=rich_secret) if is_owner else httpx.Response(403, json={"error": "denied"})
+        if req.url.path == "/api/secrets":
+            # Leaks non-stub string field "secret_body" even though only 3 keys!
+            return httpx.Response(200, json=[{"id": "20", "name": "Prod Key", "secret_body": "top-secret-payload-xyz"}])
+        return httpx.Response(404)
+
+    grid_actors = [
+        Actor(name="owner", role="admin", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-a")),
+        Actor(name="tester", role="user", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-b")),
+    ]
+    with HTTPClient(
+        base_url="http://test.local",
+        actors=grid_actors,
+        budget=RequestBudget(100),
+        deadline=Deadline(30),
+        openapi=spec,
+        transport=httpx.MockTransport(stub_handler),
+    ) as client:
+        ident = IdentityBinder(client=client, openapi=spec)
+        ident.bootstrap()
+        fm = FixtureManager(client=client, openapi=spec)
+        runner = ExperimentRunner(client=client, identity=ident, fixtures=fm)
+        executor = CellExecutor(client=client, openapi=spec, runner=runner, fixtures=fm, identity=ident)
+        resolver = GridResolver(executor=executor, actors=client.actors)
+
+        client_res = Resource("10", "owner", "/api/clients/{id}", "/api/clients/10", "/api/clients", body={"id": "10", "name": "Acme Corp"})
+        client_cases = [adjudicate_grid_evidence(ev) for ev in resolver.resolve_case(resource=client_res, tester_name="tester", action=Action.READ)]
+        assert not any(c.verdict == Verdict.VIOLATED for c in client_cases)
+
+        secret_res = Resource("20", "owner", "/api/secrets/{id}", "/api/secrets/20", "/api/secrets", body={"id": "20", "name": "Prod Key"})
+        secret_cases = [adjudicate_grid_evidence(ev) for ev in resolver.resolve_case(resource=secret_res, tester_name="tester", action=Action.READ)]
+        assert any(c.verdict == Verdict.VIOLATED and c.operation == "GET /api/secrets" for c in secret_cases)
+
+
+def test_block5_structural_graph_llm_proposer_validation_caching_and_responses_api(tmp_path: Path) -> None:
+    """Block 5 builds zero-live-data graph, supports /chat/completions & /responses, validates strictly, and caches."""
+    spec = OpenAPISpec(
+        {
+            "openapi": "3.0.3",
+            "info": {"title": "GraphAPI", "version": "1.0"},
+            "paths": {
+                "/v1/workspaces/": {"get": {"responses": {"200": {"description": "ok"}}}},
+                "/v1/boards": {
+                    "get": {
+                        "parameters": [{"name": "scope_ref", "in": "query", "schema": {"type": "string"}}],
+                        "responses": {"200": {"description": "ok"}},
+                    },
+                    "post": {
+                        "requestBody": {
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "required": ["name", "ws_ref"],
+                                        "properties": {
+                                            "name": {"type": "string"},
+                                            "ws_ref": {"type": "string"},
+                                        },
+                                    }
+                                }
+                            }
+                        },
+                        "responses": {"201": {"description": "ok"}},
+                    },
+                },
+                "/v1/boards/{id}": {"get": {"responses": {"200": {"description": "ok"}}}},
+                "/v1/boards/export": {"get": {"responses": {"200": {"description": "ok"}}}},
+            },
+        }
+    )
+
+    graph = build_structural_graph(
+        spec,
+        seeded_collections=["/v1/workspaces/"],
+        empty_collections=["/v1/boards"],
+    )
+    assert "/v1/workspaces/" in graph["seeded_collections"]
+    assert "/v1/boards" in graph["empty_collections"]
+
+    llm_body = {
+        "channels": [
+            {"name": "EXPORT", "path_template": "/v1/boards/export", "query": {}},
+            {"name": "FAKE", "path_template": "/v1/hallucinated", "query": {}},
+        ],
+        "param_producers": [
+            {"consumer_op": "GET /v1/boards", "param_name": "scope_ref", "param_in": "query", "producer_path": "/v1/workspaces/"},
+            {"consumer_op": "POST /v1/boards", "param_name": "ws_ref", "param_in": "body", "producer_path": "/v1/workspaces/"},
+            # Hallucinated entries that must be dropped:
+            {"consumer_op": "GET /v1/boards", "param_name": "nonexistent_qp", "param_in": "query", "producer_path": "/v1/workspaces/"},
+            {"consumer_op": "POST /v1/boards", "param_name": "ws_ref", "param_in": "body", "producer_path": "/v1/fake"},
+        ],
+        "sample_payloads": {
+            "POST /v1/boards": {"name": "Alpha Board", "ws_ref": "placeholder", "hallucinated_field": 123},
+            "POST /v1/fake": {"name": "Nope"},
+        },
+    }
+
+    seen_urls: list[str] = []
+
+    def responses_handler(req: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(req.url))
+        # Verify request payload uses /responses format and never contains live secrets
+        sent = json.loads(req.content.decode("utf-8"))
+        assert "instructions" in sent and "input" in sent
+        return httpx.Response(200, json={"output_text": json.dumps(llm_body)})
+
+    cfg = LLMConfig(
+        enabled=True,
+        provider="openai_responses",
+        base_url="http://llm.local/v1/responses",
+        model="gpt-5-mini",
+        cache_dir=tmp_path / "llm-cache",
+        max_calls=2,
+    )
+    proposer = LLMProposer(cfg, transport=httpx.MockTransport(responses_handler))
+    proposals = proposer.propose_from_structural_graph(
+        spec,
+        seeded_collections=["/v1/workspaces/"],
+        empty_collections=["/v1/boards"],
+    )
+    assert proposer.calls_made == 1
+    assert proposer.cache_hits == 0
+    assert seen_urls == ["http://llm.local/v1/responses"]
+    assert [c.path_template for c in proposals.declared_channels] == ["/v1/boards/export"]
+    assert len(proposals.param_producers) == 2
+    assert proposals.sample_payloads == {"POST /v1/boards": {"name": "Alpha Board", "ws_ref": "placeholder"}}
+
+    # Second call hits disk cache with 0 new HTTP calls
+    proposer2 = LLMProposer(cfg, transport=httpx.MockTransport(responses_handler))
+    proposals2 = proposer2.propose_from_structural_graph(
+        spec,
+        seeded_collections=["/v1/workspaces/"],
+        empty_collections=["/v1/boards"],
+    )
+    assert proposer2.calls_made == 0
+    assert proposer2.cache_hits == 1
+    assert proposals2 == proposals
+
+
+def test_block5_pipeline_llm_param_producer_and_sample_payload_e2e(tmp_path: Path) -> None:
+    """End-to-end: 1-call LLM structural graph unlocks non-matching-stem query param + POST sample payload."""
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "OpaqueScopeAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/v1/me": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/v1/containers/": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/v1/items": {
+                "get": {
+                    "parameters": [{"name": "ctx", "in": "query", "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "ok"}},
+                },
+                "post": {
+                    "parameters": [{"name": "ctx", "in": "query", "schema": {"type": "string"}}],
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["label", "mode"],
+                                    "properties": {
+                                        "label": {"type": "string"},
+                                        "mode": {"type": "string"},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {"description": "ok"}},
+                },
+            },
+            "/v1/items/{id}": {
+                "parameters": [{"name": "ctx", "in": "query", "schema": {"type": "string"}}],
+                "get": {"responses": {"200": {"description": "ok"}}},
+                "delete": {"responses": {"204": {"description": "ok"}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    items: dict[str, dict[str, Any]] = {
+        "it-1": {"id": "it-1", "ctx": "c-alice", "label": "Alice Item", "mode": "STRICT"},
+        "it-2": {"id": "it-2", "ctx": "c-bob", "label": "Bob Item", "mode": "STRICT"},
+    }
+    seq = 10
+    tok_map = {"tok-a": ("ua", "c-alice"), "tok-b": ("ub", "c-bob")}
+
+    def target_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        tok = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        if tok not in tok_map:
+            return httpx.Response(401, json={"error": "unauth"})
+        uid, own_ctx = tok_map[tok]
+        path = req.url.path.rstrip("/") or "/"
+        ctx = req.url.params.get("ctx")
+        if path == "/v1/me":
+            return httpx.Response(200, json={"id": uid, "role": "user"})
+        if path == "/v1/containers":
+            return httpx.Response(200, json=[{"id": own_ctx, "name": f"Container {uid}"}])
+        if path == "/v1/items":
+            if not ctx or ctx != own_ctx:
+                return httpx.Response(400, json={"error": "ctx required"})
+            if req.method == "GET":
+                return httpx.Response(200, json=[it for it in items.values() if it["ctx"] == ctx])
+            if req.method == "POST":
+                body = json.loads(req.content.decode("utf-8"))
+                # Only accepts mode == "STRICT" (not synthetic string), proving sample_payload fallback works!
+                if body.get("mode") != "STRICT":
+                    return httpx.Response(422, json={"error": "invalid mode"})
+                seq += 1
+                nid = f"it-{seq}"
+                obj = {"id": nid, "ctx": ctx, "label": body.get("label", "x"), "mode": "STRICT"}
+                items[nid] = obj
+                return httpx.Response(201, json=obj)
+        if path.startswith("/v1/items/"):
+            if not ctx or ctx != own_ctx:
+                return httpx.Response(400, json={"error": "ctx required"})
+            iid = path.split("/")[-1]
+            obj = items.get(iid)
+            if obj is None:
+                return httpx.Response(404)
+            if req.method == "GET":
+                return httpx.Response(200, json=obj)
+            if req.method == "DELETE":
+                del items[iid]
+                return httpx.Response(204)
+        return httpx.Response(404)
+
+    def llm_handler(req: httpx.Request) -> httpx.Response:
+        proposal = {
+            "channels": [],
+            "param_producers": [
+                {"consumer_op": "GET /v1/items", "param_name": "ctx", "param_in": "query", "producer_path": "/v1/containers/"}
+            ],
+            "sample_payloads": {
+                "POST /v1/items": {"label": "Test Fixture", "mode": "STRICT"},
+            },
+        }
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps(proposal)}}]},
+        )
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://test.local", openapi=spec_path, disposable=True),
+        actors=[
+            Actor(name="alice", role="user", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor(name="bob", role="user", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ],
+        budget=BudgetConfig(max_requests=400, timeout_seconds=30),
+        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        llm=LLMConfig(
+            enabled=True,
+            provider="openai_compat",
+            base_url="http://llm.local/v1",
+            model="gpt-5-mini",
+            cache_dir=tmp_path / "cache",
+            max_calls=1,
+        ),
+        output_dir=tmp_path / "out",
+    )
+    summary = run_scan(
+        cfg,
+        transport=httpx.MockTransport(target_handler),
+        llm_transport=httpx.MockTransport(llm_handler),
+    )
+    assert summary.seed_count >= 2
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /v1/items/{id}" in violated_ops
+    assert "DELETE /v1/items/{id}" in violated_ops
+

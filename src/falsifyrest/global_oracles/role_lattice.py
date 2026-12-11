@@ -14,13 +14,29 @@ from falsifyrest.substrate.models import Actor, Anchor, Observation, ScopeEviden
 
 _SELF_OR_AUTH_RE = re.compile(r"(?i)/(me|self|whoami|profile|userinfo|login|logout|auth|token|refresh)(/|$)")
 _SECRET_VALUE_RE = re.compile(r"^(eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}|(sk|pk|tok|key|secret)_[A-Za-z0-9_-]{8,})$")
+_SOFT_REFUSAL_PHRASES: tuple[str, ...] = (
+    "insufficient permission",
+    "permission denied",
+    "not authorized",
+    "unauthorized",
+    "forbidden",
+    "access denied",
+    "not allowed",
+)
+_NON_RECORD_SUBPATHS: frozenset[str] = frozenset(
+    {"health", "ping", "status", "version", "info", "me", "self", "schema", "count", "summary", "metrics"}
+)
+_COLLECTION_ENVELOPE_KEYS: tuple[str, ...] = ("items", "data", "results", "records", "entries", "rows")
+_META_ONLY_KEYS: frozenset[str] = frozenset(
+    {"total", "count", "page", "limit", "offset", "status", "ok", "success", "message", "messages", "pagination"}
+)
 
 
 @dataclass(frozen=True)
 class RoleAnomaly:
     """Detected role-level (BFLA) anomaly from the passive Role x Operation lattice."""
 
-    kind: str  # ROLE_LATTICE_INVERSION | ROLE_CHANNEL_DENIAL
+    kind: str  # ROLE_LATTICE_INVERSION | ROLE_CHANNEL_DENIAL | ROLE_CONCEPT_SPLIT
     operation: str
     allowed_group: str
     refused_group: str
@@ -51,12 +67,60 @@ def _is_self_or_auth(operation_key: str) -> bool:
     return bool(_SELF_OR_AUTH_RE.search(path))
 
 
+def _is_soft_auth_refusal(obs: Observation) -> bool:
+    """Detect HTTP 2xx JSON envelopes explicitly signaling an authorization refusal."""
+    if not obs.is_2xx or obs.is_html or not isinstance(obs.body_json, dict):
+        return False
+    body = obs.body_json
+    is_error_envelope = str(body.get("status", "")).lower() == "error" or body.get("success") is False
+    if not is_error_envelope:
+        return False
+    for key in _COLLECTION_ENVELOPE_KEYS:
+        val = body.get(key)
+        if isinstance(val, list) and val:
+            return False
+    msg_parts = [
+        str(body.get(k, ""))
+        for k in ("messages", "message", "error", "detail")
+        if body.get(k) is not None
+    ]
+    joined = " ".join(msg_parts).lower()
+    return any(phrase in joined for phrase in _SOFT_REFUSAL_PHRASES)
+
+
 def _is_allow(obs: Observation) -> bool:
     if not obs.is_2xx or obs.is_html:
         return False
     if obs.probe.method.upper() == "GET" and obs.status_code == 204:
         return False
+    if _is_soft_auth_refusal(obs):
+        return False
     return True
+
+
+def _has_non_empty_records(obs: Observation) -> bool:
+    """Return True iff ``obs`` is a non-error JSON 2xx response containing actual non-empty record data."""
+    if not _is_allow(obs) or not obs.is_json:
+        return False
+    body = obs.body_json
+    if isinstance(body, list):
+        return len(body) > 0
+    if isinstance(body, dict):
+        if str(body.get("status", "")).lower() == "error" or body.get("success") is False:
+            return False
+        for key in _COLLECTION_ENVELOPE_KEYS:
+            if key in body:
+                val = body[key]
+                if isinstance(val, list):
+                    return len(val) > 0
+                if isinstance(val, dict):
+                    return len(val) > 0
+        list_vals = [v for v in body.values() if isinstance(v, list)]
+        if list_vals:
+            return any(len(v) > 0 for v in list_vals)
+        non_meta = {k: v for k, v in body.items() if k.lower() not in _META_ONLY_KEYS and v not in (None, "", [], {})}
+        return bool(non_meta)
+    return False
 
 
 def _secret_strings(obj: Any, *, _depth: int = 0) -> set[str]:
@@ -127,7 +191,7 @@ def analyze_role_lattice(
             continue
         tenant, role = grp
         actors_in_group[(tenant, role)].add(obs.probe.actor)
-        kind = "ALLOW" if _is_allow(obs) else ("REFUSE" if obs.is_refusal else "OTHER")
+        kind = "REFUSE" if (obs.is_refusal or _is_soft_auth_refusal(obs)) else ("ALLOW" if _is_allow(obs) else "OTHER")
         if kind == "OTHER":
             continue
         concrete = obs.probe.path.split("?", 1)[0]
@@ -238,6 +302,7 @@ def analyze_role_lattice(
                         )
 
         # 2. Same-family ROLE_CHANNEL_DENIAL (role refused GET o', but another GET o returns its secret/item)
+        emitted_channel_denials: set[tuple[str, str]] = set()
         for fam_ops in ops_by_family.values():
             get_ops = [op for op in fam_ops if op.startswith("GET ")]
             if len(get_ops) < 2:
@@ -268,6 +333,7 @@ def analyze_role_lattice(
                         if not leaked:
                             continue
                         tester_actor = a_obs[0].probe.actor
+                        emitted_channel_denials.add((role, a_op))
                         anchor = Anchor(
                             kind="ROLE_REFUSAL",
                             source=ScopeEvidenceSource.ROLE_CHANNEL_DENIAL,
@@ -289,5 +355,68 @@ def analyze_role_lattice(
                                 tester_actor=tester_actor,
                             )
                         )
+
+        # 3. Same-concept ROLE_CONCEPT_SPLIT: role refused on parent 0-param GET <base>,
+        #    not allowed on item GET <base>/{...}, yet allowed with non-empty records on static child GET <base>/<subpath>.
+        zero_param_gets = [op for op in ops if op.startswith("GET ") and "{" not in op]
+        for role in roles:
+            for r_op in zero_param_gets:
+                if cell.get((role, r_op)) != "REFUSE":
+                    continue
+                r_statuses = tuple(role_refusals[(tenant, role, r_op)])
+                if len(r_statuses) < min_refusals:
+                    continue
+                base_path = r_op[4:].rstrip("/")
+                if not base_path:
+                    continue
+                # Skip if this role is allowed to read individual items under base_path/{...}.
+                has_item_allow = any(
+                    op.startswith(f"GET {base_path}/")
+                    and "{" in op[len(f"GET {base_path}/") :]
+                    and "/" not in op[len(f"GET {base_path}/") :].strip("/")
+                    and cell.get((role, op)) == "ALLOW"
+                    for op in ops
+                )
+                if has_item_allow:
+                    continue
+                for a_op in zero_param_gets:
+                    if a_op == r_op or (role, a_op) in emitted_channel_denials:
+                        continue
+                    if cell.get((role, a_op)) != "ALLOW":
+                        continue
+                    a_path = a_op[4:].rstrip("/")
+                    if not a_path.startswith(base_path + "/"):
+                        continue
+                    subpath = a_path[len(base_path) + 1 :]
+                    if not subpath or "/" in subpath or subpath.lower() in _NON_RECORD_SUBPATHS:
+                        continue
+                    a_obs = role_allows.get((tenant, role, a_op), ())
+                    if not any(_has_non_empty_records(o) for o in a_obs):
+                        continue
+                    tester_actor = a_obs[0].probe.actor
+                    anchor = Anchor(
+                        kind="ROLE_REFUSAL",
+                        source=ScopeEvidenceSource.ROLE_CONCEPT_SPLIT,
+                        operation=r_op,
+                        actor=tester_actor,
+                        statuses=r_statuses,
+                        detail=(
+                            f"Role {role!r} refused parent collection {r_op} "
+                            f"but received non-empty records via child endpoint {a_op}"
+                        ),
+                    )
+                    anomalies.append(
+                        RoleAnomaly(
+                            kind="ROLE_CONCEPT_SPLIT",
+                            operation=a_op,
+                            allowed_group=role,
+                            refused_group=role,
+                            tenant=tenant,
+                            witness_operations=(r_op,),
+                            anchor=anchor,
+                            repeated_refusals=len(r_statuses),
+                            tester_actor=tester_actor,
+                        )
+                    )
 
     return anomalies

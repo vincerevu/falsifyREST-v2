@@ -31,11 +31,13 @@ from falsifyrest.grid.resolver import GridResolver
 from falsifyrest.grounding.acquisition import (
     acquire_from_trace,
     acquire_live_seeds,
+    find_item_operation,
     find_item_post_actions,
+    harvest_query_scoped_collections,
 )
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.llm_proposer import LLMProposer, discover_lifecycle_pairs_from_spec
-from falsifyrest.grounding.seed_pool import SeedPool
+from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.safety import is_protected_operation
 from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, DeadlineExpiredError, RequestBudget
@@ -148,6 +150,7 @@ def _probe_zero_param_functions(
     identity: IdentityBinder,
     observer: EffectObserver,
     priors: NamePriors,
+    queries: QueryCarrier | None = None,
 ) -> list[CaseResult]:
     """Probe 0-param GET operations across all actors (populates Role Lattice & catches NoAuth)."""
     self_path = identity.endpoint.path if identity.endpoint else None
@@ -166,12 +169,22 @@ def _probe_zero_param_functions(
         for actor in client.actors.values():
             if actor.anonymous or not client.budget.can_afford(1):
                 continue
+            actor_query = queries.queries_for(op.key, actor.name) if queries is not None else {}
             for _ in range(2):
                 if not client.budget.can_afford(1):
                     break
                 seq += 1
                 try:
-                    obs = client.send(Probe(f"fn:{actor.name}:{seq}", actor.name, "GET", op.path, tag="function_probe"))
+                    obs = client.send(
+                        Probe(
+                            f"fn:{actor.name}:{seq}",
+                            actor.name,
+                            "GET",
+                            op.path,
+                            query=actor_query,
+                            tag="function_probe",
+                        )
+                    )
                 except (ProtectedOperationError, BudgetExhaustedError):
                     break
                 if obs.error or (obs.status_code is not None and obs.status_code >= 500):
@@ -180,11 +193,23 @@ def _probe_zero_param_functions(
         # 2. Check anonymous access (NoAuth) on auth-required 0-param endpoints (and sample public endpoints)
         if not client.budget.can_afford(2):
             continue
+        anon_query = queries.queries_for(op.key, "anonymous") if queries is not None else {}
         anon_obs = []
         for _ in range(2):
             seq += 1
             try:
-                anon_obs.append(client.send(Probe(f"fn:anon:{seq}", "anonymous", "GET", op.path, tag="anon_probe")))
+                anon_obs.append(
+                    client.send(
+                        Probe(
+                            f"fn:anon:{seq}",
+                            "anonymous",
+                            "GET",
+                            op.path,
+                            query=anon_query,
+                            tag="anon_probe",
+                        )
+                    )
+                )
             except (ProtectedOperationError, BudgetExhaustedError):
                 break
         if len(anon_obs) == 2 and all(observer.observe_read(o).has_effect for o in anon_obs):
@@ -245,7 +270,8 @@ def run_scan(
     ) as client:
         # Stage 2: Grounding
         identity = IdentityBinder(client=client, openapi=openapi, priors=priors)
-        fixtures = FixtureManager(client=client, openapi=openapi)
+        pool = SeedPool()
+        fixtures = FixtureManager(client=client, openapi=openapi, seed_pool=pool, queries=queries)
         runner = ExperimentRunner(
             client=client,
             identity=identity,
@@ -253,7 +279,6 @@ def run_scan(
             observer=observer,
             queries=queries,
         )
-        pool = SeedPool()
         llm = LLMProposer(config.llm, transport=llm_transport)
 
         try:
@@ -275,11 +300,54 @@ def run_scan(
                 priors=priors,
                 disposable=config.target.disposable,
             )
+
+            # Build structural graph status (zero live user data) for optional 1-call cached LLM proposer
+            stems_map = pool.stems()
+            seeded_collections = sorted({p for paths in stems_map.values() for p in paths})
+            empty_collections: list[str] = []
+            existing_edges: list[dict[str, str]] = []
+            for op in openapi.operations_by_method("GET"):
+                if op.path_params:
+                    continue
+                item_op = find_item_operation(openapi, op.path)
+                if item_op is not None and not pool.for_operation(item_op.path):
+                    empty_collections.append(op.path)
+                for qp in op.query_params:
+                    qname = str(qp.get("name", ""))
+                    qstem = normalize_stem(qname)
+                    if qstem in stems_map:
+                        existing_edges.append(
+                            {"consumer_op": op.key, "param_name": qname, "producer_path": stems_map[qstem][0]}
+                        )
+
+            proposals = llm.propose_from_structural_graph(
+                openapi,
+                seeded_collections=seeded_collections,
+                empty_collections=empty_collections,
+                existing_edges=existing_edges,
+            )
+            declared_channels = proposals.declared_channels
+            if proposals.param_producers:
+                fixtures.register_param_producers(proposals.param_producers)
+                has_query_edges = any(p.param_in == "query" for p in proposals.param_producers)
+                if has_query_edges and empty_collections:
+                    harvest_query_scoped_collections(
+                        client=client,
+                        openapi=openapi,
+                        seed_pool=pool,
+                        queries=queries,
+                        identity_binder=identity,
+                        priors=priors,
+                        param_producers=proposals.param_producers,
+                        disposable=config.target.disposable,
+                    )
+            for op_key, sample_body in proposals.sample_payloads.items():
+                fixtures.register_sample_payload(op_key, sample_body)
+
             for res in pool.all_resources():
                 if res.collection_path and isinstance(res.body, dict):
                     fixtures.register_seed_template(res.collection_path, res.body)
 
-            declared_channels = llm.propose_declared_channels(openapi)
             lifecycle_pairs = discover_lifecycle_pairs_from_spec(openapi, priors=priors)
 
             # Stage 3: Zero-param function probes + balanced 4-axis Evidence Grid
@@ -290,6 +358,7 @@ def run_scan(
                     identity=identity,
                     observer=observer,
                     priors=priors,
+                    queries=queries,
                 )
             )
 
@@ -443,12 +512,12 @@ def run_scan(
             stopped_early = "DEADLINE_EXPIRED"
 
         # Stage 4: Passive Global Oracles (0 extra HTTP requests — always run on collected ledger!)
+        server_roles = {
+            name: ident.server_role
+            for name, ident in verified_identities.items()
+            if ident.server_role
+        }
         if config.global_oracles.role_lattice:
-            server_roles = {
-                name: ident.server_role
-                for name, ident in verified_identities.items()
-                if ident.server_role
-            }
             for anomaly in analyze_role_lattice(
                 observations=client.ledger,
                 actors=client.actors,
@@ -462,6 +531,7 @@ def run_scan(
                 observations=client.ledger,
                 actors=client.actors,
                 identity_values=id_values,
+                server_roles=server_roles,
             ):
                 cases.append(adjudicate_subject_exposure(event))
 

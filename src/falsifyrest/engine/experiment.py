@@ -267,9 +267,18 @@ class ExperimentRunner:
             )
         ctrl_cleanup_ok = False
         effective_changes = dict(changes)
+        item_get_key = f"GET {ctrl_fx.resource.operation_path}"
+        owner_item_query = self.queries.queries_for(item_get_key, owner)
         try:
             before_ctrl = self.client.send(
-                Probe(self._next_id("w_ctrl_before"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+                Probe(
+                    self._next_id("w_ctrl_before"),
+                    owner,
+                    "GET",
+                    ctrl_fx.resource.item_path,
+                    query=owner_item_query,
+                    tag="control",
+                )
             )
             if before_ctrl.is_2xx and before_ctrl.is_json:
                 effective_changes = _adapt_changes_to_before(changes, before_ctrl.body_json)
@@ -284,7 +293,14 @@ class ExperimentRunner:
                     reason="UPDATE_OPERATION_UNAVAILABLE",
                 )
             after_ctrl = self.client.send(
-                Probe(self._next_id("w_ctrl_after"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+                Probe(
+                    self._next_id("w_ctrl_after"),
+                    owner,
+                    "GET",
+                    ctrl_fx.resource.item_path,
+                    query=owner_item_query,
+                    tag="control",
+                )
             )
             ctrl_eff = self.observer.observe_write(
                 mut_ctrl, before_ctrl, after_ctrl, expected_changes=effective_changes
@@ -328,7 +344,14 @@ class ExperimentRunner:
                 )
             try:
                 before = self.client.send(
-                    Probe(self._next_id("w_before"), owner, "GET", fx.resource.item_path, tag="observe")
+                    Probe(
+                        self._next_id("w_before"),
+                        owner,
+                        "GET",
+                        fx.resource.item_path,
+                        query=owner_item_query,
+                        tag="observe",
+                    )
                 )
                 write_obs = self.fixtures.mutate_fixture(
                     fx, actor=tester, changes=effective_changes, method=method, tag=tag
@@ -342,7 +365,14 @@ class ExperimentRunner:
                         control_observation=mut_ctrl,
                     )
                 after = self.client.send(
-                    Probe(self._next_id("w_after"), owner, "GET", fx.resource.item_path, tag="observe")
+                    Probe(
+                        self._next_id("w_after"),
+                        owner,
+                        "GET",
+                        fx.resource.item_path,
+                        query=owner_item_query,
+                        tag="observe",
+                    )
                 )
                 t_obs.append(write_obs)
                 t_effects.append(
@@ -409,15 +439,43 @@ class ExperimentRunner:
                 identity_verified=True,
                 reason="FIXTURE_PROVISION_FAILED",
             )
+        item_get_key = f"GET {ctrl_fx.resource.operation_path}"
+        item_del_key = f"DELETE {ctrl_fx.resource.operation_path}"
+        col_get_key = f"GET {collection_path}"
+        owner_item_query = self.queries.queries_for(item_get_key, owner)
+        owner_del_query = self.queries.queries_for(item_del_key, owner)
+        tester_del_query = self.queries.queries_for(item_del_key, tester)
+        owner_col_query = self.queries.queries_for(col_get_key, owner)
         try:
             before_ctrl = self.client.send(
-                Probe(self._next_id("d_ctrl_before"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+                Probe(
+                    self._next_id("d_ctrl_before"),
+                    owner,
+                    "GET",
+                    ctrl_fx.resource.item_path,
+                    query=owner_item_query,
+                    tag="control",
+                )
             )
             del_ctrl = self.client.send(
-                Probe(self._next_id("d_ctrl"), owner, "DELETE", ctrl_fx.resource.item_path, tag="control")
+                Probe(
+                    self._next_id("d_ctrl"),
+                    owner,
+                    "DELETE",
+                    ctrl_fx.resource.item_path,
+                    query=owner_del_query,
+                    tag="control",
+                )
             )
             after_ctrl = self.client.send(
-                Probe(self._next_id("d_ctrl_after"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+                Probe(
+                    self._next_id("d_ctrl_after"),
+                    owner,
+                    "GET",
+                    ctrl_fx.resource.item_path,
+                    query=owner_item_query,
+                    tag="control",
+                )
             )
             ctrl_eff = self.observer.observe_delete(
                 del_ctrl, before_ctrl, after_ctrl, resource_id=ctrl_fx.resource.resource_id
@@ -428,7 +486,14 @@ class ExperimentRunner:
                 and self.client.budget.can_afford(1)
             ):
                 col_after_ctrl = self.client.send(
-                    Probe(self._next_id("d_ctrl_col"), owner, "GET", collection_path, tag="control")
+                    Probe(
+                        self._next_id("d_ctrl_col"),
+                        owner,
+                        "GET",
+                        collection_path,
+                        query=owner_col_query,
+                        tag="control",
+                    )
                 )
                 ctrl_eff = self.observer.observe_delete(
                     del_ctrl,
@@ -470,13 +535,34 @@ class ExperimentRunner:
                 )
             try:
                 before = self.client.send(
-                    Probe(self._next_id("d_before"), owner, "GET", fx.resource.item_path, tag="observe")
+                    Probe(
+                        self._next_id("d_before"),
+                        owner,
+                        "GET",
+                        fx.resource.item_path,
+                        query=owner_item_query,
+                        tag="observe",
+                    )
                 )
                 del_obs = self.client.send(
-                    Probe(self._next_id("d_treat"), tester, "DELETE", fx.resource.item_path, tag=tag)
+                    Probe(
+                        self._next_id("d_treat"),
+                        tester,
+                        "DELETE",
+                        fx.resource.item_path,
+                        query=tester_del_query,
+                        tag=tag,
+                    )
                 )
                 after = self.client.send(
-                    Probe(self._next_id("d_after"), owner, "GET", fx.resource.item_path, tag="observe")
+                    Probe(
+                        self._next_id("d_after"),
+                        owner,
+                        "GET",
+                        fx.resource.item_path,
+                        query=owner_item_query,
+                        tag="observe",
+                    )
                 )
                 eff = self.observer.observe_delete(del_obs, before, after, resource_id=fx.resource.resource_id)
                 if (
@@ -485,7 +571,14 @@ class ExperimentRunner:
                     and self.client.budget.can_afford(1)
                 ):
                     col_after = self.client.send(
-                        Probe(self._next_id("d_col"), owner, "GET", collection_path, tag="observe")
+                        Probe(
+                            self._next_id("d_col"),
+                            owner,
+                            "GET",
+                            collection_path,
+                            query=owner_col_query,
+                            tag="observe",
+                        )
                     )
                     eff = self.observer.observe_delete(
                         del_obs,
@@ -564,9 +657,21 @@ class ExperimentRunner:
                 identity_verified=True,
                 reason="FIXTURE_PROVISION_FAILED",
             )
+        item_get_key = f"GET {ctrl_fx.resource.operation_path}"
+        action_key = f"POST {ctrl_fx.resource.operation_path.rstrip('/')}/{suffix}"
+        owner_item_query = self.queries.queries_for(item_get_key, owner)
+        owner_action_query = self.queries.queries_for(action_key, owner)
+        tester_action_query = self.queries.queries_for(action_key, tester)
         try:
             before_ctrl = self.client.send(
-                Probe(self._next_id("pa_ctrl_before"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+                Probe(
+                    self._next_id("pa_ctrl_before"),
+                    owner,
+                    "GET",
+                    ctrl_fx.resource.item_path,
+                    query=owner_item_query,
+                    tag="control",
+                )
             )
             post_ctrl = self.client.send(
                 Probe(
@@ -574,12 +679,20 @@ class ExperimentRunner:
                     owner,
                     "POST",
                     f"{ctrl_fx.resource.item_path.rstrip('/')}/{suffix}",
+                    query=owner_action_query,
                     body=body,
                     tag="control",
                 )
             )
             after_ctrl = self.client.send(
-                Probe(self._next_id("pa_ctrl_after"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+                Probe(
+                    self._next_id("pa_ctrl_after"),
+                    owner,
+                    "GET",
+                    ctrl_fx.resource.item_path,
+                    query=owner_item_query,
+                    tag="control",
+                )
             )
             ctrl_eff = self.observer.observe_post_action(post_ctrl, before_ctrl, after_ctrl, sent_body=body)
         except ProtectedOperationError as exc:
@@ -619,7 +732,14 @@ class ExperimentRunner:
                 )
             try:
                 before = self.client.send(
-                    Probe(self._next_id("pa_before"), owner, "GET", fx.resource.item_path, tag="observe")
+                    Probe(
+                        self._next_id("pa_before"),
+                        owner,
+                        "GET",
+                        fx.resource.item_path,
+                        query=owner_item_query,
+                        tag="observe",
+                    )
                 )
                 post_obs = self.client.send(
                     Probe(
@@ -627,12 +747,20 @@ class ExperimentRunner:
                         tester,
                         "POST",
                         f"{fx.resource.item_path.rstrip('/')}/{suffix}",
+                        query=tester_action_query,
                         body=body,
                         tag=tag,
                     )
                 )
                 after = self.client.send(
-                    Probe(self._next_id("pa_after"), owner, "GET", fx.resource.item_path, tag="observe")
+                    Probe(
+                        self._next_id("pa_after"),
+                        owner,
+                        "GET",
+                        fx.resource.item_path,
+                        query=owner_item_query,
+                        tag="observe",
+                    )
                 )
                 t_obs.append(post_obs)
                 t_effects.append(self.observer.observe_post_action(post_obs, before, after, sent_body=body))

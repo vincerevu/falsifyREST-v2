@@ -1,21 +1,87 @@
-"""Indexed pool of verified real resources, owners, parents, and operations."""
+"""Indexed pool of verified real resources, container IDs, and observed field values."""
 from __future__ import annotations
+
+import re
+from collections import defaultdict
+from typing import Any
 
 from falsifyrest.substrate.models import Resource
 
+_CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])")
+
+
+def normalize_stem(raw: str) -> str:
+    """Normalize a path segment or parameter name to a singular lowercase stem.
+
+    Examples: ``'/v1/projects/' -> 'project'``, ``'projectId' -> 'project'``,
+    ``'model_id' -> 'model'``, ``'categories' -> 'category'``.
+    """
+    text = raw.strip().strip("/")
+    if "/" in text:
+        parts = [p for p in text.split("/") if p and not (p.startswith("{") and p.endswith("}"))]
+        text = parts[-1] if parts else ""
+    if not text:
+        return ""
+    snake = _CAMEL_SPLIT_RE.sub(r"\1_\2", text).lower().replace("-", "_")
+    for suffix in ("_ids", "_id", "_uuid", "_key"):
+        if snake.endswith(suffix) and len(snake) > len(suffix):
+            snake = snake[: -len(suffix)]
+            break
+    if snake.endswith("ies") and len(snake) > 4:
+        snake = snake[:-3] + "y"
+    elif snake.endswith("ses") and len(snake) > 4:
+        snake = snake[:-2]
+    elif snake.endswith("s") and not snake.endswith(("ss", "us", "is")) and len(snake) > 3:
+        snake = snake[:-1]
+    return snake.replace("_", "")
+
 
 class SeedPool:
-    """In-memory index of real server resources harvested during acquisition."""
+    """In-memory index of real resources, container IDs (by collection/stem), and observed field values."""
 
     def __init__(self) -> None:
         self._by_key: dict[tuple[str, str], Resource] = {}
         self._order: list[tuple[str, str]] = []
+        # Lightweight resource-graph value index: collection_path -> actor -> ordered unique IDs
+        self._container_ids: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+        self._stem_to_paths: dict[str, list[str]] = defaultdict(list)
+        # Observed scalar values per (collection_path, field_name) for valid-format mutation fallback
+        self._field_values: dict[tuple[str, str], list[Any]] = defaultdict(list)
+
+    def record_container_id(self, collection_path: str, actor: str, resource_id: str) -> None:
+        """Index an observed ID from any 0-param GET collection (even without a GET /{id} item route)."""
+        norm_path = collection_path.rstrip("/") or "/"
+        rid = str(resource_id).strip()
+        if not rid:
+            return
+        bucket = self._container_ids[norm_path][actor]
+        if rid not in bucket:
+            bucket.append(rid)
+        stem = normalize_stem(norm_path)
+        if stem and norm_path not in self._stem_to_paths[stem]:
+            self._stem_to_paths[stem].append(norm_path)
+
+    def _index_body_fields(self, collection_path: str, body: Any) -> None:
+        if not collection_path or not isinstance(body, dict):
+            return
+        source = body.get("data") if isinstance(body.get("data"), dict) else body
+        if not isinstance(source, dict):
+            return
+        norm_path = collection_path.rstrip("/") or "/"
+        for k, v in source.items():
+            if isinstance(v, (str, int, float, bool)) and v is not None:
+                vals = self._field_values[(norm_path, k)]
+                if v not in vals and len(vals) < 12:
+                    vals.append(v)
 
     def add(self, resource: Resource) -> None:
         key = (resource.operation_path, resource.resource_id)
         if key not in self._by_key:
             self._order.append(key)
         self._by_key[key] = resource
+        if resource.collection_path:
+            self.record_container_id(resource.collection_path, resource.owner, resource.resource_id)
+            self._index_body_fields(resource.collection_path, resource.body)
 
     def __len__(self) -> int:
         return len(self._order)
@@ -36,3 +102,49 @@ class SeedPool:
             if k[1] == resource_id:
                 return self._by_key[k]
         return None
+
+    def stems(self) -> dict[str, list[str]]:
+        """Return mapping ``normalized_stem -> [collection_paths]`` for all harvested collections."""
+        return {stem: list(paths) for stem, paths in self._stem_to_paths.items()}
+
+    def ids_for_path(self, collection_path: str, *, actor: str | None = None) -> list[str]:
+        """Return observed IDs harvested from ``collection_path`` (preferring ``actor`` when given)."""
+        norm_path = collection_path.rstrip("/") or "/"
+        by_actor = self._container_ids.get(norm_path)
+        if not by_actor:
+            return []
+        if actor is not None:
+            own = by_actor.get(actor)
+            if own:
+                return list(own)
+            return []
+        merged: list[str] = []
+        for ids in by_actor.values():
+            for rid in ids:
+                if rid not in merged:
+                    merged.append(rid)
+        return merged
+
+    def ids_for_stem(self, raw_name: str, *, actor: str | None = None) -> list[str]:
+        """Return observed IDs whose collection stem matches ``raw_name`` (exact or suffix match)."""
+        stem = normalize_stem(raw_name)
+        if not stem:
+            return []
+        paths = self._stem_to_paths.get(stem, [])
+        if not paths:
+            # Fallback: suffix match (e.g. 'status' -> 'statuslabel', 'parent_project' -> 'project')
+            for cand_stem, cand_paths in self._stem_to_paths.items():
+                if (len(stem) >= 4 and (cand_stem.startswith(stem) or stem.endswith(cand_stem))):
+                    paths = cand_paths
+                    break
+        out: list[str] = []
+        for p in paths:
+            for rid in self.ids_for_path(p, actor=actor):
+                if rid not in out:
+                    out.append(rid)
+        return out
+
+    def observed_field_values(self, collection_path: str, field_name: str) -> list[Any]:
+        """Return distinct scalar values observed for ``field_name`` in ``collection_path``."""
+        norm_path = collection_path.rstrip("/") or "/"
+        return list(self._field_values.get((norm_path, field_name), ()))
