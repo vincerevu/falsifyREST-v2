@@ -62,6 +62,8 @@ def _should_check_collection_after_delete(del_obs: Observation, before_obs: Obse
         return False
     if after_obs.status_code is not None and after_obs.status_code >= 400:
         return True
+    if after_obs.is_html and before_obs.is_json:
+        return True
     if after_obs.is_2xx and not after_obs.is_html and before_obs.is_2xx and not before_obs.is_html:
         fp_before = canonical_fingerprint(before_obs.body_json if before_obs.is_json else before_obs.body_text)
         fp_after = canonical_fingerprint(after_obs.body_json if after_obs.is_json else after_obs.body_text)

@@ -83,6 +83,14 @@ def predict(
     # StateChange.DEFAULT
     if (
         cell.actor_slot == ActorSlot.TESTER
+        and cell.channel == Channel.OWNER_FILTER.value
+        and hypothesis == IntentHypothesis.OWNER_PRIVATE
+    ):
+        # A buggy owner-filter query (?ownerId=...) leaking to TESTER must never refute OWNER_PRIVATE.
+        return UNKNOWN
+
+    if (
+        cell.actor_slot == ActorSlot.TESTER
         and cell.channel == Channel.LISTING.value
         and hypothesis == IntentHypothesis.PUBLIC
         and spec_requires_auth is not True

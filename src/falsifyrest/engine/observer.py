@@ -283,10 +283,12 @@ class EffectObserver:
                     detail="CONFIRMED_REMOVED_FROM_READBACK",
                     evidence_tags=("deleted",),
                 )
-        # Some APIs return 500/403 (or a changed 2xx error/null wrapper) when reading a deleted item by ID;
-        # require independent confirmation that the item's primary ID disappeared from the owner's collection.
+        # Some APIs return 500/403, a 200 text/html SPA fallback, or a changed 2xx wrapper when reading
+        # a deleted item by ID; require independent confirmation that the item's primary ID disappeared
+        # from the owner's collection listing.
         after_indicates_change = (
             (after_obs.status_code is not None and after_obs.status_code >= 400)
+            or (after_obs.is_html and before_obs.is_json)
             or (
                 after_obs.is_2xx
                 and not after_obs.is_html

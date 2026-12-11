@@ -226,6 +226,31 @@ class GridResolver:
                     alive.remove(hyp)
                     refuted.add(hyp)
 
+        # Fallback PUBLIC check: if PUBLIC is still alive on a non-auth-required endpoint and
+        # (ANONYMOUS, BY_ID) was not measured yet, probe it directly so PUBLIC is decided cleanly.
+        anon_cell = Cell(
+            actor_slot=ActorSlot.ANONYMOUS,
+            channel=Channel.BY_ID.value,
+            state=StateChange.DEFAULT,
+            action=Action.READ,
+        )
+        if (
+            IntentHypothesis.PUBLIC in alive
+            and spec_requires_auth is not True
+            and ActorSlot.ANONYMOUS in slots
+            and anon_cell not in measured_cells
+        ):
+            measured_cells.add(anon_cell)
+            m_anon = self.executor.execute(anon_cell, resource=resource, actor_name=slots[ActorSlot.ANONYMOUS])
+            measurements.append(m_anon)
+            if m_anon.anchor is not None:
+                anchors.append(m_anon.anchor)
+            for hyp in list(alive):
+                expected = predict(anon_cell, hyp, spec_requires_auth=spec_requires_auth)
+                if refutes(expected, m_anon.outcome):
+                    alive.remove(hyp)
+                    refuted.add(hyp)
+
         resolved = _CachedScopeResolution(
             alive=frozenset(alive),
             refuted=frozenset(refuted),

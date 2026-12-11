@@ -752,3 +752,114 @@ def test_public_item_zero_fp_private_seed_priority_clean_fixture_and_mutation_fl
     ]
     assert pub_vis_cases
 
+
+def test_spa_html_delete_fallback_and_leaky_owner_filter_with_anon_401(tmp_path: Path) -> None:
+    """Verify two real-world edge cases:
+    1. DELETE confirmed via collection readback when GET-after-DELETE returns 200 text/html (SPA fallback).
+    2. Endpoint with OpenAPI security: [] where BY_ID + OWNER_FILTER both leak to authenticated testers
+       while ANONYMOUS gets 401 -> BOTH item GET and OWNER_FILTER GET are VIOLATED (REFUSAL_ANCHORED).
+    """
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "SpaAndFilterAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {}}}},
+            "/api/bookmark": {
+                "get": {
+                    "security": [],
+                    "parameters": [{"name": "creatorId", "in": "query", "schema": {"type": "string"}}],
+                    "responses": {"200": {}},
+                },
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["title"],
+                                    "properties": {"title": {"type": "string"}},
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {}},
+                },
+            },
+            "/api/bookmark/{bookmarkId}": {
+                "get": {"security": [], "responses": {"200": {}}},
+                "delete": {"responses": {"200": {}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "spa-openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    users = {"tok-a": {"id": "1", "username": "alice"}, "tok-b": {"id": "2", "username": "bob"}}
+    bookmarks: dict[str, dict[str, Any]] = {
+        "29": {"id": 29, "creatorId": "1", "title": "Alice private bookmark"}
+    }
+    seq = 100
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        path = req.url.path
+        method = req.method.upper()
+
+        if user is None:
+            return httpx.Response(401, json={"message": "Missing user in session"})
+        if path == "/api/me":
+            return httpx.Response(200, json={"data": user})
+        if path == "/api/bookmark" and method == "GET":
+            cid = req.url.params.get("creatorId")
+            if cid is not None:
+                # Leaky owner-filter query!
+                return httpx.Response(200, json={"data": [b for b in bookmarks.values() if b["creatorId"] == cid]})
+            # Unfiltered listing properly scopes to caller
+            return httpx.Response(200, json={"data": [b for b in bookmarks.values() if b["creatorId"] == user["id"]]})
+        if path == "/api/bookmark" and method == "POST":
+            body = json.loads(req.content.decode("utf-8") or "{}")
+            seq += 1
+            bid = str(seq)
+            item = {"id": seq, "creatorId": user["id"], "title": body.get("title", "bk")}
+            bookmarks[bid] = item
+            return httpx.Response(201, json={"data": item})
+        if path.startswith("/api/bookmark/"):
+            bid = path.split("/")[-1]
+            item = bookmarks.get(bid)
+            if item is None:
+                # SPA 200 text/html fallback when deleted item is fetched by ID!
+                return httpx.Response(
+                    200,
+                    text="<!DOCTYPE html><html lang='en'><body>SPA Index</body></html>",
+                    headers={"content-type": "text/html; charset=utf-8"},
+                )
+            if method == "GET":
+                return httpx.Response(200, json={"data": item})
+            if method == "DELETE":
+                del bookmarks[bid]
+                return httpx.Response(200, json=True)
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://spa.local", openapi=spec_path, disposable=True),
+        output_dir=tmp_path / "out-spa",
+        actors=(
+            Actor("alice", role="member", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor("bob", role="member", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ),
+        budget=BudgetConfig(max_requests=400, timeout_seconds=60.0),
+    )
+
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /api/bookmark/{bookmarkId}" in violated_ops
+    assert "GET /api/bookmark" in violated_ops
+    assert "DELETE /api/bookmark/{bookmarkId}" in violated_ops
+    for f in summary.findings:
+        if f.operation in ("GET /api/bookmark/{bookmarkId}", "GET /api/bookmark", "DELETE /api/bookmark/{bookmarkId}"):
+            assert f.evidence_tier == EvidenceTier.REFUSAL_ANCHORED
+
+
