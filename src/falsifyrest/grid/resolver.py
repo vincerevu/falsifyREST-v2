@@ -89,8 +89,8 @@ class GridResolver:
         self.max_cells_per_case = max_cells_per_case
         self.enable_state_axis = enable_state_axis
         self.allow_non_refusal_owner_field = allow_non_refusal_owner_field
-        # Reuse already-measured scope/refusal cells across READ/WRITE/DELETE/POST on the same (resource, tester).
-        self._scope_cache: dict[tuple[str, str, str], _CachedScopeResolution] = {}
+        # Reuse already-measured scope/refusal cells across identical (resource, tester, action-kind, auth-spec).
+        self._scope_cache: dict[tuple[str, str, str, str, bool | None], _CachedScopeResolution] = {}
 
     def _detect_owner_field_mismatch(self, resource: Resource, tester_name: str) -> bool:
         """Return True iff ``resource.body`` explicitly binds an owner field to ``resource.owner`` and not ``tester_name``."""
@@ -150,7 +150,8 @@ class GridResolver:
         declared_channels: list[DeclaredChannel] | None,
         primary_cell: Cell,
     ) -> _CachedScopeResolution:
-        cache_key = (resource.operation_path, resource.resource_id, tester_actor.name)
+        action_kind = "READ" if action == Action.READ else "MUTATE"
+        cache_key = (resource.operation_path, resource.resource_id, tester_actor.name, action_kind, spec_requires_auth)
         cached = self._scope_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -409,6 +410,13 @@ class GridResolver:
     ) -> GridEvidence | None:
         """If unfiltered LISTING excluded ``tester_name``, check whether ``OWNER_FILTER`` leaks the object."""
         if not resource.collection_path:
+            return None
+        # Do not flag a resource that is observably PUBLIC to anonymous callers as a private filter leak.
+        anon_shown = any(
+            m.cell.actor_slot == ActorSlot.ANONYMOUS and m.outcome == CellOutcome.SHOWN
+            for m in scope.measurements
+        )
+        if anon_shown or IntentHypothesis.PUBLIC in scope.alive:
             return None
         listing_anchor = next(
             (a for a in scope.anchors if a.source == ScopeEvidenceSource.LISTING_EXCLUSION),

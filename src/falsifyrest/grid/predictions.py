@@ -83,6 +83,16 @@ def predict(
     # StateChange.DEFAULT
     if (
         cell.actor_slot == ActorSlot.TESTER
+        and cell.channel == Channel.LISTING.value
+        and hypothesis == IntentHypothesis.PUBLIC
+        and spec_requires_auth is not True
+    ):
+        # Personal/account-scoped listings often omit other users' publicly readable resources.
+        # On endpoints that do not require auth, (ANONYMOUS, BY_ID) must adjudicate PUBLIC.
+        return UNKNOWN
+
+    if (
+        cell.actor_slot == ActorSlot.TESTER
         and cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value)
         and hypothesis == IntentHypothesis.FIELD_PRIVATE
     ):

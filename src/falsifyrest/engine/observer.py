@@ -34,6 +34,39 @@ def canonical_fingerprint(value: Any) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+_PRIMARY_ID_KEYS: tuple[str, ...] = ("id", "uuid", "_id", "key", "slug")
+_COLLECTION_ENVELOPE_KEYS: tuple[str, ...] = ("items", "data", "results", "records", "entries", "rows")
+
+
+def _extract_collection_list(body_json: Any) -> list[Any] | None:
+    """Return the item list if ``body_json`` is a bare JSON array or wrapped collection envelope, else None."""
+    if isinstance(body_json, list):
+        return body_json
+    if isinstance(body_json, dict):
+        for key in _COLLECTION_ENVELOPE_KEYS:
+            val = body_json.get(key)
+            if isinstance(val, list):
+                return val
+        list_vals = [v for v in body_json.values() if isinstance(v, list)]
+        if len(list_vals) == 1:
+            return list_vals[0]
+    return None
+
+
+def collection_contains_item_id(body_json: Any, resource_id: str) -> bool | None:
+    """Return True/False if ``resource_id`` is a primary item ID in collection ``body_json``, or None if not a list."""
+    items = _extract_collection_list(body_json)
+    if items is None or not resource_id:
+        return None
+    for item in items:
+        if isinstance(item, dict):
+            for key in _PRIMARY_ID_KEYS:
+                val = item.get(key)
+                if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip() == resource_id:
+                    return True
+    return False
+
+
 def contains_resource(body_json: Any, resource_id: str, *, _depth: int = 0) -> bool:
     """Return True if ``resource_id`` appears as a scalar value anywhere inside ``body_json``."""
     if _depth > 12 or not resource_id:
@@ -250,17 +283,25 @@ class EffectObserver:
                     detail="CONFIRMED_REMOVED_FROM_READBACK",
                     evidence_tags=("deleted",),
                 )
-        # Some APIs return 500 or 403 when reading a deleted item by ID; require independent
-        # confirmation that the resource disappeared from the owner's collection listing.
+        # Some APIs return 500/403 (or a changed 2xx error/null wrapper) when reading a deleted item by ID;
+        # require independent confirmation that the item's primary ID disappeared from the owner's collection.
+        after_indicates_change = (
+            (after_obs.status_code is not None and after_obs.status_code >= 400)
+            or (
+                after_obs.is_2xx
+                and not after_obs.is_html
+                and canonical_fingerprint(after_obs.body_json if after_obs.is_json else after_obs.body_text)
+                != canonical_fingerprint(before_obs.body_json if before_obs.is_json else before_obs.body_text)
+            )
+        )
         if (
-            after_obs.status_code is not None
-            and after_obs.status_code >= 400
+            after_indicates_change
             and resource_id
             and collection_after_obs is not None
             and collection_after_obs.is_2xx
             and collection_after_obs.is_json
             and not collection_after_obs.is_html
-            and not contains_resource(collection_after_obs.body_json, resource_id)
+            and collection_contains_item_id(collection_after_obs.body_json, resource_id) is False
         ):
             return EffectResult(
                 True,

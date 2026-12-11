@@ -284,6 +284,7 @@ def generate_payload(
     *,
     overrides: dict[str, Any] | None = None,
     seed: str = "sample",
+    required_only: bool = False,
     _depth: int = 0,
 ) -> Any:
     """Deterministically synthesize a schema-valid JSON value from a dereferenced OpenAPI schema."""
@@ -297,7 +298,13 @@ def generate_payload(
         if isinstance(variants, list) and variants:
             non_null = [v for v in variants if isinstance(v, dict) and v.get("type") != "null"]
             chosen = non_null[0] if non_null else variants[0]
-            return generate_payload(chosen, overrides=overrides, seed=seed, _depth=_depth + 1)
+            return generate_payload(
+                chosen,
+                overrides=overrides,
+                seed=seed,
+                required_only=required_only,
+                _depth=_depth + 1,
+            )
 
     if "default" in schema and not overrides:
         return schema["default"]
@@ -320,16 +327,18 @@ def generate_payload(
         if not isinstance(props, dict):
             return dict(overrides) if overrides else {}
         required = set(schema.get("required") or [])
+        include_optional = (not required_only or not required) and len(props) <= 8
         result: dict[str, Any] = {}
         for prop_name, prop_schema in props.items():
             if isinstance(prop_schema, dict) and prop_schema.get("readOnly"):
                 continue
             if overrides and prop_name in overrides:
                 result[prop_name] = overrides[prop_name]
-            elif prop_name in required or len(props) <= 8:
+            elif prop_name in required or include_optional:
                 result[prop_name] = generate_payload(
                     prop_schema if isinstance(prop_schema, dict) else {},
                     seed=f"{seed}_{prop_name}",
+                    required_only=required_only,
                     _depth=_depth + 1,
                 )
         if overrides:

@@ -532,3 +532,223 @@ def test_ablation_summary_exact_counts_and_config_parsing(tmp_path: Path) -> Non
     )
     loaded = load_config(cfg_path)
     assert loaded.grid.allow_non_refusal_owner_field is True
+
+
+def test_public_item_zero_fp_private_seed_priority_clean_fixture_and_mutation_flip(tmp_path: Path) -> None:
+    """Reproduces and verifies all 4 real-world fixes together:
+    1. Personal-feed LISTING_EXCLUSION never flags an anonymously-PUBLIC item (0 FP on GET item & owner-filter).
+    2. Seed selection prioritizes RESTRICTED/PRIVATE seeds over OPEN/PUBLIC seeds.
+    3. Fixture creation sends required-only fields (never injects optional CreatorID=1 that breaks non-host actors).
+    4. WRITE adapts target value to fresh fixture's before_ctrl (fixes visibility PRIVATE->PUBLIC flip)
+       and DELETE verifies disappearance by exact primary item ID (not fooled by nested IDs).
+    """
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "NotesVisibilityAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {}}}},
+            "/api/note": {
+                "get": {
+                    "security": [],
+                    "parameters": [{"name": "creatorId", "in": "query", "schema": {"type": "string"}}],
+                    "responses": {"200": {}},
+                },
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["content"],
+                                    "properties": {
+                                        "content": {"type": "string"},
+                                        "visibility": {"type": "string", "enum": ["PRIVATE", "PUBLIC"]},
+                                        # Optional Go-style untagged field that would hijack ownership if sent!
+                                        "CreatorID": {"type": "integer"},
+                                        "resourceIdList": {"type": "array", "items": {"type": "integer"}},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {}},
+                },
+            },
+            "/api/note/{noteId}": {
+                "get": {"security": [], "responses": {"200": {}}},
+                "patch": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "content": {"type": "string"},
+                                        "visibility": {"type": "string"},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {}},
+                },
+                "delete": {"responses": {"200": {}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "notes-vis-openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    users = {
+        "tok-host": {"id": "1", "username": "host"},
+        "tok-alice": {"id": "5", "username": "alice"},
+        "tok-bob": {"id": "6", "username": "bob"},
+    }
+    # Deliberately place PUBLIC notes FIRST in each user's listing, followed by PRIVATE notes!
+    notes: dict[str, dict[str, Any]] = {
+        "41": {"id": 41, "creatorId": "1", "content": "Host public note", "visibility": "PUBLIC"},
+        "42": {"id": 42, "creatorId": "1", "content": "Host private note", "visibility": "PRIVATE"},
+        "69": {"id": 69, "creatorId": "5", "content": "Alice public note", "visibility": "PUBLIC"},
+        "70": {"id": 70, "creatorId": "5", "content": "Alice private note", "visibility": "PRIVATE"},
+    }
+    # Track whether any POST /api/note sent optional CreatorID
+    sent_optional_creator_id = False
+    seq = 100
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal sent_optional_creator_id, seq
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        path = req.url.path
+        method = req.method.upper()
+
+        if path == "/api/note" and method == "GET":
+            cid = req.url.params.get("creatorId")
+            if cid is not None:
+                # Safe cross-creator filter: only returns PUBLIC notes of target creator (never PRIVATE)
+                matched = [
+                    n for n in notes.values()
+                    if n["creatorId"] == cid and (n["visibility"] == "PUBLIC" or (user and user["id"] == cid))
+                ]
+                return httpx.Response(200, json={"data": matched})
+            if user is None:
+                return httpx.Response(200, json={"data": [n for n in notes.values() if n["visibility"] == "PUBLIC"]})
+            # Personal feed: returns ONLY caller's own notes (omits other users' PUBLIC notes too!)
+            owned = [n for n in notes.values() if n["creatorId"] == user["id"]]
+            return httpx.Response(200, json={"data": owned})
+
+        if path.startswith("/api/note/") and method == "GET":
+            nid = path.split("/")[-1]
+            note = notes.get(nid)
+            if note is None:
+                return httpx.Response(500, json={"message": f"Memo not found: {nid}"})
+            if note["visibility"] == "PUBLIC":
+                return httpx.Response(200, json={"data": note})
+            if user is None or note["creatorId"] != user["id"]:
+                return httpx.Response(403, json={"error": "private note"})
+            return httpx.Response(200, json={"data": note})
+
+        if user is None:
+            return httpx.Response(401, json={"error": "auth required"})
+        if path == "/api/me":
+            return httpx.Response(200, json={"data": user})
+
+        if path == "/api/note" and method == "POST":
+            body = json.loads(req.content.decode("utf-8") or "{}")
+            if "CreatorID" in body:
+                sent_optional_creator_id = True
+                # Mimic Go untagged field hijack: overwrites creatorId to 1, breaking non-host readback!
+                effective_creator = str(body["CreatorID"])
+            else:
+                effective_creator = user["id"]
+            seq += 1
+            nid = str(seq)
+            note = {
+                "id": seq,
+                "creatorId": effective_creator,
+                "content": body.get("content", "default"),
+                "visibility": body.get("visibility", "PRIVATE"),
+                # Attach a nested reference matching another ID to ensure exact primary-ID delete check!
+                "resourceList": [{"id": seq + 1}],
+            }
+            notes[nid] = note
+            return httpx.Response(201, json={"data": note})
+
+        if path.startswith("/api/note/"):
+            nid = path.split("/")[-1]
+            note = notes.get(nid)
+            if note is None:
+                return httpx.Response(500, json={"message": "not found"})
+            if method == "PATCH":
+                body = json.loads(req.content.decode("utf-8") or "{}")
+                for k in ("content", "visibility"):
+                    if k in body:
+                        note[k] = body[k]
+                return httpx.Response(200, json={"data": note})
+            if method == "DELETE":
+                del notes[nid]
+                return httpx.Response(200, json={"data": True})
+        return httpx.Response(404)
+
+    # First run with ONLY public notes to prove 0 FP + visibility flip from PUBLIC seed -> fresh PRIVATE fixture!
+    cfg_pub_and_priv = RunConfig(
+        target=TargetConfig(base_url="http://notesvis.local", openapi=spec_path, disposable=True),
+        output_dir=tmp_path / "out-notesvis",
+        actors=(
+            Actor("host", role="HOST", auth=AuthConfig(type="bearer", static_value="tok-host")),
+            Actor("alice", role="USER", auth=AuthConfig(type="bearer", static_value="tok-alice")),
+            Actor("bob", role="USER", auth=AuthConfig(type="bearer", static_value="tok-bob")),
+        ),
+        budget=BudgetConfig(max_requests=600, timeout_seconds=60.0),
+        grid=GridConfig(max_seeds_per_operation=2, max_write_fields=3),
+    )
+
+    summary = run_scan(cfg_pub_and_priv, transport=httpx.MockTransport(handler))
+    assert not sent_optional_creator_id
+
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    # 1. ZERO false positives on GET /api/note and GET /api/note/{noteId}!
+    assert "GET /api/note" not in violated_ops
+    assert "GET /api/note/{noteId}" not in violated_ops
+
+    # 2. Seed selection picked the PRIVATE notes (42 & 70) first instead of PUBLIC (41 & 69)!
+    read_ids = {c.resource_id for c in summary.cases if c.operation == "GET /api/note/{noteId}"}
+    assert {"42", "70"}.issubset(read_ids)
+
+    # 3. Both PATCH (including field:visibility!) and DELETE are caught across both host & alice!
+    assert "PATCH /api/note/{noteId}" in violated_ops
+    assert "DELETE /api/note/{noteId}" in violated_ops
+    patch_tags: set[str] = set()
+    for c in summary.cases:
+        if c.operation == "PATCH /api/note/{noteId}" and c.verdict == Verdict.VIOLATED:
+            patch_tags.update(c.measurements.get("evidence") or [])
+    assert {"field:content", "field:visibility"}.issubset(patch_tags)
+
+    # 4. Now test when ONLY PUBLIC seeds exist (41 & 69): still 0 FP on GET, AND PATCH visibility flips PRIVATE->PUBLIC!
+    notes.pop("42", None)
+    notes.pop("70", None)
+    cfg_pub_only = RunConfig(
+        target=TargetConfig(base_url="http://notesvis.local", openapi=spec_path, disposable=True),
+        output_dir=tmp_path / "out-pub-only",
+        actors=(
+            Actor("host", role="HOST", auth=AuthConfig(type="bearer", static_value="tok-host")),
+            Actor("alice", role="USER", auth=AuthConfig(type="bearer", static_value="tok-alice")),
+        ),
+        budget=BudgetConfig(max_requests=400, timeout_seconds=60.0),
+        grid=GridConfig(max_seeds_per_operation=2, max_write_fields=3),
+    )
+    pub_summary = run_scan(cfg_pub_only, transport=httpx.MockTransport(handler))
+    pub_violated_ops = {f.operation for f in pub_summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /api/note" not in pub_violated_ops
+    assert "GET /api/note/{noteId}" not in pub_violated_ops
+    assert "PATCH /api/note/{noteId}" in pub_violated_ops
+    assert "DELETE /api/note/{noteId}" in pub_violated_ops
+    pub_vis_cases = [
+        c for c in pub_summary.cases
+        if c.operation == "PATCH /api/note/{noteId}"
+        and c.verdict == Verdict.VIOLATED
+        and "field:visibility" in (c.measurements.get("evidence") or [])
+    ]
+    assert pub_vis_cases
+

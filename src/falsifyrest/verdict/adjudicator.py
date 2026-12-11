@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from falsifyrest.global_oracles.role_lattice import RoleAnomaly
 from falsifyrest.global_oracles.subject_exposure import SubjectExposureEvent
-from falsifyrest.grid.axes import ActorSlot, CellOutcome
+from falsifyrest.grid.axes import Action, ActorSlot, CellOutcome
 from falsifyrest.grid.hypotheses import ALLOWED_HYPOTHESES, IntentHypothesis
 from falsifyrest.grid.resolver import GridEvidence
 from falsifyrest.substrate.models import (
@@ -118,6 +118,24 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
     # Case 2: Authenticated cross-actor effect
     strong_anchors = [a for a in ev.anchors if a.source in _STRONG_ANCHOR_SOURCES]
     allowed_alive = ev.alive_hypotheses & ALLOWED_HYPOTHESES
+    anon_shown = any(
+        m.cell.actor_slot == ActorSlot.ANONYMOUS and m.outcome == CellOutcome.SHOWN
+        for m in ev.measurements
+    )
+
+    # An unauthenticated 2xx READ on an endpoint that does not require auth confirms the
+    # resource itself is intentionally public, regardless of personal-feed listing omission.
+    if ev.action == Action.READ and anon_shown and ev.spec_requires_auth is not True:
+        return CaseResult(
+            case_id=ev.case_id,
+            operation=ev.operation,
+            tester=ev.tester,
+            owner=ev.resource.owner,
+            resource_id=ev.resource.resource_id,
+            verdict=Verdict.REFUTED,
+            reason="DESIGNED_PUBLIC_RESOURCE",
+            measurements=measurements_summary,
+        )
 
     # Direct refusal-anchored channels (P2 cross-channel leak or C4 revoked access) or
     # all allowed intent hypotheses refuted WITH a positive server-side anchor -> VIOLATED!
@@ -143,10 +161,6 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
     # Opt-in non-refusal tier: explicit owner-pointer mismatch in resource body (kept strictly
     # separate from Claim C1 REFUSAL_ANCHORED; requires not same-tenant and not anonymously public).
     owner_field_anchors = [a for a in ev.anchors if a.source == ScopeEvidenceSource.OWNER_FIELD_MISMATCH]
-    anon_shown = any(
-        m.cell.actor_slot == ActorSlot.ANONYMOUS and m.outcome == CellOutcome.SHOWN
-        for m in ev.measurements
-    )
     not_public = not anon_shown and (
         IntentHypothesis.PUBLIC not in ev.alive_hypotheses or ev.spec_requires_auth is True
     )

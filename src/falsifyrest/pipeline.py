@@ -74,8 +74,35 @@ class ScanSummary:
     stopped_early: str | None = None
 
 
-def _select_balanced_resources(pool: SeedPool, *, max_per_operation: int) -> list[Resource]:
-    """Select up to ``max_per_operation`` seeds per operation (preferring diverse owners) and interleave round-robin."""
+def _resource_access_priority(res: Resource, priors: NamePriors | None) -> int:
+    """Rank resources for seed selection: RESTRICTED/private (0) < neutral (1) < OPEN/public (2)."""
+    if priors is None or not priors.enabled or not isinstance(res.body, dict):
+        return 1
+    body = res.body.get("data") if isinstance(res.body.get("data"), dict) else res.body
+    for k, v in body.items():
+        if not priors.is_access_control_field(k):
+            continue
+        if isinstance(v, str):
+            cls = priors.classify_access_enum_value(v)
+            if cls == "RESTRICTED":
+                return 0
+            if cls == "OPEN":
+                return 2
+        elif isinstance(v, bool):
+            is_priv_key = "private" in k.lower()
+            if (is_priv_key and v) or (not is_priv_key and not v):
+                return 0
+            return 2
+    return 1
+
+
+def _select_balanced_resources(
+    pool: SeedPool,
+    *,
+    max_per_operation: int,
+    priors: NamePriors | None = None,
+) -> list[Resource]:
+    """Select up to ``max_per_operation`` seeds per operation (preferring restricted & diverse owners) and interleave."""
     cap = max(1, max_per_operation)
     by_op: dict[str, list[Resource]] = defaultdict(list)
     for res in pool.all_resources():
@@ -83,10 +110,10 @@ def _select_balanced_resources(pool: SeedPool, *, max_per_operation: int) -> lis
 
     selected_by_op: list[list[Resource]] = []
     for op_path in sorted(by_op.keys()):
-        group = by_op[op_path]
+        group = sorted(by_op[op_path], key=lambda r: _resource_access_priority(r, priors))
         chosen: list[Resource] = []
         seen_owners: set[str] = set()
-        # First pass: one seed per distinct owner
+        # First pass: one seed per distinct owner (restricted/private seeds come first)
         for res in group:
             if len(chosen) >= cap:
                 break
@@ -287,6 +314,7 @@ def run_scan(
             balanced_resources = _select_balanced_resources(
                 pool,
                 max_per_operation=config.grid.max_seeds_per_operation,
+                priors=priors,
             )
 
             # Pass 1: Cover READ, NoAuth, and P2 Cross-Channel Discovery across ALL operations first!
@@ -331,6 +359,10 @@ def run_scan(
                     write_method, write_mutations = executor.pick_write_mutations(
                         resource, max_fields=config.grid.max_write_fields
                     )
+                    write_op = openapi.match_path(write_method, resource.item_path) if write_method else None
+                    write_req_auth = write_op.requires_auth if write_op else req_auth
+                    del_op = openapi.match_path("DELETE", resource.item_path)
+                    del_req_auth = del_op.requires_auth if del_op else req_auth
                     post_actions = find_item_post_actions(openapi, resource.operation_path, priors=priors)
 
                     for tester in other_actors:
@@ -348,7 +380,7 @@ def run_scan(
                                         resource=resource,
                                         tester_name=tester.name,
                                         action=Action.WRITE,
-                                        spec_requires_auth=req_auth,
+                                        spec_requires_auth=write_req_auth,
                                         declared_channels=declared_channels,
                                         write_changes=changes,
                                         write_method=write_method,
@@ -358,10 +390,7 @@ def run_scan(
 
                             # DELETE (once per (operation_path, owner, tester))
                             d_key = ("DELETE", resource.operation_path, f"{resource.owner}->{tester.name}")
-                            if (
-                                d_key not in tested_mutation_ops
-                                and openapi.match_path("DELETE", resource.item_path) is not None
-                            ):
+                            if d_key not in tested_mutation_ops and del_op is not None:
                                 if not budget.can_afford(15):
                                     raise BudgetExhaustedError("Budget exhausted before DELETE case")
                                 tested_mutation_ops.add(d_key)
@@ -369,7 +398,7 @@ def run_scan(
                                     resource=resource,
                                     tester_name=tester.name,
                                     action=Action.DELETE,
-                                    spec_requires_auth=req_auth,
+                                    spec_requires_auth=del_req_auth,
                                     declared_channels=declared_channels,
                                 ):
                                     cases.append(adjudicate_grid_evidence(ev))

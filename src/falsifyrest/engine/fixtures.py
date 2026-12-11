@@ -87,7 +87,12 @@ class FixtureManager:
                         tag="fixture_create",
                     )
                 )
-            payload = generate_payload(post_op.request_schema, overrides=overrides, seed=seed)
+            payload = generate_payload(
+                post_op.request_schema,
+                overrides=overrides,
+                seed=seed,
+                required_only=True,
+            )
             obs = self.client.send(
                 Probe(self._next_id("create"), owner, "POST", collection_path, body=payload, tag="fixture_create")
             )

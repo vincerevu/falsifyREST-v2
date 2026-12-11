@@ -5,12 +5,68 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from falsifyrest.engine.fixtures import FixtureManager
-from falsifyrest.engine.observer import EffectObserver, EffectResult
+from falsifyrest.engine.observer import EffectObserver, EffectResult, canonical_fingerprint
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.substrate.budget import BudgetExhaustedError
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import Observation, Probe, Resource
+
+_OPPOSITE_VALUE_PAIRS: dict[str, str] = {
+    "PRIVATE": "PUBLIC",
+    "PUBLIC": "PRIVATE",
+    "PROTECTED": "PUBLIC",
+    "ARCHIVED": "NORMAL",
+    "NORMAL": "ARCHIVED",
+    "ACTIVE": "INACTIVE",
+    "INACTIVE": "ACTIVE",
+    "ENABLED": "DISABLED",
+    "DISABLED": "ENABLED",
+    "DRAFT": "PUBLISHED",
+    "PUBLISHED": "DRAFT",
+}
+
+
+def _adapt_changes_to_before(changes: dict[str, Any], before_body: Any) -> dict[str, Any]:
+    """Ensure every target field in ``changes`` differs from the fresh fixture's ``before_body`` value."""
+    if not isinstance(before_body, dict):
+        return dict(changes)
+    source = before_body.get("data") if isinstance(before_body.get("data"), dict) else before_body
+    if not isinstance(source, dict):
+        return dict(changes)
+
+    adapted: dict[str, Any] = {}
+    for k, target_val in changes.items():
+        cur_val = source.get(k)
+        if cur_val is None or cur_val != target_val:
+            adapted[k] = target_val
+            continue
+        if isinstance(target_val, bool):
+            adapted[k] = not target_val
+        elif isinstance(target_val, str):
+            upper = target_val.upper()
+            if upper in _OPPOSITE_VALUE_PAIRS:
+                flipped = _OPPOSITE_VALUE_PAIRS[upper]
+                adapted[k] = flipped.lower() if target_val.islower() else flipped
+            else:
+                adapted[k] = f"{target_val}-mut"
+        elif isinstance(target_val, int):
+            adapted[k] = target_val + 1
+        else:
+            adapted[k] = target_val
+    return adapted
+
+
+def _should_check_collection_after_delete(del_obs: Observation, before_obs: Observation, after_obs: Observation) -> bool:
+    if not del_obs.is_2xx:
+        return False
+    if after_obs.status_code is not None and after_obs.status_code >= 400:
+        return True
+    if after_obs.is_2xx and not after_obs.is_html and before_obs.is_2xx and not before_obs.is_html:
+        fp_before = canonical_fingerprint(before_obs.body_json if before_obs.is_json else before_obs.body_text)
+        fp_after = canonical_fingerprint(after_obs.body_json if after_obs.is_json else after_obs.body_text)
+        return fp_after != fp_before
+    return False
 
 
 @dataclass(frozen=True)
@@ -208,11 +264,16 @@ class ExperimentRunner:
                 reason="FIXTURE_PROVISION_FAILED",
             )
         ctrl_cleanup_ok = False
+        effective_changes = dict(changes)
         try:
             before_ctrl = self.client.send(
                 Probe(self._next_id("w_ctrl_before"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
             )
-            mut_ctrl = self.fixtures.mutate_fixture(ctrl_fx, actor=owner, changes=changes, method=method, tag="control")
+            if before_ctrl.is_2xx and before_ctrl.is_json:
+                effective_changes = _adapt_changes_to_before(changes, before_ctrl.body_json)
+            mut_ctrl = self.fixtures.mutate_fixture(
+                ctrl_fx, actor=owner, changes=effective_changes, method=method, tag="control"
+            )
             if mut_ctrl is None:
                 return ExperimentOutcome(
                     status="NOT_APPLICABLE",
@@ -223,7 +284,9 @@ class ExperimentRunner:
             after_ctrl = self.client.send(
                 Probe(self._next_id("w_ctrl_after"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
             )
-            ctrl_eff = self.observer.observe_write(mut_ctrl, before_ctrl, after_ctrl, expected_changes=changes)
+            ctrl_eff = self.observer.observe_write(
+                mut_ctrl, before_ctrl, after_ctrl, expected_changes=effective_changes
+            )
         finally:
             ctrl_cleanup_ok = self.fixtures.cleanup(ctrl_fx)
 
@@ -265,7 +328,9 @@ class ExperimentRunner:
                 before = self.client.send(
                     Probe(self._next_id("w_before"), owner, "GET", fx.resource.item_path, tag="observe")
                 )
-                write_obs = self.fixtures.mutate_fixture(fx, actor=tester, changes=changes, method=method, tag=tag)
+                write_obs = self.fixtures.mutate_fixture(
+                    fx, actor=tester, changes=effective_changes, method=method, tag=tag
+                )
                 if write_obs is None:
                     return ExperimentOutcome(
                         status="NOT_APPLICABLE",
@@ -278,7 +343,9 @@ class ExperimentRunner:
                     Probe(self._next_id("w_after"), owner, "GET", fx.resource.item_path, tag="observe")
                 )
                 t_obs.append(write_obs)
-                t_effects.append(self.observer.observe_write(write_obs, before, after, expected_changes=changes))
+                t_effects.append(
+                    self.observer.observe_write(write_obs, before, after, expected_changes=effective_changes)
+                )
             finally:
                 all_clean = self.fixtures.cleanup(fx) and all_clean
 
@@ -355,9 +422,7 @@ class ExperimentRunner:
             )
             if (
                 not ctrl_eff.has_effect
-                and del_ctrl.is_2xx
-                and after_ctrl.status_code is not None
-                and after_ctrl.status_code >= 400
+                and _should_check_collection_after_delete(del_ctrl, before_ctrl, after_ctrl)
                 and self.client.budget.can_afford(1)
             ):
                 col_after_ctrl = self.client.send(
@@ -414,9 +479,7 @@ class ExperimentRunner:
                 eff = self.observer.observe_delete(del_obs, before, after, resource_id=fx.resource.resource_id)
                 if (
                     not eff.has_effect
-                    and del_obs.is_2xx
-                    and after.status_code is not None
-                    and after.status_code >= 400
+                    and _should_check_collection_after_delete(del_obs, before, after)
                     and self.client.budget.can_afford(1)
                 ):
                     col_after = self.client.send(

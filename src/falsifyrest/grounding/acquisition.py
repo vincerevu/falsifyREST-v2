@@ -332,7 +332,7 @@ def _try_create_seed(
                 Probe(next_id("create"), owner, "POST", collection_path, body=form_data or None, files=files, tag="acquisition_create")
             )
         else:
-            payload = generate_payload(post_op.request_schema, seed=seed)
+            payload = generate_payload(post_op.request_schema, seed=seed, required_only=True)
             obs = client.send(
                 Probe(next_id("create"), owner, "POST", collection_path, body=payload, tag="acquisition_create")
             )
