@@ -463,7 +463,7 @@ class ExperimentRunner:
         require_identity: bool = True,
         tag: str = "treatment_post_action",
     ) -> ExperimentOutcome:
-        """Controlled POST sub-action experiment (e.g. ``POST /api/memo/{id}/organizer``) on fresh fixtures."""
+        """Controlled POST sub-action experiment (e.g. ``POST /api/items/{id}/archive``) on fresh fixtures."""
         if not disposable:
             return ExperimentOutcome(
                 status="NOT_APPLICABLE",

@@ -26,6 +26,7 @@ class EvidenceTier(str, Enum):
     REFUSAL_ANCHORED = "REFUSAL_ANCHORED"
     ROLE_CONCEPT_SPLIT = "ROLE_CONCEPT_SPLIT"
     NON_REFUSAL_SUBJECT_SCOPED = "NON_REFUSAL_SUBJECT_SCOPED"
+    NON_REFUSAL_OWNER_FIELD = "NON_REFUSAL_OWNER_FIELD"
 
 
 class ScopeEvidenceSource(str, Enum):
@@ -38,6 +39,7 @@ class ScopeEvidenceSource(str, Enum):
     ROLE_CHANNEL_DENIAL = "ROLE_CHANNEL_DENIAL"
     FIELD_CHANNEL_DENIAL = "FIELD_CHANNEL_DENIAL"
     SUBJECT_SCOPED_EXPOSURE = "SUBJECT_SCOPED_EXPOSURE"
+    OWNER_FIELD_MISMATCH = "OWNER_FIELD_MISMATCH"
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,7 @@ class Operation:
     path_params: tuple[str, ...] = ()
     query_params: tuple[dict[str, Any], ...] = ()
     request_schema: dict[str, Any] | None = None
+    request_media_type: str = "application/json"
     response_schema: dict[str, Any] | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
@@ -121,6 +124,7 @@ class Probe:
     query: dict[str, Any] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)
     body: Any = None
+    files: dict[str, tuple[str, bytes, str]] | None = None
     tag: str = ""
 
 

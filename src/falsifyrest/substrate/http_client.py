@@ -122,14 +122,20 @@ class HTTPClient:
 
         started = time.monotonic()
         try:
-            response = self._client.request(
-                method=method,
-                url=probe.path,
-                params=query or None,
-                headers=headers or None,
-                json=probe.body if probe.body is not None else None,
-                timeout=self.deadline.http_timeout(self.default_timeout),
-            )
+            req_kwargs: dict[str, Any] = {
+                "method": method,
+                "url": probe.path,
+                "params": query or None,
+                "headers": headers or None,
+                "timeout": self.deadline.http_timeout(self.default_timeout),
+            }
+            if probe.files is not None:
+                req_kwargs["files"] = probe.files
+                if isinstance(probe.body, dict):
+                    req_kwargs["data"] = probe.body
+            elif probe.body is not None:
+                req_kwargs["json"] = probe.body
+            response = self._client.request(**req_kwargs)
             elapsed_ms = (time.monotonic() - started) * 1000.0
             body_text = response.text
             content_type = response.headers.get("content-type", "")

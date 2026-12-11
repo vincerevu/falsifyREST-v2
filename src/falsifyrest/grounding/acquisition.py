@@ -11,7 +11,7 @@ from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import ID_FIELD_NAMES, NamePriors
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import Operation, Probe, Resource
-from falsifyrest.substrate.openapi import OpenAPISpec, generate_payload
+from falsifyrest.substrate.openapi import OpenAPISpec, generate_multipart, generate_payload
 
 
 def extract_items(body_json: Any) -> list[dict[str, Any]]:
@@ -324,11 +324,18 @@ def _try_create_seed(
     post_op = openapi.get("POST", collection_path)
     if post_op is None or not client.budget.can_afford(1):
         return None
-    payload = generate_payload(post_op.request_schema, seed=f"seed_{owner}")
+    seed = f"seed_{owner}"
     try:
-        obs = client.send(
-            Probe(next_id("create"), owner, "POST", collection_path, body=payload, tag="acquisition_create")
-        )
+        if "multipart/form-data" in post_op.request_media_type.lower():
+            form_data, files = generate_multipart(post_op.request_schema, seed=seed)
+            obs = client.send(
+                Probe(next_id("create"), owner, "POST", collection_path, body=form_data or None, files=files, tag="acquisition_create")
+            )
+        else:
+            payload = generate_payload(post_op.request_schema, seed=seed)
+            obs = client.send(
+                Probe(next_id("create"), owner, "POST", collection_path, body=payload, tag="acquisition_create")
+            )
     except ProtectedOperationError:
         return None
     if not obs.is_2xx or not isinstance(obs.body_json, dict):

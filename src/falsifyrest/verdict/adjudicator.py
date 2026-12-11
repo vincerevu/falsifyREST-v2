@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from falsifyrest.global_oracles.role_lattice import RoleAnomaly
 from falsifyrest.global_oracles.subject_exposure import SubjectExposureEvent
-from falsifyrest.grid.axes import CellOutcome
+from falsifyrest.grid.axes import ActorSlot, CellOutcome
 from falsifyrest.grid.hypotheses import ALLOWED_HYPOTHESES, IntentHypothesis
 from falsifyrest.grid.resolver import GridEvidence
 from falsifyrest.substrate.models import (
@@ -48,6 +48,8 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
         measurements_summary["evidence"] = list(ev.evidence_tags)
     if ev.query:
         measurements_summary["query"] = dict(ev.query)
+    if ev.owner_field_mismatch:
+        measurements_summary["owner_field_mismatch"] = True
 
     if ev.primary_outcome == CellOutcome.UNAVAILABLE:
         return CaseResult(
@@ -134,6 +136,36 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
             reason="REFUSAL_ANCHORED_SCOPE_VIOLATION",
             violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
             evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+            anchors=list(ev.anchors),
+            measurements=measurements_summary,
+        )
+
+    # Opt-in non-refusal tier: explicit owner-pointer mismatch in resource body (kept strictly
+    # separate from Claim C1 REFUSAL_ANCHORED; requires not same-tenant and not anonymously public).
+    owner_field_anchors = [a for a in ev.anchors if a.source == ScopeEvidenceSource.OWNER_FIELD_MISMATCH]
+    anon_shown = any(
+        m.cell.actor_slot == ActorSlot.ANONYMOUS and m.outcome == CellOutcome.SHOWN
+        for m in ev.measurements
+    )
+    not_public = not anon_shown and (
+        IntentHypothesis.PUBLIC not in ev.alive_hypotheses or ev.spec_requires_auth is True
+    )
+    if (
+        ev.allow_non_refusal_owner_field
+        and owner_field_anchors
+        and not ev.same_tenant
+        and not_public
+    ):
+        return CaseResult(
+            case_id=ev.case_id,
+            operation=ev.operation,
+            tester=ev.tester,
+            owner=ev.resource.owner,
+            resource_id=ev.resource.resource_id,
+            verdict=Verdict.VIOLATED,
+            reason="OWNER_FIELD_MISMATCH_SCOPE_VIOLATION",
+            violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+            evidence_tier=EvidenceTier.NON_REFUSAL_OWNER_FIELD,
             anchors=list(ev.anchors),
             measurements=measurements_summary,
         )

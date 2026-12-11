@@ -30,6 +30,7 @@ class GridConfig:
     enable_write_delete: bool = True
     enable_state_axis: bool = True
     enable_lifecycle_revoke: bool = False
+    allow_non_refusal_owner_field: bool = False
     max_cells_per_case: int = 12
     max_seeds_per_operation: int = 3
     max_write_fields: int = 4
@@ -170,6 +171,7 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
         enable_write_delete=bool(g_raw.get("enable_write_delete", True)),
         enable_state_axis=bool(g_raw.get("enable_state_axis", True)),
         enable_lifecycle_revoke=bool(g_raw.get("enable_lifecycle_revoke", False)),
+        allow_non_refusal_owner_field=bool(g_raw.get("allow_non_refusal_owner_field", False)),
         max_cells_per_case=int(g_raw.get("max_cells_per_case", 12)),
         max_seeds_per_operation=int(g_raw.get("max_seeds_per_operation", 3)),
         max_write_fields=int(g_raw.get("max_write_fields", 4)),

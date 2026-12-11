@@ -212,6 +212,23 @@ def render_markdown_report(
     for t_name, count in tier_counts.items():
         lines.append(f"| `{t_name}` | {count} |")
 
+    ablation = metadata.get("ablation_summary")
+    if isinstance(ablation, dict) and ablation:
+        lines.extend(
+            [
+                "",
+                "## Oracle Ablation Summary",
+                "",
+                "| Oracle | Positive Cases | Unique Endpoints |",
+                "|---|---:|---:|",
+            ]
+        )
+        for oracle_name, stats in ablation.items():
+            if isinstance(stats, dict):
+                lines.append(
+                    f"| `{oracle_name}` | {stats.get('positive_cases', 0)} | {stats.get('unique_endpoints', 0)} |"
+                )
+
     lines.extend(["", "## Official Findings", ""])
     if not findings:
         lines.append("_No confirmed `VIOLATED` findings._")

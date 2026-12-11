@@ -108,6 +108,23 @@ def _effective_requires_auth(doc: dict[str, Any], op_raw: dict[str, Any]) -> boo
     return True
 
 
+def _extract_request_body(doc: dict[str, Any], container: dict[str, Any] | None) -> tuple[dict[str, Any] | None, str]:
+    """Extract request body schema and media type (preferring JSON, falling back to multipart/form)."""
+    if not isinstance(container, dict):
+        return None, "application/json"
+    resolved = deref(doc, container)
+    content = resolved.get("content")
+    if not isinstance(content, dict):
+        return None, "application/json"
+    for preferred in ("json", "multipart/form-data", "x-www-form-urlencoded"):
+        for media_type, media_obj in content.items():
+            if preferred in media_type.lower() and isinstance(media_obj, dict) and "schema" in media_obj:
+                schema = deref(doc, media_obj["schema"])
+                if isinstance(schema, dict):
+                    return schema, media_type
+    return None, "application/json"
+
+
 def _extract_json_schema(doc: dict[str, Any], container: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(container, dict):
         return None
@@ -189,7 +206,7 @@ class OpenAPISpec:
                     p for p in resolved_params if isinstance(p, dict) and p.get("in") == "query" and p.get("name")
                 )
                 path_params = tuple(_PATH_PARAM_RE.findall(path))
-                req_schema = _extract_json_schema(self.raw, op_raw.get("requestBody"))
+                req_schema, req_media_type = _extract_request_body(self.raw, op_raw.get("requestBody"))
                 resp_schema = _extract_2xx_response_schema(self.raw, op_raw)
                 op = Operation(
                     method=method.upper(),
@@ -200,6 +217,7 @@ class OpenAPISpec:
                     path_params=path_params,
                     query_params=query_params,
                     request_schema=req_schema,
+                    request_media_type=req_media_type,
                     response_schema=resp_schema,
                     raw=op_raw,
                 )
@@ -357,3 +375,28 @@ def generate_payload(
     if isinstance(max_len, int) and max_len > 0:
         value = value[:max_len]
     return value
+
+
+def generate_multipart(
+    schema: dict[str, Any] | None,
+    *,
+    seed: str = "sample",
+) -> tuple[dict[str, str], dict[str, tuple[str, bytes, str]]]:
+    """Synthesize ``(form_data, files)`` for a ``multipart/form-data`` OpenAPI schema."""
+    data: dict[str, str] = {}
+    files: dict[str, tuple[str, bytes, str]] = {}
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if isinstance(props, dict):
+        for prop_name, prop_schema in props.items():
+            if not isinstance(prop_schema, dict) or prop_schema.get("readOnly"):
+                continue
+            fmt = str(prop_schema.get("format", "")).lower()
+            if fmt in ("binary", "byte") or prop_name.lower() in ("file", "upload", "blob", "attachment"):
+                files[prop_name] = (f"{seed}.txt", f"falsifyrest-upload-{seed}".encode("utf-8"), "text/plain")
+            else:
+                val = generate_payload(prop_schema, seed=f"{seed}_{prop_name}")
+                if val is not None and not isinstance(val, (dict, list)):
+                    data[prop_name] = str(val)
+    if not files:
+        files["file"] = (f"{seed}.txt", f"falsifyrest-upload-{seed}".encode("utf-8"), "text/plain")
+    return data, files

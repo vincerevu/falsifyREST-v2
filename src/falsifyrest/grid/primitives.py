@@ -147,7 +147,7 @@ class CellExecutor:
         actor_name: str,
         action_op: Operation,
     ) -> CellMeasurement:
-        """Execute a controlled POST sub-action (e.g. ``POST /api/memo/{id}/organizer``)."""
+        """Execute a controlled POST sub-action (e.g. ``POST /api/items/{id}/archive``)."""
         cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.BY_ID.value, state=StateChange.DEFAULT, action=Action.WRITE)
         if not resource.collection_path or not self.disposable:
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="POST_ACTION_UNAVAILABLE")

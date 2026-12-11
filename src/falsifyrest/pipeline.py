@@ -58,7 +58,7 @@ from falsifyrest.verdict.adjudicator import (
     adjudicate_subject_exposure,
 )
 from falsifyrest.verdict.reporter import write_run_outputs
-from falsifyrest.verdict.scorer import group_findings
+from falsifyrest.verdict.scorer import ablation_summary, group_findings
 
 
 @dataclass
@@ -248,6 +248,9 @@ def run_scan(
                 priors=priors,
                 disposable=config.target.disposable,
             )
+            for res in pool.all_resources():
+                if res.collection_path and isinstance(res.body, dict):
+                    fixtures.register_seed_template(res.collection_path, res.body)
 
             declared_channels = llm.propose_declared_channels(openapi)
             lifecycle_pairs = discover_lifecycle_pairs_from_spec(openapi, priors=priors)
@@ -278,6 +281,7 @@ def run_scan(
                 actors=client.actors,
                 max_cells_per_case=config.grid.max_cells_per_case,
                 enable_state_axis=config.grid.enable_state_axis,
+                allow_non_refusal_owner_field=config.grid.allow_non_refusal_owner_field,
             )
 
             balanced_resources = _select_balanced_resources(
@@ -370,7 +374,7 @@ def run_scan(
                                 ):
                                     cases.append(adjudicate_grid_evidence(ev))
 
-                            # POST sub-actions (e.g. POST /api/memo/{memoId}/organizer)
+                            # POST sub-actions (e.g. POST /api/items/{id}/archive)
                             for act_op in post_actions:
                                 p_key = (act_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
                                 if p_key in tested_mutation_ops:
@@ -434,6 +438,7 @@ def run_scan(
 
     # Stage 5: Verdict Scoring & Sanitized Output Persistence
     findings = group_findings(cases)
+    ablation = ablation_summary(cases)
     metadata = {
         "target_base_url": config.target.base_url,
         "openapi_path": str(config.target.openapi),
@@ -443,11 +448,13 @@ def run_scan(
         "stopped_early": stopped_early,
         "finding_confidence_threshold": 60,
         "priors_enabled": config.priors.enable_name_priors,
+        "allow_non_refusal_owner_field": config.grid.allow_non_refusal_owner_field,
         "llm_enabled": config.llm.enabled,
         "llm_provider": config.llm.provider if config.llm.enabled else None,
         "llm_model": config.llm.model if config.llm.enabled else None,
         "llm_calls": llm.calls_made,
         "llm_cache_hits": llm.cache_hits,
+        "ablation_summary": ablation,
         "budget": budget.summary(),
         "deadline": deadline.summary(),
     }

@@ -279,7 +279,7 @@ class EffectObserver:
         *,
         sent_body: dict[str, Any] | None = None,
     ) -> EffectResult:
-        """Evaluate a POST sub-action on a resource (e.g., pin/organizer/archive)."""
+        """Evaluate a POST sub-action on a resource (e.g., pin/archive/bookmark)."""
         if post_obs.error:
             return EffectResult(False, "POST_ACTION", detail=f"TRANSPORT_ERROR:{post_obs.error}")
         if not post_obs.is_2xx or post_obs.is_html:
@@ -305,7 +305,7 @@ class EffectObserver:
             tags.append("response_leak")
 
         # Accept POST sub-action effect if state visibly changed, response leaked owner data,
-        # or the server returned a non-empty JSON confirmation body (e.g. organizer record).
+        # or the server returned a non-empty JSON confirmation body (e.g. action record).
         non_empty_confirmation = post_obs.is_json and not _is_empty_payload(post_obs)
         if state_changed or leaked or non_empty_confirmation:
             return EffectResult(

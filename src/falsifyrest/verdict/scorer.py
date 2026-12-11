@@ -104,3 +104,33 @@ def group_findings(
             )
         )
     return findings
+
+
+def ablation_summary(cases: list[CaseResult]) -> dict[str, dict[str, int]]:
+    """Compute offline oracle-ablation counts across 6 oracle configurations with 0 extra HTTP requests."""
+
+    def _summarize(subset: list[CaseResult]) -> dict[str, int]:
+        return {
+            "positive_cases": len(subset),
+            "unique_endpoints": len({c.operation for c in subset}),
+        }
+
+    violated = [c for c in cases if c.verdict == Verdict.VIOLATED]
+    return {
+        "O_ours": _summarize(violated),
+        "O_ours_refusal_anchored": _summarize(
+            [c for c in violated if c.evidence_tier == EvidenceTier.REFUSAL_ANCHORED]
+        ),
+        "O_ours_no_role_lattice": _summarize(
+            [c for c in violated if c.violation_basis != ViolationBasis.ROLE_REFUSAL]
+        ),
+        "O_ours_no_subject_exposure": _summarize(
+            [c for c in violated if c.violation_basis != ViolationBasis.SUBJECT_SCOPE]
+        ),
+        "O_private_default": _summarize(
+            [c for c in cases if c.verdict in (Verdict.VIOLATED, Verdict.SUSPECTED)]
+        ),
+        "O_spec_only": _summarize(
+            [c for c in violated if c.violation_basis == ViolationBasis.SPEC_AUTHENTICATION]
+        ),
+    }

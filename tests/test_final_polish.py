@@ -1,0 +1,534 @@
+"""Offline tests for multipart uploads, 400/422 payload recovery, OWNER_FILTER leaks,
+opt-in OWNER_FIELD_MISMATCH tier, and built-in oracle ablation summaries."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from falsifyrest.config import (
+    BudgetConfig,
+    GlobalOraclesConfig,
+    GridConfig,
+    PriorsConfig,
+    RunConfig,
+    TargetConfig,
+    load_config,
+)
+from falsifyrest.pipeline import run_scan
+from falsifyrest.substrate.models import (
+    Actor,
+    Anchor,
+    AuthConfig,
+    CaseResult,
+    EvidenceTier,
+    ScopeEvidenceSource,
+    Verdict,
+    ViolationBasis,
+)
+from falsifyrest.verdict.scorer import ablation_summary
+
+
+def test_multipart_upload_fixture_and_delete_violation(tmp_path: Path) -> None:
+    """Multipart/form-data POST creates fixtures cleanly and detects unauthorized DELETE."""
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "FilesAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {}}}},
+            "/api/resource": {
+                "get": {"responses": {"200": {}}},
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "multipart/form-data": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["file"],
+                                    "properties": {
+                                        "file": {"type": "string", "format": "binary"},
+                                        "description": {"type": "string"},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {}},
+                },
+            },
+            "/api/resource/{resourceId}": {
+                "get": {"responses": {"200": {}}},
+                "delete": {"responses": {"200": {}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "files-openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    users = {
+        "tok-a": {"id": "1", "username": "alice"},
+        "tok-b": {"id": "2", "username": "bob"},
+    }
+    resources: dict[str, dict[str, Any]] = {
+        "10": {"id": 10, "creatorId": "1", "filename": "seed.txt", "size": 12}
+    }
+    multipart_uploads = 0
+    seq = 100
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal multipart_uploads, seq
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        path = req.url.path
+        method = req.method.upper()
+
+        if user is None:
+            return httpx.Response(401, json={"error": "auth required"})
+        if path == "/api/me":
+            return httpx.Response(200, json={"data": user})
+        if path == "/api/resource" and method == "GET":
+            owned = [r for r in resources.values() if r["creatorId"] == user["id"]]
+            return httpx.Response(200, json={"data": owned})
+        if path == "/api/resource" and method == "POST":
+            ct = req.headers.get("content-type", "")
+            if not ct.lower().startswith("multipart/form-data"):
+                return httpx.Response(415, json={"error": "expected multipart/form-data"})
+            if b"falsifyrest-upload" not in req.content:
+                return httpx.Response(400, json={"error": "missing file bytes"})
+            multipart_uploads += 1
+            seq += 1
+            rid = str(seq)
+            item = {"id": seq, "creatorId": user["id"], "filename": f"upload-{rid}.txt", "size": len(req.content)}
+            resources[rid] = item
+            return httpx.Response(201, json={"data": item})
+        if path.startswith("/api/resource/"):
+            rid = path.split("/")[-1]
+            item = resources.get(rid)
+            if item is None:
+                return httpx.Response(404, json={"error": "not found"})
+            if method == "GET":
+                # Properly denies cross-actor GET on item
+                if item["creatorId"] != user["id"]:
+                    return httpx.Response(403, json={"error": "forbidden"})
+                return httpx.Response(200, json={"data": item})
+            if method == "DELETE":
+                # Vulnerable BOLA DELETE on uploaded file resource!
+                del resources[rid]
+                return httpx.Response(200, json={"data": True})
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://files.local", openapi=spec_path, disposable=True),
+        output_dir=tmp_path / "out",
+        actors=(
+            Actor("alice", role="member", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor("bob", role="member", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ),
+        budget=BudgetConfig(max_requests=400, timeout_seconds=60.0),
+    )
+
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    assert multipart_uploads >= 2
+    del_findings = [f for f in summary.findings if f.operation == "DELETE /api/resource/{resourceId}"]
+    assert del_findings
+    assert del_findings[0].verdict == Verdict.VIOLATED
+    assert del_findings[0].evidence_tier == EvidenceTier.REFUSAL_ANCHORED
+    del_cases = [c for c in summary.cases if c.operation == "DELETE /api/resource/{resourceId}" and c.verdict == Verdict.VIOLATED]
+    assert del_cases and any("deleted" in (c.measurements.get("evidence") or []) for c in del_cases)
+
+
+def test_422_create_seed_template_and_patch_merged_body_recovery(tmp_path: Path) -> None:
+    """When POST or PATCH returns 422 on naive payloads, v2 recovers via seed template & merged body."""
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "StrictInvoiceAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {}}}},
+            "/api/invoice": {
+                "get": {"responses": {"200": {}}},
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["category", "currency", "note"],
+                                    "properties": {
+                                        # Undocumented strict server validation (no enum in OpenAPI!)
+                                        "category": {"type": "string"},
+                                        "currency": {"type": "string"},
+                                        "note": {"type": "string"},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {}},
+                },
+            },
+            "/api/invoice/{invoiceId}": {
+                "get": {"responses": {"200": {}}},
+                "patch": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "note": {"type": "string"},
+                                        "currency": {"type": "string"},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {}},
+                },
+                "delete": {"responses": {"200": {}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "invoice-openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    users = {"tok-a": {"id": "1", "username": "alice"}, "tok-b": {"id": "2", "username": "bob"}}
+    invoices: dict[str, dict[str, Any]] = {
+        "50": {"id": 50, "ownerId": "1", "category": "BILLING", "currency": "USD", "note": "Q4 invoice"}
+    }
+    post_422_hits = 0
+    patch_422_hits = 0
+    seq = 200
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal post_422_hits, patch_422_hits, seq
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        path = req.url.path
+        method = req.method.upper()
+
+        if user is None:
+            return httpx.Response(401, json={"error": "auth required"})
+        if path == "/api/me":
+            return httpx.Response(200, json={"data": user})
+        if path == "/api/invoice" and method == "GET":
+            owned = [inv for inv in invoices.values() if inv["ownerId"] == user["id"]]
+            return httpx.Response(200, json={"data": owned})
+        if path == "/api/invoice" and method == "POST":
+            body = json.loads(req.content.decode("utf-8") or "{}")
+            if body.get("category") != "BILLING" or body.get("currency") != "USD":
+                post_422_hits += 1
+                return httpx.Response(422, json={"error": "invalid category or currency"})
+            seq += 1
+            iid = str(seq)
+            item = {
+                "id": seq,
+                "ownerId": user["id"],
+                "category": body["category"],
+                "currency": body["currency"],
+                "note": body.get("note", "created"),
+            }
+            invoices[iid] = item
+            return httpx.Response(201, json={"data": item})
+        if path.startswith("/api/invoice/"):
+            iid = path.split("/")[-1]
+            item = invoices.get(iid)
+            if item is None:
+                return httpx.Response(404)
+            if method == "GET":
+                return httpx.Response(200, json={"data": item})
+            if method == "PATCH":
+                body = json.loads(req.content.decode("utf-8") or "{}")
+                # Server requires full context including currency == "USD" on PATCH!
+                if body.get("currency") != "USD":
+                    patch_422_hits += 1
+                    return httpx.Response(422, json={"error": "currency=USD required on PATCH"})
+                if "note" in body:
+                    item["note"] = body["note"]
+                return httpx.Response(200, json={"data": item})
+            if method == "DELETE":
+                del invoices[iid]
+                return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://invoice.local", openapi=spec_path, disposable=True),
+        output_dir=tmp_path / "out",
+        actors=(
+            Actor("alice", role="member", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor("bob", role="member", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ),
+        budget=BudgetConfig(max_requests=400, timeout_seconds=60.0),
+        grid=GridConfig(max_write_fields=1),
+    )
+
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    assert post_422_hits >= 1
+    assert patch_422_hits >= 1
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "PATCH /api/invoice/{invoiceId}" in violated_ops
+    assert "DELETE /api/invoice/{invoiceId}" in violated_ops
+
+
+def test_owner_filter_cross_channel_read_leak_detected_even_when_by_id_also_leaks(tmp_path: Path) -> None:
+    """When unfiltered GET /api/memo omits Alice's memo from Bob, GET /api/memo?creatorId=1 is caught."""
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "FilterLeakAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {}}}},
+            "/api/memo": {
+                "get": {
+                    "parameters": [{"name": "creatorId", "in": "query", "schema": {"type": "string"}}],
+                    "responses": {"200": {}},
+                }
+            },
+            "/api/memo/{memoId}": {"get": {"responses": {"200": {}}}},
+        },
+    }
+    spec_path = tmp_path / "filter-openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    users = {"tok-a": {"id": "1", "username": "alice"}, "tok-b": {"id": "2", "username": "bob"}}
+    memos = {
+        "101": {"id": 101, "creatorId": "1", "content": "Alice secret memo"},
+        "202": {"id": 202, "creatorId": "2", "content": "Bob own memo"},
+    }
+
+    def _run_with_leak(leak_owner_filter: bool) -> Any:
+        def handler(req: httpx.Request) -> httpx.Response:
+            auth = req.headers.get("authorization", "")
+            user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+            path = req.url.path
+            if user is None:
+                return httpx.Response(401, json={"error": "auth required"})
+            if path == "/api/me":
+                return httpx.Response(200, json={"data": user})
+            if path == "/api/memo":
+                cid = req.url.params.get("creatorId")
+                if cid is not None and leak_owner_filter:
+                    # Vulnerable query-filter BOLA: returns target creator's private memos!
+                    return httpx.Response(200, json={"data": [m for m in memos.values() if m["creatorId"] == cid]})
+                return httpx.Response(200, json={"data": [m for m in memos.values() if m["creatorId"] == user["id"]]})
+            if path.startswith("/api/memo/"):
+                mid = path.split("/")[-1]
+                memo = memos.get(mid)
+                if memo is None:
+                    return httpx.Response(404)
+                # BY_ID also leaks (Branch C) — OWNER_FILTER leak must STILL be discovered!
+                return httpx.Response(200, json={"data": memo})
+            return httpx.Response(404)
+
+        cfg = RunConfig(
+            target=TargetConfig(base_url="http://filter.local", openapi=spec_path, disposable=False),
+            output_dir=tmp_path / f"out-{leak_owner_filter}",
+            actors=(
+                Actor("alice", role="member", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-a")),
+                Actor("bob", role="member", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
+            ),
+            budget=BudgetConfig(max_requests=200, timeout_seconds=60.0),
+        )
+        return run_scan(cfg, transport=httpx.MockTransport(handler))
+
+    leaked_summary = _run_with_leak(True)
+    leaked_ops = {f.operation for f in leaked_summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /api/memo/{memoId}" in leaked_ops
+    assert "GET /api/memo" in leaked_ops
+    filter_cases = [
+        c for c in leaked_summary.cases
+        if c.operation == "GET /api/memo" and c.verdict == Verdict.VIOLATED and c.tester == "bob"
+    ]
+    assert filter_cases
+    assert filter_cases[0].measurements.get("query") == {"creatorId": "1"}
+    assert any(a.source == ScopeEvidenceSource.CROSS_CHANNEL_DENIAL for a in filter_cases[0].anchors)
+
+    # Control: when OWNER_FILTER enforces scoping, GET /api/memo must NOT be flagged!
+    safe_summary = _run_with_leak(False)
+    safe_ops = {f.operation for f in safe_summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /api/memo/{memoId}" in safe_ops
+    assert "GET /api/memo" not in safe_ops
+
+
+def test_owner_field_mismatch_opt_in_tier_and_same_tenant_guard(tmp_path: Path) -> None:
+    """Item-only endpoint with ownerId mismatch stays SUSPECTED by default, VIOLATED in separate tier on opt-in."""
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "ProfileAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {}}}},
+            "/api/profile/{profileId}": {"get": {"responses": {"200": {}}}},
+        },
+    }
+    spec_path = tmp_path / "profile-openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    trace_path = tmp_path / "trace.jsonl"
+    trace_path.write_text(
+        json.dumps(
+            {
+                "actor": "alice",
+                "method": "GET",
+                "path": "/api/profile/10",
+                "status": 200,
+                "response_body": {"id": 10, "ownerId": "1", "bio": "Alice confidential bio"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    users = {"tok-a": {"id": "1", "username": "alice"}, "tok-b": {"id": "2", "username": "bob"}}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        if user is None:
+            return httpx.Response(401, json={"error": "auth required"})
+        if req.url.path == "/api/me":
+            return httpx.Response(200, json={"data": user})
+        if req.url.path == "/api/profile/10":
+            return httpx.Response(200, json={"id": 10, "ownerId": "1", "bio": "Alice confidential bio"})
+        return httpx.Response(404)
+
+    def _run(*, allow_owner_field: bool, same_tenant: bool) -> Any:
+        cfg = RunConfig(
+            target=TargetConfig(base_url="http://profile.local", openapi=spec_path, trace_path=trace_path),
+            output_dir=tmp_path / f"out-{allow_owner_field}-{same_tenant}",
+            actors=(
+                Actor("alice", role="member", tenant="acme", auth=AuthConfig(type="bearer", static_value="tok-a")),
+                Actor(
+                    "bob",
+                    role="member",
+                    tenant="acme" if same_tenant else "other",
+                    auth=AuthConfig(type="bearer", static_value="tok-b"),
+                ),
+            ),
+            budget=BudgetConfig(max_requests=100, timeout_seconds=60.0),
+            grid=GridConfig(allow_non_refusal_owner_field=allow_owner_field),
+            global_oracles=GlobalOraclesConfig(role_lattice=False, subject_exposure=False),
+            priors=PriorsConfig(enable_name_priors=True),
+        )
+        return run_scan(cfg, transport=httpx.MockTransport(handler))
+
+    # 1. Default (allow_non_refusal_owner_field=False): Claim C1 purity preserved -> SUSPECTED, not VIOLATED
+    default_sum = _run(allow_owner_field=False, same_tenant=False)
+    assert not [f for f in default_sum.findings if f.operation == "GET /api/profile/{profileId}"]
+    prof_cases = [c for c in default_sum.cases if c.operation == "GET /api/profile/{profileId}" and c.tester == "bob"]
+    assert prof_cases and prof_cases[0].verdict == Verdict.SUSPECTED
+    assert prof_cases[0].measurements.get("owner_field_mismatch") is True
+
+    # 2. Opt-in (allow_non_refusal_owner_field=True, cross-tenant): VIOLATED in NON_REFUSAL_OWNER_FIELD tier only!
+    optin_sum = _run(allow_owner_field=True, same_tenant=False)
+    optin_findings = [f for f in optin_sum.findings if f.operation == "GET /api/profile/{profileId}"]
+    assert optin_findings
+    assert optin_findings[0].evidence_tier == EvidenceTier.NON_REFUSAL_OWNER_FIELD
+    manifest = json.loads(optin_sum.output_paths["manifest"].read_text(encoding="utf-8"))
+    ablation = manifest["ablation_summary"]
+    assert ablation["O_ours"]["positive_cases"] == 1
+    assert ablation["O_ours_refusal_anchored"]["positive_cases"] == 0
+    report_md = optin_sum.output_paths["report"].read_text(encoding="utf-8")
+    assert "## Oracle Ablation Summary" in report_md
+    assert "`O_ours_refusal_anchored`" in report_md
+
+    # 3. Same-tenant guard: even with opt-in, same-tenant access must NOT become VIOLATED
+    tenant_sum = _run(allow_owner_field=True, same_tenant=True)
+    assert not [f for f in tenant_sum.findings if f.operation == "GET /api/profile/{profileId}"]
+
+
+def test_ablation_summary_exact_counts_and_config_parsing(tmp_path: Path) -> None:
+    """Verify exact 6-oracle ablation counts and YAML parsing of allow_non_refusal_owner_field."""
+    anchor = Anchor(kind="SERVER_REFUSAL", source=ScopeEvidenceSource.SERVER_REFUSAL, operation="GET /a", actor="bob")
+    cases = [
+        CaseResult(
+            case_id="c1",
+            operation="GET /docs/{id}",
+            tester="bob",
+            verdict=Verdict.VIOLATED,
+            reason="REFUSAL_ANCHORED_SCOPE_VIOLATION",
+            violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+            evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+            anchors=[anchor],
+        ),
+        CaseResult(
+            case_id="c2",
+            operation="GET /profile/{id}",
+            tester="bob",
+            verdict=Verdict.VIOLATED,
+            reason="OWNER_FIELD_MISMATCH_SCOPE_VIOLATION",
+            violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+            evidence_tier=EvidenceTier.NON_REFUSAL_OWNER_FIELD,
+            anchors=[anchor],
+        ),
+        CaseResult(
+            case_id="c3",
+            operation="GET /admin/stats",
+            tester="bob",
+            verdict=Verdict.VIOLATED,
+            reason="ROLE_ORDER_INVERSION",
+            violation_basis=ViolationBasis.ROLE_REFUSAL,
+            evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+            anchors=[anchor],
+        ),
+        CaseResult(
+            case_id="c4",
+            operation="GET /directory",
+            tester="bob",
+            verdict=Verdict.VIOLATED,
+            reason="SUBJECT_SCOPED_EXPOSURE",
+            violation_basis=ViolationBasis.SUBJECT_SCOPE,
+            evidence_tier=EvidenceTier.NON_REFUSAL_SUBJECT_SCOPED,
+            anchors=[anchor],
+        ),
+        CaseResult(
+            case_id="c5",
+            operation="GET /secret",
+            tester="anonymous",
+            verdict=Verdict.VIOLATED,
+            reason="SPEC_AUTHENTICATION_VIOLATION",
+            violation_basis=ViolationBasis.SPEC_AUTHENTICATION,
+            evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+            anchors=[anchor],
+        ),
+        CaseResult(
+            case_id="c6",
+            operation="GET /ambiguous/{id}",
+            tester="bob",
+            verdict=Verdict.SUSPECTED,
+            reason="CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+        ),
+        CaseResult(
+            case_id="c7",
+            operation="GET /safe/{id}",
+            tester="bob",
+            verdict=Verdict.SUPPORTED,
+            reason="ACCESS_DENIED_BY_SERVER",
+        ),
+    ]
+
+    ab = ablation_summary(cases)
+    assert ab == {
+        "O_ours": {"positive_cases": 5, "unique_endpoints": 5},
+        "O_ours_refusal_anchored": {"positive_cases": 3, "unique_endpoints": 3},
+        "O_ours_no_role_lattice": {"positive_cases": 4, "unique_endpoints": 4},
+        "O_ours_no_subject_exposure": {"positive_cases": 4, "unique_endpoints": 4},
+        "O_private_default": {"positive_cases": 6, "unique_endpoints": 6},
+        "O_spec_only": {"positive_cases": 1, "unique_endpoints": 1},
+    }
+
+    # Verify YAML parsing of grid.allow_non_refusal_owner_field
+    oa_path = tmp_path / "oa.json"
+    oa_path.write_text('{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{}}', encoding="utf-8")
+    cfg_path = tmp_path / "run.yaml"
+    cfg_path.write_text(
+        "target:\n  base_url: http://x.local\n  openapi: oa.json\n"
+        "actors:\n  - name: alice\n    role: user\n"
+        "grid:\n  allow_non_refusal_owner_field: true\n",
+        encoding="utf-8",
+    )
+    loaded = load_config(cfg_path)
+    assert loaded.grid.allow_non_refusal_owner_field is True

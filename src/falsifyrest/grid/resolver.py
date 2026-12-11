@@ -20,6 +20,24 @@ from falsifyrest.grid.primitives import CellExecutor, CellMeasurement, resolve_a
 from falsifyrest.grid.selector import build_candidate_cells, build_discovery_cells, select_next_cell
 from falsifyrest.substrate.models import Actor, Anchor, Operation, Resource, ScopeEvidenceSource
 
+_OWNER_FIELD_KEYS: frozenset[str] = frozenset(
+    {
+        "ownerid",
+        "owner_id",
+        "creatorid",
+        "creator_id",
+        "userid",
+        "user_id",
+        "authorid",
+        "author_id",
+        "createdby",
+        "created_by",
+        "owner",
+        "creator",
+        "author",
+    }
+)
+
 
 @dataclass
 class GridEvidence:
@@ -35,6 +53,8 @@ class GridEvidence:
     spec_requires_auth: bool | None = None
     same_tenant: bool = False
     tester_anonymous: bool = False
+    owner_field_mismatch: bool = False
+    allow_non_refusal_owner_field: bool = False
     alive_hypotheses: set[IntentHypothesis] = field(default_factory=set)
     refuted_hypotheses: set[IntentHypothesis] = field(default_factory=set)
     measurements: list[CellMeasurement] = field(default_factory=list)
@@ -62,13 +82,62 @@ class GridResolver:
         actors: dict[str, Actor],
         max_cells_per_case: int = 12,
         enable_state_axis: bool = True,
+        allow_non_refusal_owner_field: bool = False,
     ) -> None:
         self.executor = executor
         self.actors = actors
         self.max_cells_per_case = max_cells_per_case
         self.enable_state_axis = enable_state_axis
+        self.allow_non_refusal_owner_field = allow_non_refusal_owner_field
         # Reuse already-measured scope/refusal cells across READ/WRITE/DELETE/POST on the same (resource, tester).
         self._scope_cache: dict[tuple[str, str, str], _CachedScopeResolution] = {}
+
+    def _detect_owner_field_mismatch(self, resource: Resource, tester_name: str) -> bool:
+        """Return True iff ``resource.body`` explicitly binds an owner field to ``resource.owner`` and not ``tester_name``."""
+        if not isinstance(resource.body, dict):
+            return False
+        owner_id = self.executor.identity.verify(resource.owner)
+        tester_id = self.executor.identity.verify(tester_name)
+        if owner_id is None or tester_id is None:
+            return False
+        owner_vals = {v for v in ({owner_id.principal} | set(owner_id.unique_values)) if v}
+        tester_vals = {v for v in ({tester_id.principal} | set(tester_id.unique_values)) if v}
+
+        def _matches_owner_only(raw_val: Any) -> bool:
+            if isinstance(raw_val, bool) or raw_val is None:
+                return False
+            if isinstance(raw_val, (str, int)):
+                s = str(raw_val).strip()
+                return bool(s) and s in owner_vals and s not in tester_vals
+            if isinstance(raw_val, dict):
+                for sub_k in ("id", "userId", "user_id", "username", "email", "sub"):
+                    if sub_k in raw_val and _matches_owner_only(raw_val[sub_k]):
+                        return True
+            return False
+
+        for key, val in resource.body.items():
+            if key.lower() in _OWNER_FIELD_KEYS and _matches_owner_only(val):
+                return True
+        return False
+
+    def _operation_for_channel(
+        self,
+        *,
+        channel: str,
+        resource: Resource,
+        declared_map: dict[str, DeclaredChannel],
+    ) -> str:
+        """Resolve the OpenAPI operation key corresponding to a read channel."""
+        raw_path: str | None = None
+        if channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value):
+            raw_path = resource.collection_path
+        elif channel in (Channel.PARENT_EMBED.value, Channel.INCLUDE.value):
+            raw_path = resource.parent_path
+        elif channel in declared_map:
+            raw_path = declared_map[channel].path_template
+        target = raw_path or resource.collection_path or resource.parent_path or resource.operation_path
+        matched = self.executor.openapi.match_path("GET", target)
+        return matched.key if matched is not None else f"GET {target}"
 
     def _resolve_scope(
         self,
@@ -282,7 +351,115 @@ class GridResolver:
         evidence.alive_hypotheses = set(scope.alive)
         evidence.refuted_hypotheses = set(scope.refuted)
         evidence.anchors = list(scope.anchors)
-        return [evidence]
+        self._attach_owner_field_evidence(
+            evidence,
+            resource=resource,
+            tester_name=tester_name,
+            op_key=op_key,
+            primary_statuses=primary_m.statuses,
+        )
+        results = [evidence]
+        if action == Action.READ:
+            of_leak = self._discover_owner_filter_leak(
+                resource=resource,
+                tester_name=tester_name,
+                same_tenant=same_tenant,
+                scope=scope,
+                declared_channels=declared_channels,
+            )
+            if of_leak is not None:
+                results.append(of_leak)
+        return results
+
+    def _attach_owner_field_evidence(
+        self,
+        evidence: GridEvidence,
+        *,
+        resource: Resource,
+        tester_name: str,
+        op_key: str,
+        primary_statuses: tuple[int, ...],
+    ) -> None:
+        mismatch = self._detect_owner_field_mismatch(resource, tester_name)
+        evidence.owner_field_mismatch = mismatch
+        evidence.allow_non_refusal_owner_field = self.allow_non_refusal_owner_field
+        if not mismatch or not self.allow_non_refusal_owner_field:
+            return
+        has_refusal_proof = bool(evidence.anchors) and not (evidence.alive_hypotheses & ALLOWED_HYPOTHESES)
+        if not has_refusal_proof:
+            evidence.anchors.append(
+                Anchor(
+                    kind="OWNER_FIELD",
+                    source=ScopeEvidenceSource.OWNER_FIELD_MISMATCH,
+                    operation=op_key,
+                    actor=tester_name,
+                    statuses=primary_statuses,
+                    detail=f"Resource body owner field matches {resource.owner!r}, not {tester_name!r}",
+                )
+            )
+
+    def _discover_owner_filter_leak(
+        self,
+        *,
+        resource: Resource,
+        tester_name: str,
+        same_tenant: bool,
+        scope: _CachedScopeResolution,
+        declared_channels: list[DeclaredChannel] | None,
+    ) -> GridEvidence | None:
+        """If unfiltered LISTING excluded ``tester_name``, check whether ``OWNER_FILTER`` leaks the object."""
+        if not resource.collection_path:
+            return None
+        listing_anchor = next(
+            (a for a in scope.anchors if a.source == ScopeEvidenceSource.LISTING_EXCLUSION),
+            None,
+        )
+        if listing_anchor is None:
+            return None
+        owner_filter_cell = Cell(
+            actor_slot=ActorSlot.TESTER,
+            channel=Channel.OWNER_FILTER.value,
+            state=StateChange.DEFAULT,
+            action=Action.READ,
+        )
+        existing = next((m for m in scope.measurements if m.cell == owner_filter_cell), None)
+        owner_filter_m = existing or self.executor.execute(
+            owner_filter_cell,
+            resource=resource,
+            actor_name=tester_name,
+        )
+        if owner_filter_m.outcome != CellOutcome.SHOWN:
+            return None
+        declared_map = {d.name: d for d in (declared_channels or [])}
+        op_key = self._operation_for_channel(
+            channel=Channel.OWNER_FILTER.value,
+            resource=resource,
+            declared_map=declared_map,
+        )
+        cross_anchor = Anchor(
+            kind="LISTING_EXCLUSION",
+            source=ScopeEvidenceSource.CROSS_CHANNEL_DENIAL,
+            operation=listing_anchor.operation,
+            actor=tester_name,
+            statuses=listing_anchor.statuses,
+            detail=f"Excluded from {listing_anchor.operation} listing but shown via OWNER_FILTER ({owner_filter_m.query})",
+        )
+        return GridEvidence(
+            case_id=f"grid:discovery:{Channel.OWNER_FILTER.value}:{resource.resource_id}:{tester_name}",
+            operation=op_key,
+            resource=resource,
+            tester=tester_name,
+            action=Action.READ,
+            primary_outcome=CellOutcome.SHOWN,
+            primary_statuses=owner_filter_m.statuses,
+            same_tenant=same_tenant,
+            alive_hypotheses={IntentHypothesis.OWNER_PRIVATE},
+            refuted_hypotheses=set(ALLOWED_HYPOTHESES),
+            measurements=[owner_filter_m],
+            anchors=[cross_anchor],
+            query=dict(owner_filter_m.query),
+            detail="CROSS_CHANNEL_LEAK_VIA_OWNER_FILTER",
+        )
 
     def resolve_post_action_case(
         self,
@@ -293,7 +470,7 @@ class GridResolver:
         spec_requires_auth: bool | None = None,
         declared_channels: list[DeclaredChannel] | None = None,
     ) -> GridEvidence:
-        """Evaluate a POST sub-action on a resource (e.g. ``POST /api/memo/{id}/organizer``)."""
+        """Evaluate a POST sub-action on a resource (e.g. ``POST /api/items/{id}/archive``)."""
         owner_actor = self.actors[resource.owner]
         tester_actor = self.actors[tester_name]
         same_tenant = (
@@ -339,6 +516,13 @@ class GridResolver:
         evidence.alive_hypotheses = set(scope.alive)
         evidence.refuted_hypotheses = set(scope.refuted)
         evidence.anchors = list(scope.anchors)
+        self._attach_owner_field_evidence(
+            evidence,
+            resource=resource,
+            tester_name=tester_name,
+            op_key=action_op.key,
+            primary_statuses=primary_m.statuses,
+        )
         return evidence
 
     def _discover_cross_channel_leaks(
@@ -370,10 +554,15 @@ class GridResolver:
                 statuses=refusal_anchor.statuses,
                 detail=f"Refused on {refusal_anchor.operation} but shown via {cell.channel}",
             )
+            op_key = self._operation_for_channel(
+                channel=cell.channel,
+                resource=resource,
+                declared_map=declared_map,
+            )
             leaks.append(
                 GridEvidence(
                     case_id=f"grid:discovery:{cell.channel}:{resource.resource_id}:{tester_name}",
-                    operation=f"GET {resource.parent_path or resource.collection_path or resource.operation_path}",
+                    operation=op_key,
                     resource=resource,
                     tester=tester_name,
                     action=Action.READ,
