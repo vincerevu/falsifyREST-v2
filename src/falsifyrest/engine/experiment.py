@@ -39,6 +39,15 @@ class ExperimentOutcome:
     def treatment_statuses(self) -> tuple[int, ...]:
         return tuple(o.status_code for o in self.treatment_observations if o.status_code is not None)
 
+    @property
+    def evidence_tags(self) -> tuple[str, ...]:
+        tags: list[str] = []
+        for eff in self.treatment_effects:
+            for t in eff.evidence_tags:
+                if t not in tags:
+                    tags.append(t)
+        return tuple(tags)
+
 
 class ExperimentRunner:
     """Single controlled-experiment execution engine shared by all grid cells."""
@@ -344,6 +353,23 @@ class ExperimentRunner:
             ctrl_eff = self.observer.observe_delete(
                 del_ctrl, before_ctrl, after_ctrl, resource_id=ctrl_fx.resource.resource_id
             )
+            if (
+                not ctrl_eff.has_effect
+                and del_ctrl.is_2xx
+                and after_ctrl.status_code is not None
+                and after_ctrl.status_code >= 400
+                and self.client.budget.can_afford(1)
+            ):
+                col_after_ctrl = self.client.send(
+                    Probe(self._next_id("d_ctrl_col"), owner, "GET", collection_path, tag="control")
+                )
+                ctrl_eff = self.observer.observe_delete(
+                    del_ctrl,
+                    before_ctrl,
+                    after_ctrl,
+                    resource_id=ctrl_fx.resource.resource_id,
+                    collection_after_obs=col_after_ctrl,
+                )
             if ctrl_eff.has_effect:
                 ctrl_fx.cleaned_up = True
         finally:
@@ -386,6 +412,23 @@ class ExperimentRunner:
                     Probe(self._next_id("d_after"), owner, "GET", fx.resource.item_path, tag="observe")
                 )
                 eff = self.observer.observe_delete(del_obs, before, after, resource_id=fx.resource.resource_id)
+                if (
+                    not eff.has_effect
+                    and del_obs.is_2xx
+                    and after.status_code is not None
+                    and after.status_code >= 400
+                    and self.client.budget.can_afford(1)
+                ):
+                    col_after = self.client.send(
+                        Probe(self._next_id("d_col"), owner, "GET", collection_path, tag="observe")
+                    )
+                    eff = self.observer.observe_delete(
+                        del_obs,
+                        before,
+                        after,
+                        resource_id=fx.resource.resource_id,
+                        collection_after_obs=col_after,
+                    )
                 if eff.has_effect:
                     fx.cleaned_up = True
                 t_obs.append(del_obs)
@@ -406,6 +449,151 @@ class ExperimentRunner:
                 treatment_effects=tuple(t_effects),
             )
         return _summarize_trials(del_ctrl, t_obs, t_effects)
+
+    def run_post_action(
+        self,
+        *,
+        owner: str,
+        tester: str,
+        collection_path: str,
+        action_suffix: str,
+        body: dict[str, Any] | None = None,
+        repetitions: int = 2,
+        disposable: bool = True,
+        require_identity: bool = True,
+        tag: str = "treatment_post_action",
+    ) -> ExperimentOutcome:
+        """Controlled POST sub-action experiment (e.g. ``POST /api/memo/{id}/organizer``) on fresh fixtures."""
+        if not disposable:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=False,
+                reason="TARGET_NOT_DISPOSABLE",
+            )
+        if require_identity and not self.identity.is_verified_pair(owner, tester):
+            return ExperimentOutcome(
+                status="IDENTITY_UNVERIFIED",
+                control_ok=False,
+                identity_verified=False,
+                reason="ACTOR_IDENTITY_NOT_VERIFIED",
+            )
+
+        per_trial_cost = 5
+        if not self.client.budget.can_afford(per_trial_cost * (1 + repetitions)):
+            return ExperimentOutcome(
+                status="BUDGET_EXHAUSTED",
+                control_ok=False,
+                identity_verified=True,
+                reason="INSUFFICIENT_BUDGET_FOR_POST_ACTION",
+            )
+
+        suffix = action_suffix.strip("/")
+
+        # 1. Owner positive control on a fresh fixture
+        ctrl_fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+        if ctrl_fx is None:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason="FIXTURE_PROVISION_FAILED",
+            )
+        try:
+            before_ctrl = self.client.send(
+                Probe(self._next_id("pa_ctrl_before"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+            )
+            post_ctrl = self.client.send(
+                Probe(
+                    self._next_id("pa_ctrl"),
+                    owner,
+                    "POST",
+                    f"{ctrl_fx.resource.item_path.rstrip('/')}/{suffix}",
+                    body=body,
+                    tag="control",
+                )
+            )
+            after_ctrl = self.client.send(
+                Probe(self._next_id("pa_ctrl_after"), owner, "GET", ctrl_fx.resource.item_path, tag="control")
+            )
+            ctrl_eff = self.observer.observe_post_action(post_ctrl, before_ctrl, after_ctrl, sent_body=body)
+        except ProtectedOperationError as exc:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason=str(exc),
+            )
+        finally:
+            self.fixtures.cleanup(ctrl_fx)
+
+        if not ctrl_eff.has_effect:
+            return ExperimentOutcome(
+                status="CONTROL_FAILED",
+                control_ok=False,
+                identity_verified=True,
+                reason=f"OWNER_POST_ACTION_CONTROL_FAILED:{ctrl_eff.detail}",
+                control_observation=post_ctrl,
+            )
+
+        # 2. Repeated independent tester trials on separate fresh fixtures
+        t_obs: list[Observation] = []
+        t_effects: list[EffectResult] = []
+        all_clean = True
+        for _ in range(repetitions):
+            fx = self.fixtures.create_fixture(owner=owner, collection_path=collection_path)
+            if fx is None:
+                return ExperimentOutcome(
+                    status="INCONSISTENT",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason="TRIAL_FIXTURE_PROVISION_FAILED",
+                    control_observation=post_ctrl,
+                    treatment_observations=tuple(t_obs),
+                    treatment_effects=tuple(t_effects),
+                )
+            try:
+                before = self.client.send(
+                    Probe(self._next_id("pa_before"), owner, "GET", fx.resource.item_path, tag="observe")
+                )
+                post_obs = self.client.send(
+                    Probe(
+                        self._next_id("pa_treat"),
+                        tester,
+                        "POST",
+                        f"{fx.resource.item_path.rstrip('/')}/{suffix}",
+                        body=body,
+                        tag=tag,
+                    )
+                )
+                after = self.client.send(
+                    Probe(self._next_id("pa_after"), owner, "GET", fx.resource.item_path, tag="observe")
+                )
+                t_obs.append(post_obs)
+                t_effects.append(self.observer.observe_post_action(post_obs, before, after, sent_body=body))
+            except ProtectedOperationError as exc:
+                return ExperimentOutcome(
+                    status="NOT_APPLICABLE",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason=str(exc),
+                    control_observation=post_ctrl,
+                )
+            finally:
+                all_clean = self.fixtures.cleanup(fx) and all_clean
+
+        if not all_clean:
+            return ExperimentOutcome(
+                status="CLEANUP_FAILED",
+                control_ok=True,
+                identity_verified=True,
+                cleanup_ok=False,
+                reason="TRIAL_CLEANUP_FAILED",
+                control_observation=post_ctrl,
+                treatment_observations=tuple(t_obs),
+                treatment_effects=tuple(t_effects),
+            )
+        return _summarize_trials(post_ctrl, t_obs, t_effects)
 
 
 def _summarize_trials(

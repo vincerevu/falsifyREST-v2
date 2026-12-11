@@ -78,6 +78,46 @@ def find_nested_child_collections(openapi: OpenAPISpec, parent_item_template: st
     return results
 
 
+def find_item_post_actions(
+    openapi: OpenAPISpec,
+    item_template: str,
+    priors: NamePriors | None = None,
+) -> list[Operation]:
+    """Find ``POST <item_template>/<subaction>`` operations (excluding membership grant routes)."""
+    name_priors = priors or NamePriors(enabled=True)
+    prefix = item_template.rstrip("/") + "/"
+    actions: list[Operation] = []
+    for op in openapi.operations_by_method("POST"):
+        if not op.path.startswith(prefix):
+            continue
+        tail = op.path[len(prefix) :].strip("/")
+        if not tail or "/" in tail or tail.startswith("{"):
+            continue
+        if name_priors.is_membership_path(op.path):
+            continue
+        actions.append(op)
+    return actions
+
+
+def _pick_best_owner_entry(
+    entries: list[tuple[str, Resource]],
+    identity_binder: IdentityBinder | None,
+) -> Resource:
+    """When multiple actors observe the same resource in a listing, prefer its verified owner."""
+    if len(entries) == 1 or identity_binder is None:
+        return entries[0][1]
+
+    owner_keys = ("creatorid", "ownerid", "userid", "authorid", "createdby", "creator", "owner")
+    for actor_name, res in entries:
+        ident = identity_binder.verify(actor_name)
+        if ident is None or not isinstance(res.body, dict):
+            continue
+        for k, v in res.body.items():
+            if k.lower() in owner_keys and str(v).strip() == ident.principal:
+                return res
+    return entries[0][1]
+
+
 def _fill_path(template: str, params: dict[str, str]) -> str:
     result = template
     for k, v in params.items():
@@ -223,8 +263,7 @@ def acquire_live_seeds(
                 seen_by.setdefault((item_op.path, rid), []).append((actor.name, res))
 
     for (_op_path, _rid), entries in seen_by.items():
-        # Prefer the first actor if uniquely seen, or retain first observed (ownership confirmed by control).
-        pool.add(entries[0][1])
+        pool.add(_pick_best_owner_entry(entries, identity_binder))
 
     # 2. Harvest one level of nested child collections under discovered parent resources
     parents = list(pool.all_resources())

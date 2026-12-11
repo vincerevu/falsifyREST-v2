@@ -44,6 +44,10 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
         "same_tenant": ev.same_tenant,
         "spec_requires_auth": ev.spec_requires_auth,
     }
+    if ev.evidence_tags:
+        measurements_summary["evidence"] = list(ev.evidence_tags)
+    if ev.query:
+        measurements_summary["query"] = dict(ev.query)
 
     if ev.primary_outcome == CellOutcome.UNAVAILABLE:
         return CaseResult(

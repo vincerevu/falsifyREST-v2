@@ -8,16 +8,21 @@ from typing import Any
 
 from falsifyrest.substrate.models import Observation, Resource
 
+_IGNORED_LEAK_KEYS = frozenset(
+    {"id", "visibility", "status", "rowstatus", "type", "role", "tenant", "state", "scope", "kind"}
+)
+
 
 @dataclass(frozen=True)
 class EffectResult:
-    """Measured outcome of a single read, write, or delete attempt."""
+    """Measured outcome of a single read, write, delete, or post-action attempt."""
 
     has_effect: bool
-    kind: str  # READ | WRITE | DELETE
+    kind: str  # READ | WRITE | DELETE | POST_ACTION
     matched_resource: bool = False
     fingerprint: str = ""
     detail: str = ""
+    evidence_tags: tuple[str, ...] = ()
 
 
 def canonical_fingerprint(value: Any) -> str:
@@ -44,7 +49,16 @@ def contains_resource(body_json: Any, resource_id: str, *, _depth: int = 0) -> b
 
 def _is_empty_payload(obs: Observation) -> bool:
     if obs.body_json is not None:
-        return obs.body_json in ({}, [], "")
+        if obs.body_json in ({}, [], ""):
+            return True
+        if isinstance(obs.body_json, dict) and set(obs.body_json.keys()) == {"data"} and obs.body_json["data"] in (
+            None,
+            {},
+            [],
+            "",
+        ):
+            return True
+        return False
     return not obs.body_text.strip()
 
 
@@ -52,15 +66,74 @@ def _matches_distinguishing_body(body_json: Any, expected_body: dict[str, Any]) 
     """Fallback match only when the response is a single object without a resource_id field."""
     if not expected_body or not isinstance(body_json, dict):
         return False
-    # Never match generic short/enum/status fields across unrelated objects.
-    ignored_keys = {"visibility", "status", "type", "role", "tenant", "state", "scope", "kind"}
     dumped = json.dumps(body_json, ensure_ascii=False)
     candidates = [
         str(v)
         for k, v in expected_body.items()
-        if k.lower() not in ignored_keys and isinstance(v, str) and len(v.strip()) >= 10
+        if k.lower() not in _IGNORED_LEAK_KEYS and isinstance(v, str) and len(v.strip()) >= 10
     ]
     return bool(candidates) and any(val in dumped for val in candidates)
+
+
+def _extract_owner_content_strings(body_json: Any, *, _depth: int = 0) -> set[str]:
+    """Collect non-trivial scalar content strings from an owner's object for response-leak detection."""
+    if _depth > 6 or body_json is None:
+        return set()
+    if isinstance(body_json, dict):
+        out: set[str] = set()
+        for k, v in body_json.items():
+            if k.lower() in _IGNORED_LEAK_KEYS:
+                continue
+            if isinstance(v, str) and len(v.strip()) >= 8:
+                out.add(v.strip())
+            elif isinstance(v, (dict, list)):
+                out |= _extract_owner_content_strings(v, _depth=_depth + 1)
+        return out
+    if isinstance(body_json, list):
+        out = set()
+        for item in body_json[:5]:
+            out |= _extract_owner_content_strings(item, _depth=_depth + 1)
+        return out
+    return set()
+
+
+def _detect_response_leak(
+    action_obs: Observation,
+    before_obs: Observation,
+    *,
+    sent_values: dict[str, Any] | None = None,
+) -> bool:
+    """Return True if a write/action response returned owner content not sent by the caller."""
+    if not action_obs.is_2xx or not action_obs.is_json or not before_obs.is_json:
+        return False
+    owner_strings = _extract_owner_content_strings(before_obs.body_json)
+    if not owner_strings:
+        return False
+    sent_str = json.dumps(sent_values, ensure_ascii=False) if sent_values else ""
+    dumped_resp = json.dumps(action_obs.body_json, ensure_ascii=False)
+    for val in owner_strings:
+        if val in sent_str:
+            continue
+        if val in dumped_resp:
+            return True
+    return False
+
+
+def _changed_fields(before_json: Any, after_json: Any, expected_changes: dict[str, Any] | None) -> list[str]:
+    """Identify field names whose values changed between ``before_json`` and ``after_json``."""
+    tags: list[str] = []
+    if expected_changes:
+        for k in expected_changes:
+            tags.append(f"field:{k}")
+    if isinstance(before_json, dict) and isinstance(after_json, dict):
+        b_map = before_json.get("data") if isinstance(before_json.get("data"), dict) else before_json
+        a_map = after_json.get("data") if isinstance(after_json.get("data"), dict) else after_json
+        for k, a_val in a_map.items():
+            if k in b_map and b_map[k] != a_val:
+                tag = f"field:{k}"
+                if tag not in tags:
+                    tags.append(tag)
+    return tags
 
 
 class EffectObserver:
@@ -94,7 +167,9 @@ class EffectObserver:
             matched = expected_resource.resource_id in obs.body_text
 
         if not matched:
-            return EffectResult(False, "READ", matched_resource=False, fingerprint=fp, detail="RESOURCE_NOT_FOUND_IN_BODY")
+            return EffectResult(
+                False, "READ", matched_resource=False, fingerprint=fp, detail="RESOURCE_NOT_FOUND_IN_BODY"
+            )
         return EffectResult(True, "READ", matched_resource=True, fingerprint=fp, detail="RESOURCE_MATCHED")
 
     def observe_write(
@@ -125,9 +200,22 @@ class EffectObserver:
                 if v is not None
             )
             if not matched_any:
-                return EffectResult(False, "WRITE", matched_resource=False, fingerprint=fp_after, detail="CHANGE_NOT_OBSERVED")
+                return EffectResult(
+                    False, "WRITE", matched_resource=False, fingerprint=fp_after, detail="CHANGE_NOT_OBSERVED"
+                )
 
-        return EffectResult(True, "WRITE", matched_resource=True, fingerprint=fp_after, detail="PERSISTED_CHANGE")
+        tags = _changed_fields(before_obs.body_json, after_obs.body_json, expected_changes)
+        if _detect_response_leak(write_obs, before_obs, sent_values=expected_changes):
+            tags.append("response_leak")
+
+        return EffectResult(
+            True,
+            "WRITE",
+            matched_resource=True,
+            fingerprint=fp_after,
+            detail="PERSISTED_CHANGE",
+            evidence_tags=tuple(tags),
+        )
 
     def observe_delete(
         self,
@@ -136,6 +224,7 @@ class EffectObserver:
         after_obs: Observation,
         *,
         resource_id: str | None = None,
+        collection_after_obs: Observation | None = None,
     ) -> EffectResult:
         if delete_obs.error:
             return EffectResult(False, "DELETE", detail=f"TRANSPORT_ERROR:{delete_obs.error}")
@@ -145,8 +234,86 @@ class EffectObserver:
             return EffectResult(False, "DELETE", detail="BEFORE_READBACK_INVALID")
 
         if after_obs.is_not_found:
-            return EffectResult(True, "DELETE", matched_resource=True, detail="CONFIRMED_GONE_404")
-        if after_obs.is_2xx and not after_obs.is_html and resource_id:
-            if not contains_resource(after_obs.body_json, resource_id):
-                return EffectResult(True, "DELETE", matched_resource=True, detail="CONFIRMED_REMOVED_FROM_READBACK")
+            return EffectResult(
+                True, "DELETE", matched_resource=True, detail="CONFIRMED_GONE_404", evidence_tags=("deleted",)
+            )
+        if after_obs.is_2xx and not after_obs.is_html:
+            if _is_empty_payload(after_obs):
+                return EffectResult(
+                    True, "DELETE", matched_resource=True, detail="CONFIRMED_EMPTY_READBACK", evidence_tags=("deleted",)
+                )
+            if resource_id and not contains_resource(after_obs.body_json, resource_id):
+                return EffectResult(
+                    True,
+                    "DELETE",
+                    matched_resource=True,
+                    detail="CONFIRMED_REMOVED_FROM_READBACK",
+                    evidence_tags=("deleted",),
+                )
+        # Some APIs return 500 or 403 when reading a deleted item by ID; require independent
+        # confirmation that the resource disappeared from the owner's collection listing.
+        if (
+            after_obs.status_code is not None
+            and after_obs.status_code >= 400
+            and resource_id
+            and collection_after_obs is not None
+            and collection_after_obs.is_2xx
+            and collection_after_obs.is_json
+            and not collection_after_obs.is_html
+            and not contains_resource(collection_after_obs.body_json, resource_id)
+        ):
+            return EffectResult(
+                True,
+                "DELETE",
+                matched_resource=True,
+                detail="CONFIRMED_GONE_VIA_COLLECTION_READBACK",
+                evidence_tags=("deleted",),
+            )
         return EffectResult(False, "DELETE", matched_resource=False, detail="RESOURCE_STILL_PRESENT")
+
+    def observe_post_action(
+        self,
+        post_obs: Observation,
+        before_obs: Observation,
+        after_obs: Observation | None = None,
+        *,
+        sent_body: dict[str, Any] | None = None,
+    ) -> EffectResult:
+        """Evaluate a POST sub-action on a resource (e.g., pin/organizer/archive)."""
+        if post_obs.error:
+            return EffectResult(False, "POST_ACTION", detail=f"TRANSPORT_ERROR:{post_obs.error}")
+        if not post_obs.is_2xx or post_obs.is_html:
+            return EffectResult(False, "POST_ACTION", detail=f"POST_NON_2XX:{post_obs.status_code}")
+
+        tags: list[str] = []
+        state_changed = False
+        if (
+            after_obs is not None
+            and before_obs.is_2xx
+            and after_obs.is_2xx
+            and not before_obs.is_html
+            and not after_obs.is_html
+        ):
+            fp_before = canonical_fingerprint(before_obs.body_json if before_obs.is_json else before_obs.body_text)
+            fp_after = canonical_fingerprint(after_obs.body_json if after_obs.is_json else after_obs.body_text)
+            if fp_before != fp_after:
+                state_changed = True
+                tags.extend(_changed_fields(before_obs.body_json, after_obs.body_json, sent_body))
+
+        leaked = _detect_response_leak(post_obs, before_obs, sent_values=sent_body)
+        if leaked:
+            tags.append("response_leak")
+
+        # Accept POST sub-action effect if state visibly changed, response leaked owner data,
+        # or the server returned a non-empty JSON confirmation body (e.g. organizer record).
+        non_empty_confirmation = post_obs.is_json and not _is_empty_payload(post_obs)
+        if state_changed or leaked or non_empty_confirmation:
+            return EffectResult(
+                True,
+                "POST_ACTION",
+                matched_resource=True,
+                fingerprint=canonical_fingerprint(post_obs.body_json if post_obs.is_json else post_obs.body_text),
+                detail="POST_ACTION_APPLIED",
+                evidence_tags=tuple(dict.fromkeys(tags)),
+            )
+        return EffectResult(False, "POST_ACTION", matched_resource=False, detail="NO_OBSERVABLE_POST_EFFECT")

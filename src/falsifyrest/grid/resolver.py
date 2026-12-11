@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from falsifyrest.grid.axes import (
     Action,
@@ -17,7 +18,7 @@ from falsifyrest.grid.hypotheses import ALLOWED_HYPOTHESES, IntentHypothesis, in
 from falsifyrest.grid.predictions import predict, refutes
 from falsifyrest.grid.primitives import CellExecutor, CellMeasurement, resolve_actor_slots
 from falsifyrest.grid.selector import build_candidate_cells, build_discovery_cells, select_next_cell
-from falsifyrest.substrate.models import Actor, Anchor, Resource, ScopeEvidenceSource
+from falsifyrest.substrate.models import Actor, Anchor, Operation, Resource, ScopeEvidenceSource
 
 
 @dataclass
@@ -38,7 +39,17 @@ class GridEvidence:
     refuted_hypotheses: set[IntentHypothesis] = field(default_factory=set)
     measurements: list[CellMeasurement] = field(default_factory=list)
     anchors: list[Anchor] = field(default_factory=list)
+    evidence_tags: list[str] = field(default_factory=list)
+    query: dict[str, Any] = field(default_factory=dict)
     detail: str = ""
+
+
+@dataclass(frozen=True)
+class _CachedScopeResolution:
+    alive: frozenset[IntentHypothesis]
+    refuted: frozenset[IntentHypothesis]
+    anchors: tuple[Anchor, ...]
+    measurements: tuple[CellMeasurement, ...]
 
 
 class GridResolver:
@@ -56,101 +67,29 @@ class GridResolver:
         self.actors = actors
         self.max_cells_per_case = max_cells_per_case
         self.enable_state_axis = enable_state_axis
+        # Reuse already-measured scope/refusal cells across READ/WRITE/DELETE/POST on the same (resource, tester).
+        self._scope_cache: dict[tuple[str, str, str], _CachedScopeResolution] = {}
 
-    def resolve_case(
+    def _resolve_scope(
         self,
         *,
         resource: Resource,
-        tester_name: str,
-        action: Action = Action.READ,
-        spec_requires_auth: bool | None = None,
-        declared_channels: list[DeclaredChannel] | None = None,
-    ) -> list[GridEvidence]:
-        """Evaluate ``(resource, tester, action)`` on the 4-axis grid.
-
-        Returns one primary ``GridEvidence`` plus any P2 cross-channel leak findings
-        discovered when ``BY_ID`` was refused.
-        """
-        owner_actor = self.actors[resource.owner]
-        tester_actor = self.actors[tester_name]
-        same_tenant = (
-            owner_actor.tenant is not None
-            and tester_actor.tenant is not None
-            and owner_actor.tenant == tester_actor.tenant
-        )
-        method_label = {"READ": "GET", "WRITE": "PATCH", "DELETE": "DELETE"}[action.value]
-        op_key = f"{method_label} {resource.operation_path}"
-        case_id = f"grid:{op_key}:{resource.resource_id}:{tester_name}"
+        owner_actor: Actor,
+        tester_actor: Actor,
+        action: Action,
+        spec_requires_auth: bool | None,
+        declared_channels: list[DeclaredChannel] | None,
+        primary_cell: Cell,
+    ) -> _CachedScopeResolution:
+        cache_key = (resource.operation_path, resource.resource_id, tester_actor.name)
+        cached = self._scope_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
         declared_map = {d.name: d for d in (declared_channels or [])}
         slots = resolve_actor_slots(owner=owner_actor, tester=tester_actor, actors=self.actors)
-
-        # 1. Measure the primary cell: (TESTER, BY_ID, DEFAULT, action)
-        primary_cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.BY_ID.value, state=StateChange.DEFAULT, action=action)
-        primary_m = self.executor.execute(primary_cell, resource=resource, actor_name=tester_name)
-
-        evidence = GridEvidence(
-            case_id=case_id,
-            operation=op_key,
-            resource=resource,
-            tester=tester_name,
-            action=action,
-            primary_outcome=primary_m.outcome,
-            primary_statuses=primary_m.statuses,
-            spec_requires_auth=spec_requires_auth,
-            same_tenant=same_tenant,
-            tester_anonymous=tester_actor.anonymous,
-            measurements=[primary_m],
-            detail=primary_m.detail,
-        )
-
-        # Branch A: Primary check failed/unavailable -> cannot adjudicate violation
-        if primary_m.outcome == CellOutcome.UNAVAILABLE:
-            return [evidence]
-
-        # Branch B: Server DENIED primary BY_ID -> SUPPORTED on BY_ID, AND run P2 cross-channel discovery (READ)!
-        if primary_m.outcome == CellOutcome.WITHHELD:
-            if primary_m.anchor is not None:
-                evidence.anchors.append(primary_m.anchor)
-            results = [evidence]
-            if action == Action.READ and primary_m.anchor is not None and not tester_actor.anonymous:
-                results.extend(
-                    self._discover_cross_channel_leaks(
-                        resource=resource,
-                        tester_name=tester_name,
-                        refusal_anchor=primary_m.anchor,
-                        same_tenant=same_tenant,
-                        declared_channels=declared_channels,
-                    )
-                )
-            return results
-
-        # Branch C: Primary check SUCCEEDED (SHOWN) -> run hypothesis falsification loop!
         alive = initial_hypotheses(owner_actor, tester_actor, spec_requires_auth=spec_requires_auth)
         refuted: set[IntentHypothesis] = set()
-
-        # Anonymous access when OpenAPI explicitly declares requires_auth=True -> SPEC_AUTHENTICATION anchor!
-        if tester_actor.anonymous and spec_requires_auth is True:
-            evidence.anchors.append(
-                Anchor(
-                    kind="SPEC_AUTHENTICATION",
-                    source=None,
-                    operation=op_key,
-                    actor=tester_name,
-                    statuses=primary_m.statuses,
-                    detail="Anonymous access succeeded on OpenAPI auth-required operation",
-                )
-            )
-            evidence.alive_hypotheses = alive
-            evidence.refuted_hypotheses = refuted
-            return [evidence]
-
-        # Anonymous access when OpenAPI explicitly allows anonymous -> REFUTED immediately
-        if tester_actor.anonymous and spec_requires_auth is False:
-            evidence.alive_hypotheses = alive
-            evidence.refuted_hypotheses = refuted
-            return [evidence]
-
         candidates = build_candidate_cells(
             resource=resource,
             available_slots=set(slots.keys()),
@@ -160,10 +99,10 @@ class GridResolver:
             exclude_by_id_tester=True,
         )
         measured_cells: set[Cell] = {primary_cell}
+        measurements: list[CellMeasurement] = []
         anchors: list[Anchor] = []
 
         for _ in range(self.max_cells_per_case):
-            # Stop early when every allowed hypothesis is refuted AND we already have a server anchor.
             allowed_alive = alive & ALLOWED_HYPOTHESES
             if not allowed_alive and anchors:
                 break
@@ -188,7 +127,7 @@ class GridResolver:
                 actor_name=concrete_actor,
                 declared_channels=declared_map,
             )
-            evidence.measurements.append(m)
+            measurements.append(m)
             if m.anchor is not None:
                 anchors.append(m.anchor)
 
@@ -198,13 +137,17 @@ class GridResolver:
                     alive.remove(hyp)
                     refuted.add(hyp)
 
-        # Fallback anchor check: if tester's LISTING cell wasn't chosen (e.g. hypotheses already narrow)
-        # and we still have no anchor, explicitly check (TESTER, LISTING) because listing exclusion
-        # is a direct server-side scope anchor.
-        listing_cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.LISTING.value, state=StateChange.DEFAULT, action=Action.READ)
+        # Fallback anchor check: if tester's LISTING cell wasn't chosen and we still have no anchor,
+        # measure (TESTER, LISTING) directly because listing exclusion is a primary scope anchor.
+        listing_cell = Cell(
+            actor_slot=ActorSlot.TESTER,
+            channel=Channel.LISTING.value,
+            state=StateChange.DEFAULT,
+            action=Action.READ,
+        )
         if not anchors and resource.collection_path and listing_cell not in measured_cells:
-            m_list = self.executor.execute(listing_cell, resource=resource, actor_name=tester_name)
-            evidence.measurements.append(m_list)
+            m_list = self.executor.execute(listing_cell, resource=resource, actor_name=tester_actor.name)
+            measurements.append(m_list)
             if m_list.anchor is not None:
                 anchors.append(m_list.anchor)
             for hyp in list(alive):
@@ -213,10 +156,190 @@ class GridResolver:
                     alive.remove(hyp)
                     refuted.add(hyp)
 
-        evidence.alive_hypotheses = alive
-        evidence.refuted_hypotheses = refuted
-        evidence.anchors = anchors
+        resolved = _CachedScopeResolution(
+            alive=frozenset(alive),
+            refuted=frozenset(refuted),
+            anchors=tuple(anchors),
+            measurements=tuple(measurements),
+        )
+        self._scope_cache[cache_key] = resolved
+        return resolved
+
+    def resolve_case(
+        self,
+        *,
+        resource: Resource,
+        tester_name: str,
+        action: Action = Action.READ,
+        spec_requires_auth: bool | None = None,
+        declared_channels: list[DeclaredChannel] | None = None,
+        write_changes: dict[str, Any] | None = None,
+        write_method: str | None = None,
+        case_suffix: str = "",
+    ) -> list[GridEvidence]:
+        """Evaluate ``(resource, tester, action)`` on the 4-axis grid.
+
+        Returns one primary ``GridEvidence`` plus any P2 cross-channel leak findings
+        discovered when ``BY_ID`` was refused.
+        """
+        owner_actor = self.actors[resource.owner]
+        tester_actor = self.actors[tester_name]
+        same_tenant = (
+            owner_actor.tenant is not None
+            and tester_actor.tenant is not None
+            and owner_actor.tenant == tester_actor.tenant
+        )
+        method_label = write_method.upper() if (action == Action.WRITE and write_method) else {
+            "READ": "GET",
+            "WRITE": "PATCH",
+            "DELETE": "DELETE",
+        }[action.value]
+        op_key = f"{method_label} {resource.operation_path}"
+        suffix = f":{case_suffix}" if case_suffix else ""
+        case_id = f"grid:{op_key}:{resource.resource_id}:{tester_name}{suffix}"
+
+        # 1. Measure the primary cell: (TESTER, BY_ID, DEFAULT, action)
+        primary_cell = Cell(
+            actor_slot=ActorSlot.TESTER,
+            channel=Channel.BY_ID.value,
+            state=StateChange.DEFAULT,
+            action=action,
+        )
+        primary_m = self.executor.execute(
+            primary_cell,
+            resource=resource,
+            actor_name=tester_name,
+            write_changes=write_changes,
+            write_method=write_method,
+        )
+
+        evidence = GridEvidence(
+            case_id=case_id,
+            operation=op_key,
+            resource=resource,
+            tester=tester_name,
+            action=action,
+            primary_outcome=primary_m.outcome,
+            primary_statuses=primary_m.statuses,
+            spec_requires_auth=spec_requires_auth,
+            same_tenant=same_tenant,
+            tester_anonymous=tester_actor.anonymous,
+            measurements=[primary_m],
+            evidence_tags=list(primary_m.evidence_tags),
+            query=dict(primary_m.query),
+            detail=primary_m.detail,
+        )
+
+        # Branch A: Primary check failed/unavailable -> cannot adjudicate violation
+        if primary_m.outcome == CellOutcome.UNAVAILABLE:
+            return [evidence]
+
+        # Branch B: Server DENIED primary BY_ID -> SUPPORTED on BY_ID, AND run P2 cross-channel discovery (READ)!
+        if primary_m.outcome == CellOutcome.WITHHELD:
+            if primary_m.anchor is not None:
+                evidence.anchors.append(primary_m.anchor)
+            results = [evidence]
+            if action == Action.READ and primary_m.anchor is not None and not tester_actor.anonymous:
+                results.extend(
+                    self._discover_cross_channel_leaks(
+                        resource=resource,
+                        tester_name=tester_name,
+                        refusal_anchor=primary_m.anchor,
+                        same_tenant=same_tenant,
+                        declared_channels=declared_channels,
+                    )
+                )
+            return results
+
+        # Branch C: Primary check SUCCEEDED (SHOWN) -> run or reuse hypothesis falsification!
+        if tester_actor.anonymous:
+            alive = initial_hypotheses(owner_actor, tester_actor, spec_requires_auth=spec_requires_auth)
+            if spec_requires_auth is True:
+                evidence.anchors.append(
+                    Anchor(
+                        kind="SPEC_AUTHENTICATION",
+                        source=None,
+                        operation=op_key,
+                        actor=tester_name,
+                        statuses=primary_m.statuses,
+                        detail="Anonymous access succeeded on OpenAPI auth-required operation",
+                    )
+                )
+            evidence.alive_hypotheses = alive
+            evidence.refuted_hypotheses = set()
+            return [evidence]
+
+        scope = self._resolve_scope(
+            resource=resource,
+            owner_actor=owner_actor,
+            tester_actor=tester_actor,
+            action=action,
+            spec_requires_auth=spec_requires_auth,
+            declared_channels=declared_channels,
+            primary_cell=primary_cell,
+        )
+        evidence.measurements.extend(scope.measurements)
+        evidence.alive_hypotheses = set(scope.alive)
+        evidence.refuted_hypotheses = set(scope.refuted)
+        evidence.anchors = list(scope.anchors)
         return [evidence]
+
+    def resolve_post_action_case(
+        self,
+        *,
+        resource: Resource,
+        tester_name: str,
+        action_op: Operation,
+        spec_requires_auth: bool | None = None,
+        declared_channels: list[DeclaredChannel] | None = None,
+    ) -> GridEvidence:
+        """Evaluate a POST sub-action on a resource (e.g. ``POST /api/memo/{id}/organizer``)."""
+        owner_actor = self.actors[resource.owner]
+        tester_actor = self.actors[tester_name]
+        same_tenant = (
+            owner_actor.tenant is not None
+            and tester_actor.tenant is not None
+            and owner_actor.tenant == tester_actor.tenant
+        )
+        primary_m = self.executor.execute_post_action(
+            resource=resource,
+            actor_name=tester_name,
+            action_op=action_op,
+        )
+        evidence = GridEvidence(
+            case_id=f"grid:{action_op.key}:{resource.resource_id}:{tester_name}",
+            operation=action_op.key,
+            resource=resource,
+            tester=tester_name,
+            action=Action.WRITE,
+            primary_outcome=primary_m.outcome,
+            primary_statuses=primary_m.statuses,
+            spec_requires_auth=spec_requires_auth,
+            same_tenant=same_tenant,
+            tester_anonymous=tester_actor.anonymous,
+            measurements=[primary_m],
+            evidence_tags=list(primary_m.evidence_tags),
+            detail=primary_m.detail,
+        )
+        if primary_m.outcome != CellOutcome.SHOWN:
+            if primary_m.anchor is not None:
+                evidence.anchors.append(primary_m.anchor)
+            return evidence
+
+        scope = self._resolve_scope(
+            resource=resource,
+            owner_actor=owner_actor,
+            tester_actor=tester_actor,
+            action=Action.WRITE,
+            spec_requires_auth=spec_requires_auth,
+            declared_channels=declared_channels,
+            primary_cell=primary_m.cell,
+        )
+        evidence.measurements.extend(scope.measurements)
+        evidence.alive_hypotheses = set(scope.alive)
+        evidence.refuted_hypotheses = set(scope.refuted)
+        evidence.anchors = list(scope.anchors)
+        return evidence
 
     def _discover_cross_channel_leaks(
         self,
@@ -261,6 +384,7 @@ class GridResolver:
                     refuted_hypotheses=set(ALLOWED_HYPOTHESES),
                     measurements=[m],
                     anchors=[cross_anchor],
+                    query=dict(m.query),
                     detail=f"CROSS_CHANNEL_LEAK_VIA_{cell.channel}",
                 )
             )

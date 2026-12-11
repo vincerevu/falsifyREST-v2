@@ -15,10 +15,11 @@ class DeadlineExpiredError(RuntimeError):
 
 @dataclass
 class RequestBudget:
-    """Simple monotonic HTTP request counter with hard ceiling."""
+    """Simple monotonic HTTP request counter with hard ceiling and per-stage accounting."""
 
     limit: int
     used: int = 0
+    by_stage: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.limit < 0:
@@ -33,7 +34,7 @@ class RequestBudget:
             raise ValueError(f"count must be >= 0, got {count}")
         return self.used + count <= self.limit
 
-    def consume(self, count: int = 1) -> None:
+    def consume(self, count: int = 1, *, stage: str | None = None) -> None:
         if count < 0:
             raise ValueError(f"count must be >= 0, got {count}")
         if not self.can_afford(count):
@@ -41,9 +42,18 @@ class RequestBudget:
                 f"Request budget exhausted: used={self.used}, requested={count}, limit={self.limit}"
             )
         self.used += count
+        if stage:
+            self.by_stage[stage] = self.by_stage.get(stage, 0) + count
 
-    def summary(self) -> dict[str, int]:
-        return {"limit": self.limit, "used": self.used, "remaining": self.remaining}
+    def summary(self) -> dict[str, int | dict[str, int]]:
+        out: dict[str, int | dict[str, int]] = {
+            "limit": self.limit,
+            "used": self.used,
+            "remaining": self.remaining,
+        }
+        if self.by_stage:
+            out["by_stage"] = dict(sorted(self.by_stage.items()))
+        return out
 
 
 @dataclass

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from falsifyrest.global_oracles.role_lattice import analyze_role_lattice
 from falsifyrest.global_oracles.subject_exposure import analyze_subject_exposure
 from falsifyrest.grid.axes import Action, CellOutcome
@@ -253,3 +255,27 @@ def test_scorer_grouping_and_sanitized_reporter_outputs(tmp_path: Path) -> None:
     assert manifest["finding_count"] == 1
     assert manifest["case_count"] == 2
     assert set(manifest["artifacts"]) == {"findings.json", "results.json", "report.md"}
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "seed_count", "expected_status"),
+    [
+        ("BUDGET_EXHAUSTED", 17, "Stopped early (`BUDGET_EXHAUSTED`)"),
+        ("DEADLINE_EXPIRED", 3, "Stopped early (`DEADLINE_EXPIRED`)"),
+        (None, 0, "Completed"),
+    ],
+)
+def test_report_surfaces_run_status_and_seed_count(
+    tmp_path: Path, stop_reason: str | None, seed_count: int, expected_status: str
+) -> None:
+    paths = write_run_outputs(
+        output_dir=tmp_path,
+        cases=[],
+        findings=[],
+        sanitizer=Sanitizer(),
+        metadata={"stopped_early": stop_reason, "seed_count": seed_count},
+    )
+
+    report = paths["report"].read_text(encoding="utf-8")
+    assert f"- **Run status:** {expected_status}\n" in report
+    assert f"- **Seeds acquired:** `{seed_count}`\n" in report

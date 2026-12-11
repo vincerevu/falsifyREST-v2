@@ -1,7 +1,7 @@
 """Single sealed prediction table mapping (Cell, IntentHypothesis) -> expected CellOutcome."""
 from __future__ import annotations
 
-from falsifyrest.grid.axes import Action, ActorSlot, Cell, CellOutcome, StateChange
+from falsifyrest.grid.axes import Action, ActorSlot, Cell, CellOutcome, Channel, StateChange
 from falsifyrest.grid.hypotheses import IntentHypothesis
 
 UNKNOWN = "UNKNOWN"
@@ -81,6 +81,15 @@ def predict(
         return _ACCESS_FIELD_PREDICTIONS.get(cell.actor_slot, {}).get(hypothesis, UNKNOWN)
 
     # StateChange.DEFAULT
+    if (
+        cell.actor_slot == ActorSlot.TESTER
+        and cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value)
+        and hypothesis == IntentHypothesis.FIELD_PRIVATE
+    ):
+        # If FIELD_PRIVATE justifies TESTER's access to this object (meaning the access field is
+        # currently open to TESTER), then the server's listing should not exclude the object from TESTER.
+        return CellOutcome.SHOWN.value
+
     if (
         cell.actor_slot == ActorSlot.ANONYMOUS
         and hypothesis == IntentHypothesis.PUBLIC

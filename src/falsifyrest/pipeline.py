@@ -3,12 +3,15 @@
 Stages:
   1. Substrate  — OpenAPI, Budget, Deadline, Sanitizer, HTTPClient
   2. Grounding  — /me IdentityBinder, Acquisition -> SeedPool, optional LLM proposals
-  3. Grid       — 0-param function probes + 4-axis Evidence Grid (READ/WRITE/DELETE/STATE/LIFECYCLE)
+  3. Grid       — 0-param function probes + balanced round-robin 4-axis Evidence Grid
+                  (Pass 1: READ/NoAuth/P2 across all operations; Pass 2: multi-field WRITE,
+                   DELETE, POST sub-actions, and C4 Lifecycle)
   4. Global     — Passive Role Lattice (BFLA) + Subject Exposure (0 extra HTTP requests)
   5. Verdict    — Pure Adjudicator -> Confidence Scorer -> Sanitized Reporter
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,7 +28,11 @@ from falsifyrest.global_oracles.subject_exposure import analyze_subject_exposure
 from falsifyrest.grid.axes import Action
 from falsifyrest.grid.primitives import CellExecutor
 from falsifyrest.grid.resolver import GridResolver
-from falsifyrest.grounding.acquisition import acquire_from_trace, acquire_live_seeds
+from falsifyrest.grounding.acquisition import (
+    acquire_from_trace,
+    acquire_live_seeds,
+    find_item_post_actions,
+)
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.llm_proposer import LLMProposer, discover_lifecycle_pairs_from_spec
 from falsifyrest.grounding.seed_pool import SeedPool
@@ -39,6 +46,7 @@ from falsifyrest.substrate.models import (
     EvidenceTier,
     Finding,
     Probe,
+    Resource,
     Verdict,
     ViolationBasis,
 )
@@ -60,10 +68,50 @@ class ScanSummary:
     output_paths: dict[str, Path]
     cases: list[CaseResult]
     findings: list[Finding]
-    budget_summary: dict[str, int]
+    budget_summary: dict[str, Any]
     deadline_summary: dict[str, Any]
     seed_count: int
     stopped_early: str | None = None
+
+
+def _select_balanced_resources(pool: SeedPool, *, max_per_operation: int) -> list[Resource]:
+    """Select up to ``max_per_operation`` seeds per operation (preferring diverse owners) and interleave round-robin."""
+    cap = max(1, max_per_operation)
+    by_op: dict[str, list[Resource]] = defaultdict(list)
+    for res in pool.all_resources():
+        by_op[res.operation_path].append(res)
+
+    selected_by_op: list[list[Resource]] = []
+    for op_path in sorted(by_op.keys()):
+        group = by_op[op_path]
+        chosen: list[Resource] = []
+        seen_owners: set[str] = set()
+        # First pass: one seed per distinct owner
+        for res in group:
+            if len(chosen) >= cap:
+                break
+            if res.owner not in seen_owners:
+                seen_owners.add(res.owner)
+                chosen.append(res)
+        # Second pass: fill remaining slots up to cap
+        if len(chosen) < cap:
+            chosen_ids = {r.resource_id for r in chosen}
+            for res in group:
+                if len(chosen) >= cap:
+                    break
+                if res.resource_id not in chosen_ids:
+                    chosen_ids.add(res.resource_id)
+                    chosen.append(res)
+        selected_by_op.append(chosen)
+
+    # Interleave round-robin across operations so every endpoint gets covered early.
+    interleaved: list[Resource] = []
+    max_len = max((len(g) for g in selected_by_op), default=0)
+    for idx in range(max_len):
+        for group in selected_by_op:
+            if idx < len(group):
+                interleaved.append(group[idx])
+    return interleaved
 
 
 def _probe_zero_param_functions(
@@ -157,6 +205,7 @@ def run_scan(
     queries = QueryCarrier()
     cases: list[CaseResult] = []
     stopped_early: str | None = None
+    verified_identities: dict[str, Any] = {}
 
     with HTTPClient(
         base_url=config.target.base_url,
@@ -203,7 +252,7 @@ def run_scan(
             declared_channels = llm.propose_declared_channels(openapi)
             lifecycle_pairs = discover_lifecycle_pairs_from_spec(openapi, priors=priors)
 
-            # Stage 3: Zero-param function probes + 4-axis Evidence Grid
+            # Stage 3: Zero-param function probes + balanced 4-axis Evidence Grid
             cases.extend(
                 _probe_zero_param_functions(
                     client=client,
@@ -231,12 +280,17 @@ def run_scan(
                 enable_state_axis=config.grid.enable_state_axis,
             )
 
-            for resource in pool.all_resources():
+            balanced_resources = _select_balanced_resources(
+                pool,
+                max_per_operation=config.grid.max_seeds_per_operation,
+            )
+
+            # Pass 1: Cover READ, NoAuth, and P2 Cross-Channel Discovery across ALL operations first!
+            for resource in balanced_resources:
                 deadline.check()
                 item_op = openapi.get("GET", resource.operation_path)
                 req_auth = item_op.requires_auth if item_op else None
 
-                # Test anonymous on auth-required item endpoints (NoAuth)
                 if req_auth is True and budget.can_afford(3):
                     for ev in resolver.resolve_case(
                         resource=resource,
@@ -247,12 +301,11 @@ def run_scan(
                     ):
                         cases.append(adjudicate_grid_evidence(ev))
 
-                # Test authenticated cross-actor READ, WRITE, DELETE, and LIFECYCLE
                 other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
                 for tester in other_actors:
                     deadline.check()
                     if not budget.can_afford(3):
-                        raise BudgetExhaustedError("Budget exhausted before next grid case")
+                        raise BudgetExhaustedError("Budget exhausted before next READ grid case")
                     for ev in resolver.resolve_case(
                         resource=resource,
                         tester_name=tester.name,
@@ -262,31 +315,94 @@ def run_scan(
                     ):
                         cases.append(adjudicate_grid_evidence(ev))
 
-                    if config.grid.enable_write_delete and config.target.disposable and resource.collection_path:
-                        for mut_action in (Action.WRITE, Action.DELETE):
-                            if not budget.can_afford(15):
-                                break
-                            for ev in resolver.resolve_case(
+            # Pass 2: Cover multi-field WRITE, DELETE, POST sub-actions, and C4 Lifecycle round-robin!
+            if config.target.disposable:
+                tested_mutation_ops: set[tuple[str, str, str]] = set()
+                for resource in balanced_resources:
+                    if not resource.collection_path:
+                        continue
+                    item_op = openapi.get("GET", resource.operation_path)
+                    req_auth = item_op.requires_auth if item_op else None
+                    other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
+                    write_method, write_mutations = executor.pick_write_mutations(
+                        resource, max_fields=config.grid.max_write_fields
+                    )
+                    post_actions = find_item_post_actions(openapi, resource.operation_path, priors=priors)
+
+                    for tester in other_actors:
+                        deadline.check()
+                        if config.grid.enable_write_delete:
+                            # Multi-field WRITE (once per (operation_path, owner, tester) to avoid wasting budget)
+                            w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
+                            if write_method and write_mutations and w_key not in tested_mutation_ops:
+                                tested_mutation_ops.add(w_key)
+                                for idx, changes in enumerate(write_mutations):
+                                    if not budget.can_afford(15):
+                                        raise BudgetExhaustedError("Budget exhausted before WRITE case")
+                                    field_tag = next(iter(changes.keys()), f"f{idx}")
+                                    for ev in resolver.resolve_case(
+                                        resource=resource,
+                                        tester_name=tester.name,
+                                        action=Action.WRITE,
+                                        spec_requires_auth=req_auth,
+                                        declared_channels=declared_channels,
+                                        write_changes=changes,
+                                        write_method=write_method,
+                                        case_suffix=field_tag if len(write_mutations) > 1 else "",
+                                    ):
+                                        cases.append(adjudicate_grid_evidence(ev))
+
+                            # DELETE (once per (operation_path, owner, tester))
+                            d_key = ("DELETE", resource.operation_path, f"{resource.owner}->{tester.name}")
+                            if (
+                                d_key not in tested_mutation_ops
+                                and openapi.match_path("DELETE", resource.item_path) is not None
+                            ):
+                                if not budget.can_afford(15):
+                                    raise BudgetExhaustedError("Budget exhausted before DELETE case")
+                                tested_mutation_ops.add(d_key)
+                                for ev in resolver.resolve_case(
+                                    resource=resource,
+                                    tester_name=tester.name,
+                                    action=Action.DELETE,
+                                    spec_requires_auth=req_auth,
+                                    declared_channels=declared_channels,
+                                ):
+                                    cases.append(adjudicate_grid_evidence(ev))
+
+                            # POST sub-actions (e.g. POST /api/memo/{memoId}/organizer)
+                            for act_op in post_actions:
+                                p_key = (act_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
+                                if p_key in tested_mutation_ops:
+                                    continue
+                                if not budget.can_afford(15):
+                                    raise BudgetExhaustedError("Budget exhausted before POST sub-action case")
+                                tested_mutation_ops.add(p_key)
+                                pa_ev = resolver.resolve_post_action_case(
+                                    resource=resource,
+                                    tester_name=tester.name,
+                                    action_op=act_op,
+                                    spec_requires_auth=act_op.requires_auth,
+                                    declared_channels=declared_channels,
+                                )
+                                cases.append(adjudicate_grid_evidence(pa_ev))
+
+                        # C4 Lifecycle revoke
+                        lc_key = ("LIFECYCLE", resource.operation_path, f"{resource.owner}->{tester.name}")
+                        if (
+                            config.grid.enable_lifecycle_revoke
+                            and resource.operation_path in lifecycle_pairs
+                            and lc_key not in tested_mutation_ops
+                        ):
+                            if not budget.can_afford(10):
+                                raise BudgetExhaustedError("Budget exhausted before lifecycle case")
+                            tested_mutation_ops.add(lc_key)
+                            lc_ev = resolver.resolve_lifecycle_case(
                                 resource=resource,
                                 tester_name=tester.name,
-                                action=mut_action,
-                                spec_requires_auth=req_auth,
-                                declared_channels=declared_channels,
-                            ):
-                                cases.append(adjudicate_grid_evidence(ev))
-
-                    if (
-                        config.grid.enable_lifecycle_revoke
-                        and config.target.disposable
-                        and resource.operation_path in lifecycle_pairs
-                        and budget.can_afford(10)
-                    ):
-                        lc_ev = resolver.resolve_lifecycle_case(
-                            resource=resource,
-                            tester_name=tester.name,
-                            pair=lifecycle_pairs[resource.operation_path],
-                        )
-                        cases.append(adjudicate_grid_evidence(lc_ev))
+                                pair=lifecycle_pairs[resource.operation_path],
+                            )
+                            cases.append(adjudicate_grid_evidence(lc_ev))
 
         except BudgetExhaustedError:
             stopped_early = "BUDGET_EXHAUSTED"
@@ -321,11 +437,15 @@ def run_scan(
     metadata = {
         "target_base_url": config.target.base_url,
         "openapi_path": str(config.target.openapi),
+        "operation_count": len(openapi.operations),
         "actor_count": len(config.actors),
         "seed_count": len(pool),
         "stopped_early": stopped_early,
+        "finding_confidence_threshold": 60,
         "priors_enabled": config.priors.enable_name_priors,
         "llm_enabled": config.llm.enabled,
+        "llm_provider": config.llm.provider if config.llm.enabled else None,
+        "llm_model": config.llm.model if config.llm.enabled else None,
         "llm_calls": llm.calls_made,
         "llm_cache_hits": llm.cache_hits,
         "budget": budget.summary(),

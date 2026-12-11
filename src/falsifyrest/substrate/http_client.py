@@ -114,7 +114,7 @@ class HTTPClient:
             ):
                 raise ProtectedOperationError(f"Blocked protected operation: {op_key}")
 
-        self.budget.consume(1)
+        self.budget.consume(1, stage=_stage_for_tag(probe.tag))
 
         headers = dict(probe.headers)
         query = dict(probe.query)
@@ -156,6 +156,25 @@ class HTTPClient:
 
         self.ledger.append(obs)
         return obs
+
+
+def _stage_for_tag(tag: str) -> str:
+    low = (tag or "").strip().lower()
+    if not low:
+        return "other"
+    if low == "identity":
+        return "identity"
+    if low.startswith("acquisition") or low == "labsetup":
+        return "acquisition"
+    if low in ("function_probe", "anon_probe"):
+        return "function_probe"
+    if low == "cleanup":
+        return "cleanup"
+    if low.startswith("fixture") or low.startswith("lifecycle"):
+        return "mutation_fixture"
+    if "write" in low or "delete" in low or "post_action" in low or "state" in low:
+        return "grid_mutation"
+    return "grid_read"
 
 
 def _try_decode_json(body_text: str, content_type: str) -> Any:

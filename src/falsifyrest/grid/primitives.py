@@ -1,7 +1,7 @@
 """Cell execution primitives dispatching every 4-axis cell through engine.experiment."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from falsifyrest.engine.experiment import ExperimentRunner
@@ -20,8 +20,8 @@ from falsifyrest.grid.axes import (
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.priors.naming import HIGH_PRIVILEGE_ROLE_WORDS, LOW_PRIVILEGE_ROLE_WORDS, NamePriors
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
-from falsifyrest.substrate.models import Actor, Anchor, Probe, Resource, ScopeEvidenceSource
-from falsifyrest.substrate.openapi import OpenAPISpec
+from falsifyrest.substrate.models import Actor, Anchor, Operation, Probe, Resource, ScopeEvidenceSource
+from falsifyrest.substrate.openapi import OpenAPISpec, generate_payload
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,8 @@ class CellMeasurement:
     anchor: Anchor | None = None
     statuses: tuple[int, ...] = ()
     detail: str = ""
+    evidence_tags: tuple[str, ...] = ()
+    query: dict[str, Any] = field(default_factory=dict)
 
 
 def _role_rank(role: str) -> int:
@@ -110,6 +112,8 @@ class CellExecutor:
         actor_name: str,
         declared_channels: dict[str, DeclaredChannel] | None = None,
         lifecycle_pair: LifecycleGrantPair | None = None,
+        write_changes: dict[str, Any] | None = None,
+        write_method: str | None = None,
     ) -> CellMeasurement:
         if cell.state == StateChange.MEMBERSHIP_REVOKED:
             return self._execute_lifecycle_revoke(cell, resource=resource, actor_name=actor_name, pair=lifecycle_pair)
@@ -118,7 +122,13 @@ class CellExecutor:
             return self._execute_access_field_state(cell, resource=resource, actor_name=actor_name)
 
         if cell.action == Action.WRITE:
-            return self._execute_write(cell, resource=resource, actor_name=actor_name)
+            return self._execute_write(
+                cell,
+                resource=resource,
+                actor_name=actor_name,
+                changes_override=write_changes,
+                method_override=write_method,
+            )
 
         if cell.action == Action.DELETE:
             return self._execute_delete(cell, resource=resource, actor_name=actor_name)
@@ -129,6 +139,58 @@ class CellExecutor:
             actor_name=actor_name,
             declared_channels=declared_channels or {},
         )
+
+    def execute_post_action(
+        self,
+        *,
+        resource: Resource,
+        actor_name: str,
+        action_op: Operation,
+    ) -> CellMeasurement:
+        """Execute a controlled POST sub-action (e.g. ``POST /api/memo/{id}/organizer``)."""
+        cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.BY_ID.value, state=StateChange.DEFAULT, action=Action.WRITE)
+        if not resource.collection_path or not self.disposable:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="POST_ACTION_UNAVAILABLE")
+
+        suffix = action_op.path.rstrip("/").split("/")[-1]
+        body = generate_payload(action_op.request_schema, seed=f"act_{suffix}") if action_op.request_schema else {}
+        outcome = self.runner.run_post_action(
+            owner=resource.owner,
+            tester=actor_name,
+            collection_path=resource.collection_path,
+            action_suffix=suffix,
+            body=body if isinstance(body, dict) else {},
+            repetitions=2,
+            disposable=self.disposable,
+            tag=f"cell:POST_ACTION:{suffix}",
+        )
+        if outcome.reproduced_effect:
+            return CellMeasurement(
+                cell,
+                actor_name,
+                CellOutcome.SHOWN,
+                statuses=outcome.treatment_statuses,
+                detail="POST_ACTION_REPRODUCED",
+                evidence_tags=outcome.evidence_tags,
+            )
+        if outcome.reproduced_denial:
+            anchor = Anchor(
+                kind="SERVER_REFUSAL",
+                source=ScopeEvidenceSource.SERVER_REFUSAL,
+                operation=action_op.key,
+                actor=actor_name,
+                statuses=outcome.treatment_statuses,
+                detail=f"POST sub-action {action_op.key} denied repeatedly",
+            )
+            return CellMeasurement(
+                cell,
+                actor_name,
+                CellOutcome.WITHHELD,
+                anchor=anchor,
+                statuses=outcome.treatment_statuses,
+                detail="POST_ACTION_DENIED",
+            )
+        return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
 
     def _execute_read_channel(
         self,
@@ -190,6 +252,7 @@ class CellExecutor:
                 outcome=CellOutcome.SHOWN,
                 statuses=outcome.treatment_statuses,
                 detail=f"SHOWN_VIA_{cell.channel}",
+                query=dict(query) if query else {},
             )
 
         if outcome.reproduced_denial:
@@ -245,11 +308,22 @@ class CellExecutor:
             detail=outcome.reason or outcome.status,
         )
 
-    def _execute_write(self, cell: Cell, *, resource: Resource, actor_name: str) -> CellMeasurement:
+    def _execute_write(
+        self,
+        cell: Cell,
+        *,
+        resource: Resource,
+        actor_name: str,
+        changes_override: dict[str, Any] | None = None,
+        method_override: str | None = None,
+    ) -> CellMeasurement:
         if not resource.collection_path or not self.disposable:
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="WRITE_UNAVAILABLE")
 
-        method, changes = self._pick_write_mutation(resource)
+        if method_override and changes_override:
+            method, changes = method_override, changes_override
+        else:
+            method, changes = self._pick_write_mutation(resource)
         if not method or not changes:
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="NO_WRITABLE_FIELD")
 
@@ -265,7 +339,14 @@ class CellExecutor:
         )
         op_key = f"{method} {resource.operation_path}"
         if outcome.reproduced_effect:
-            return CellMeasurement(cell, actor_name, CellOutcome.SHOWN, statuses=outcome.treatment_statuses, detail="WRITE_REPRODUCED")
+            return CellMeasurement(
+                cell,
+                actor_name,
+                CellOutcome.SHOWN,
+                statuses=outcome.treatment_statuses,
+                detail="WRITE_REPRODUCED",
+                evidence_tags=outcome.evidence_tags,
+            )
         if outcome.reproduced_denial:
             anchor = Anchor(
                 kind="SERVER_REFUSAL",
@@ -292,7 +373,14 @@ class CellExecutor:
         )
         op_key = f"DELETE {resource.operation_path}"
         if outcome.reproduced_effect:
-            return CellMeasurement(cell, actor_name, CellOutcome.SHOWN, statuses=outcome.treatment_statuses, detail="DELETE_REPRODUCED")
+            return CellMeasurement(
+                cell,
+                actor_name,
+                CellOutcome.SHOWN,
+                statuses=outcome.treatment_statuses,
+                detail="DELETE_REPRODUCED",
+                evidence_tags=outcome.evidence_tags,
+            )
         if outcome.reproduced_denial:
             anchor = Anchor(
                 kind="SERVER_REFUSAL",
@@ -477,7 +565,14 @@ class CellExecutor:
             out = out.replace(token, member_principal)
         return out
 
-    def _pick_write_mutation(self, resource: Resource) -> tuple[str | None, dict[str, Any]]:
+    def pick_write_mutations(
+        self,
+        resource: Resource,
+        *,
+        max_fields: int = 4,
+    ) -> tuple[str | None, list[dict[str, Any]]]:
+        """Return ``(method, [changes_dict, ...])`` covering distinct writable fields in schema."""
+        current = resource.body if isinstance(resource.body, dict) else {}
         for method in ("PATCH", "PUT"):
             op = self.openapi.match_path(method, resource.item_path)
             if op is None or not isinstance(op.request_schema, dict):
@@ -485,12 +580,38 @@ class CellExecutor:
             props = op.request_schema.get("properties")
             if not isinstance(props, dict):
                 continue
+            candidates: list[dict[str, Any]] = []
             for prop_name, prop_schema in props.items():
+                if len(candidates) >= max_fields:
+                    break
                 if not isinstance(prop_schema, dict) or prop_schema.get("readOnly"):
                     continue
-                if prop_schema.get("type") == "string" and not prop_schema.get("enum"):
-                    return method, {prop_name: "falsifyrest-canary-update"}
-        return None, {}
+                if prop_name.lower() in ("id", "uuid", "_id"):
+                    continue
+                cur_val = current.get(prop_name)
+                enum_vals = prop_schema.get("enum")
+                if isinstance(enum_vals, list) and enum_vals:
+                    alt = next((v for v in enum_vals if v != cur_val), enum_vals[0])
+                    candidates.append({prop_name: alt})
+                elif prop_schema.get("type") == "boolean":
+                    candidates.append({prop_name: not bool(cur_val)})
+                elif prop_schema.get("type") == "string":
+                    # Handle plain-string access/status fields whose schema omits explicit enum
+                    if self.priors.is_access_control_field(prop_name) and isinstance(cur_val, str):
+                        alt_val = "PUBLIC" if cur_val.upper() != "PUBLIC" else "PRIVATE"
+                        candidates.append({prop_name: alt_val})
+                    elif prop_name.lower() in ("rowstatus", "status") and isinstance(cur_val, str):
+                        alt_val = "ARCHIVED" if cur_val.upper() != "ARCHIVED" else "NORMAL"
+                        candidates.append({prop_name: alt_val})
+                    else:
+                        candidates.append({prop_name: f"falsifyrest-canary-{prop_name}"})
+            if candidates:
+                return method, candidates
+        return None, []
+
+    def _pick_write_mutation(self, resource: Resource) -> tuple[str | None, dict[str, Any]]:
+        method, mutations = self.pick_write_mutations(resource, max_fields=1)
+        return (method, mutations[0]) if method and mutations else (None, {})
 
     def _find_access_field_plan(self, resource: Resource) -> tuple[str, Any, Any] | None:
         schemas: list[dict[str, Any]] = []
