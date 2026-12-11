@@ -1,0 +1,7 @@
+lab,version,commit,bola_idor_confirmed,bfla_confirmed,data_exposure_confirmed,broken_auth_confirmed,session_revocation_confirmed,total_confirmed,total_original_findings,needs_review,blocked,false_positive
+OpenProject,18.0.2,c3bd360590c3dc5d07e7f460ee2d374d270abf37,1,0,0,6,2,9,23,0,0,14
+Nextcloud,35.0.3,7764ef4927e5f85071e495ce7602ccd247bb6b30,3,2,9,1,3,18,23,4,0,1
+Mattermost,12.1.1,e3b9a7f69af5aab484992cbec2f3f98bba40e597,4,3,6,5,4,22,24,2,0,0
+Redmine,7.0.4,1fd6ae6d22bc7de1bb8beae767e0d9187c3aad8e,9,2,6,4,4,25,32,1,1,5
+Harbor,2.15.5,8c17ef6ede52bf95c8b98c530d5d50cb315a134d,1,3,6,2,4,16,17,0,1,0
+TOTAL,,,18,10,27,18,17,90,119,7,2,20
