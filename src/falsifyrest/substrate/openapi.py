@@ -227,7 +227,14 @@ class OpenAPISpec:
         self._matchers.sort(key=lambda item: (-item[2], item[3], item[4].path))
 
     def get(self, method: str, path: str) -> Operation | None:
-        return self._by_key.get(f"{method.upper()} {path}")
+        m = method.upper()
+        exact = self._by_key.get(f"{m} {path}")
+        if exact is not None:
+            return exact
+        if path != "/":
+            alt = path.rstrip("/") if path.endswith("/") else f"{path.rstrip('/')}/"
+            return self._by_key.get(f"{m} {alt}")
+        return None
 
     def operations_by_method(self, method: str) -> list[Operation]:
         target = method.upper()

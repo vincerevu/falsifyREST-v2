@@ -82,10 +82,15 @@ def _extract_matched_listing_item(observations: tuple[Any, ...], resource_id: st
     return frozenset(), frozenset()
 
 
+_READONLY_ROLE_WORDS: tuple[str, ...] = ("guest", "viewer", "reader", "readonly", "read_only", "observer", "auditor")
+
+
 def _role_rank(role: str) -> int:
     low = role.lower()
     if any(w in low for w in HIGH_PRIVILEGE_ROLE_WORDS):
         return 3
+    if any(w in low for w in _READONLY_ROLE_WORDS):
+        return 0
     if any(w in low for w in LOW_PRIVILEGE_ROLE_WORDS):
         return 1
     return 2
@@ -103,6 +108,7 @@ def resolve_actor_slots(
         ActorSlot.ANONYMOUS: "anonymous",
     }
     tester_rank = _role_rank(tester.role)
+    lowest_rank: int | None = None
     for name, candidate in actors.items():
         if candidate.anonymous or name in (owner.name, tester.name):
             continue
@@ -112,7 +118,8 @@ def resolve_actor_slots(
             slots[ActorSlot.OUTSIDER] = name
         elif same_tenant:
             cand_rank = _role_rank(candidate.role)
-            if cand_rank < tester_rank and ActorSlot.LOWER_ROLE not in slots:
+            if cand_rank < tester_rank and (lowest_rank is None or cand_rank < lowest_rank):
+                lowest_rank = cand_rank
                 slots[ActorSlot.LOWER_ROLE] = name
             elif cand_rank == tester_rank and ActorSlot.PEER not in slots:
                 slots[ActorSlot.PEER] = name
@@ -291,6 +298,32 @@ class CellExecutor:
             )
         return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
 
+    def _resolve_listing_target(self, resource: Resource) -> tuple[str | None, Resource]:
+        """Resolve the nearest GET collection path and owning resource (walking up embedded ancestors)."""
+        if resource.collection_path and self.openapi.get("GET", resource.collection_path) is not None:
+            return resource.collection_path, resource
+
+        pool = self.fixtures.seed_pool
+        cur = resource
+        seen: set[str] = {cur.resource_id}
+        for _ in range(4):
+            if not cur.parent_id or cur.parent_id in seen:
+                break
+            seen.add(cur.parent_id)
+            anc = pool.find(cur.parent_id) if pool is not None else None
+            if anc is None:
+                break
+            if anc.collection_path and self.openapi.get("GET", anc.collection_path) is not None:
+                return anc.collection_path, anc
+            cur = anc
+
+        if resource.parent_path:
+            parent_col = "/" + "/".join(resource.parent_path.strip("/").split("/")[:-1])
+            if parent_col != "/" and self.openapi.get("GET", parent_col) is not None:
+                return parent_col, resource
+            return resource.parent_path, resource
+        return resource.collection_path, resource
+
     def _execute_read_channel(
         self,
         cell: Cell,
@@ -302,23 +335,13 @@ class CellExecutor:
         path: str | None = None
         query: dict[str, Any] | None = None
         is_listing_channel = False
+        target_resource = resource
 
         if cell.channel == Channel.BY_ID.value:
             path = resource.item_path
         elif cell.channel == Channel.LISTING.value:
-            if resource.collection_path and self.openapi.get("GET", resource.collection_path) is not None:
-                path = resource.collection_path
-                is_listing_channel = True
-            elif resource.parent_path:
-                parent_col = "/" + "/".join(resource.parent_path.strip("/").split("/")[:-1])
-                if parent_col != "/" and self.openapi.get("GET", parent_col) is not None:
-                    path = parent_col
-                    is_listing_channel = True
-                else:
-                    path = resource.parent_path
-                    is_listing_channel = True
-            elif resource.collection_path:
-                path = resource.collection_path
+            path, target_resource = self._resolve_listing_target(resource)
+            if path:
                 is_listing_channel = True
         elif cell.channel == Channel.OWNER_FILTER.value:
             if resource.collection_path:
@@ -347,7 +370,7 @@ class CellExecutor:
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="CHANNEL_UNAVAILABLE")
 
         outcome = self.runner.run_read(
-            resource=resource,
+            resource=target_resource,
             tester=actor_name,
             path=path,
             query=query,
@@ -365,7 +388,7 @@ class CellExecutor:
 
         if outcome.reproduced_effect:
             matched_keys, matched_str_keys = (
-                _extract_matched_listing_item(outcome.treatment_observations, resource.resource_id)
+                _extract_matched_listing_item(outcome.treatment_observations, target_resource.resource_id)
                 if is_listing_channel
                 else (frozenset(), frozenset())
             )
@@ -416,7 +439,7 @@ class CellExecutor:
                 operation=op_key,
                 actor=actor_name,
                 statuses=outcome.treatment_statuses,
-                detail=f"Owner listing includes {resource.resource_id}, {actor_name} listing omits it",
+                detail=f"Owner listing includes {target_resource.resource_id}, {actor_name} listing omits it",
             )
             return CellMeasurement(
                 cell=cell,

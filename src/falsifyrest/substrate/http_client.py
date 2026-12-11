@@ -136,6 +136,18 @@ class HTTPClient:
             elif probe.body is not None:
                 req_kwargs["json"] = probe.body
             response = self._client.request(**req_kwargs)
+            if response.status_code == 429 and self.budget.can_afford(1):
+                retry_hdr = response.headers.get("retry-after", "")
+                try:
+                    wait_s = min(max(float(retry_hdr), 0.25), 1.5)
+                except (ValueError, TypeError):
+                    wait_s = 0.75
+                remaining = self.deadline.remaining_seconds()
+                if remaining is None or remaining > wait_s + 0.5:
+                    time.sleep(wait_s)
+                    self.budget.consume(1, stage=_stage_for_tag(probe.tag))
+                    req_kwargs["timeout"] = self.deadline.http_timeout(self.default_timeout)
+                    response = self._client.request(**req_kwargs)
             elapsed_ms = (time.monotonic() - started) * 1000.0
             body_text = response.text
             content_type = response.headers.get("content-type", "")

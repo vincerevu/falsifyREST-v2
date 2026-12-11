@@ -176,14 +176,21 @@ def _build_tenant_matrices(
 
     role_refusals_all: dict[str, dict[tuple[str, str], list[int]]] = defaultdict(lambda: defaultdict(list))
     role_allows_all: dict[str, dict[tuple[str, str], list[Observation]]] = defaultdict(lambda: defaultdict(list))
+    op_passing_actors: dict[tuple[str, str], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+
+    for (tenant, op_key, _concrete), role_map in by_tenant_target.items():
+        for role, entries in role_map.items():
+            for act, k, obs in entries:
+                if k == "ALLOW":
+                    role_allows_all[tenant][(role, op_key)].append(obs)
+                    op_passing_actors[(tenant, op_key)][role].add(act)
 
     for (tenant, op_key, _concrete), role_map in by_tenant_target.items():
         has_path_param = "{" in op_key
+        is_mutating = op_key.split(" ", 1)[0] in ("POST", "PUT", "PATCH", "DELETE")
         for role, entries in role_map.items():
             allow_obs = [o for _, k, o in entries if k == "ALLOW"]
             refuse_obs = [o for _, k, o in entries if k == "REFUSE"]
-            if allow_obs:
-                role_allows_all[tenant][(role, op_key)].extend(allow_obs)
             if refuse_obs and not allow_obs:
                 other_passing_actors = {
                     act
@@ -193,7 +200,19 @@ def _build_tenant_matrices(
                     if k == "ALLOW"
                 }
                 min_other = 2 if has_path_param else 1
-                if len(other_passing_actors) >= min_other:
+                passing_ok = len(other_passing_actors) >= min_other
+                if not passing_ok and has_path_param and is_mutating and not role_allows_all[tenant].get((role, op_key)):
+                    # Mutation trials run on independent disposable fixture IDs, so check operation-level
+                    # same-tenant controls for explicit HTTP 403 refusals when this role never succeeded.
+                    op_other_actors = {
+                        act
+                        for other_role, acts in op_passing_actors[(tenant, op_key)].items()
+                        if other_role != role
+                        for act in acts
+                    }
+                    if len(op_other_actors) >= 1 and all(o.status_code == 403 for o in refuse_obs):
+                        passing_ok = True
+                if passing_ok:
                     for o in refuse_obs:
                         if o.status_code is not None:
                             role_refusals_all[tenant][(role, op_key)].append(o.status_code)
@@ -469,6 +488,94 @@ def _detect_concept_splits(
     return anomalies
 
 
+def _detect_mutation_concept_splits(
+    m: _TenantRoleMatrix,
+    *,
+    min_refusals: int,
+    already_emitted: set[tuple[str, str]],
+) -> list[RoleAnomaly]:
+    """Detect CRUD write-consistency splits where an empirically non-mutating role can write on one family."""
+    anomalies: list[RoleAnomaly] = []
+    emitted: set[tuple[str, str]] = set(already_emitted)
+    write_methods = ("PATCH", "PUT", "POST")
+
+    for role in m.roles:
+        # An empirically read-only role has zero allowed DELETEs anywhere in this tenant.
+        if any(op.startswith("DELETE ") and m.cell.get((role, op)) == "ALLOW" for op in m.ops):
+            continue
+
+        refused_write_fams: set[str] = set()
+        allowed_write_fams: set[str] = set()
+        for op in m.ops:
+            method = op.split(" ", 1)[0]
+            if method not in write_methods:
+                continue
+            w_fam = op[5:].rstrip("/") if (method == "POST" and "{" not in op) else _operation_family(op)
+            state = m.cell.get((role, op))
+            if state == "REFUSE" and len(m.role_refusals.get((role, op), ())) >= min_refusals:
+                refused_write_fams.add(w_fam)
+            elif state == "ALLOW":
+                allowed_write_fams.add(w_fam)
+
+        for fam, fam_ops in m.ops_by_family.items():
+            # Require a repeated DELETE refusal on this exact family as the direct same-concept anchor.
+            del_anchor_op: str | None = None
+            del_statuses: tuple[int, ...] = ()
+            for op in fam_ops:
+                if op.startswith("DELETE ") and m.cell.get((role, op)) == "REFUSE":
+                    st = tuple(m.role_refusals.get((role, op), ()))
+                    if len(st) >= min_refusals:
+                        del_anchor_op = op
+                        del_statuses = st
+                        break
+            if del_anchor_op is None:
+                continue
+
+            other_refused_writes = refused_write_fams - {fam}
+            other_allowed_writes = allowed_write_fams - {fam}
+            if len(other_refused_writes) < 2 or len(other_allowed_writes) > 1:
+                continue
+
+            candidate_writes = [op for op in fam_ops if op.split(" ", 1)[0] in write_methods]
+            for p_op in m.ops:
+                if p_op.startswith("POST ") and p_op[5:].rstrip("/") == fam and p_op not in candidate_writes:
+                    candidate_writes.append(p_op)
+
+            for w_op in candidate_writes:
+                if (role, w_op) in emitted or m.cell.get((role, w_op)) != "ALLOW":
+                    continue
+                w_obs = m.role_allows.get((role, w_op), [])
+                if not w_obs or not any(_has_non_empty_records(o) or o.status_code == 201 for o in w_obs):
+                    continue
+                tester_actor = w_obs[0].probe.actor
+                emitted.add((role, w_op))
+                anchor = Anchor(
+                    kind="ROLE_REFUSAL",
+                    source=ScopeEvidenceSource.ROLE_CONCEPT_SPLIT,
+                    operation=del_anchor_op,
+                    actor=tester_actor,
+                    statuses=del_statuses,
+                    detail=(
+                        f"Role {role!r} refused {del_anchor_op} and writes across {len(other_refused_writes)} "
+                        f"other families yet allowed {w_op}"
+                    ),
+                )
+                anomalies.append(
+                    RoleAnomaly(
+                        kind="ROLE_CONCEPT_SPLIT",
+                        operation=w_op,
+                        allowed_group=role,
+                        refused_group=role,
+                        tenant=m.tenant,
+                        witness_operations=(del_anchor_op,),
+                        anchor=anchor,
+                        repeated_refusals=len(del_statuses),
+                        tester_actor=tester_actor,
+                    )
+                )
+    return anomalies
+
+
 def analyze_role_lattice(
     *,
     observations: list[Observation],
@@ -483,5 +590,8 @@ def analyze_role_lattice(
         anomalies.extend(_detect_lattice_inversions(matrix, min_order_witnesses=min_order_witnesses))
         channel_leaks, emitted = _detect_channel_denials(matrix, min_refusals=min_refusals)
         anomalies.extend(channel_leaks)
-        anomalies.extend(_detect_concept_splits(matrix, min_refusals=min_refusals, already_emitted=emitted))
+        concept_splits = _detect_concept_splits(matrix, min_refusals=min_refusals, already_emitted=emitted)
+        anomalies.extend(concept_splits)
+        emitted |= {(a.allowed_group, a.operation) for a in concept_splits}
+        anomalies.extend(_detect_mutation_concept_splits(matrix, min_refusals=min_refusals, already_emitted=emitted))
     return anomalies

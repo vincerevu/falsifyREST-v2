@@ -429,8 +429,22 @@ class FixtureManager:
             return None
         query = self.queries.queries_for(op.key, actor) if self.queries is not None else {}
 
+        raw_body = unwrap_object(fixture.resource.body) if isinstance(fixture.resource.body, dict) else None
         base_body = _clone_seed_body_for_create(fixture.resource.body) if isinstance(fixture.resource.body, dict) else {}
         body = {**base_body, **changes} if chosen_method == "PUT" else dict(changes)
+        # Preserve OpenAPI-declared required properties (including array/object fields) so strict PATCH/PUT handlers succeed.
+        if isinstance(op.request_schema, dict):
+            req_fields = op.request_schema.get("required")
+            raw_props = op.request_schema.get("properties")
+            req_props: dict[str, Any] = raw_props if isinstance(raw_props, dict) else {}
+            if isinstance(req_fields, list):
+                for rf in req_fields:
+                    if not isinstance(rf, str) or rf in body:
+                        continue
+                    if raw_body is not None and raw_body.get(rf) is not None:
+                        body[rf] = raw_body[rf]
+                    elif isinstance(req_props.get(rf), dict):
+                        body[rf] = generate_payload(req_props[rf], seed=f"req_{rf}")
 
         try:
             obs = self.client.send(

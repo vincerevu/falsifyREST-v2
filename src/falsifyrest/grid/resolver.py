@@ -355,6 +355,36 @@ class GridResolver:
                     alive.remove(hyp)
                     refuted.add(hyp)
 
+        # If PUBLIC is still alive after (ANONYMOUS, BY_ID) returned UNAVAILABLE (e.g. 500 on missing JWT),
+        # probe (ANONYMOUS, LISTING) on the resource or enclosing ancestor collection to decide PUBLIC cleanly.
+        anon_list_cell = Cell(
+            actor_slot=ActorSlot.ANONYMOUS,
+            channel=Channel.LISTING.value,
+            state=StateChange.DEFAULT,
+            action=Action.READ,
+        )
+        anon_by_id_shown = any(
+            m.cell == anon_cell and m.outcome == CellOutcome.SHOWN for m in measurements
+        )
+        if (
+            IntentHypothesis.PUBLIC in alive
+            and not anon_by_id_shown
+            and spec_requires_auth is not True
+            and ActorSlot.ANONYMOUS in slots
+            and (resource.collection_path or resource.parent_path)
+            and anon_list_cell not in measured_cells
+        ):
+            measured_cells.add(anon_list_cell)
+            m_anon_list = self.executor.execute(anon_list_cell, resource=resource, actor_name=slots[ActorSlot.ANONYMOUS])
+            measurements.append(m_anon_list)
+            if m_anon_list.anchor is not None:
+                anchors.append(m_anon_list.anchor)
+            for hyp in list(alive):
+                expected = predict(anon_list_cell, hyp, spec_requires_auth=spec_requires_auth)
+                if refutes(expected, m_anon_list.outcome):
+                    alive.remove(hyp)
+                    refuted.add(hyp)
+
         resolved = _CachedScopeResolution(
             alive=frozenset(alive),
             refuted=frozenset(refuted),

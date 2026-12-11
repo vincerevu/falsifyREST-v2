@@ -863,3 +863,241 @@ def test_spa_html_delete_fallback_and_leaky_owner_filter_with_anon_401(tmp_path:
             assert f.evidence_tier == EvidenceTier.REFUSAL_ANCHORED
 
 
+def test_openapi_get_trailing_slash_exact_only() -> None:
+    """OpenAPISpec.get tolerates trailing slashes without matching parameterized routes."""
+    from falsifyrest.substrate.openapi import OpenAPISpec
+
+    spec = OpenAPISpec(
+        {
+            "openapi": "3.0.3",
+            "info": {"title": "SlashAPI", "version": "1.0"},
+            "paths": {
+                "/v1/bundles/": {"get": {"responses": {"200": {}}}},
+                "/v1/bundles/{id}": {"get": {"responses": {"200": {}}}},
+            },
+        }
+    )
+    assert spec.get("GET", "/v1/bundles") is not None
+    assert spec.get("GET", "/v1/bundles/") is not None
+    assert spec.get("GET", "/v1/bundles/sub") is None
+
+
+def test_resolve_actor_slots_picks_lowest_role() -> None:
+    """LOWER_ROLE binds to the strictly lowest-ranked same-tenant actor regardless of declaration order."""
+    from falsifyrest.grid.axes import ActorSlot
+    from falsifyrest.grid.primitives import resolve_actor_slots
+
+    owner_a = Actor("owner_a", role="OWNER", tenant="t1")
+    owner_b = Actor("owner_b", role="OWNER", tenant="t2")
+    actors = {
+        "owner_a": owner_a,
+        "owner_b": owner_b,
+        "admin": Actor("admin", role="ADMIN", tenant="t1"),
+        "member": Actor("member", role="MEMBER", tenant="t1"),
+        "viewer": Actor("viewer", role="VIEWER", tenant="t1"),
+    }
+    slots = resolve_actor_slots(owner=owner_a, tester=owner_b, actors=actors)
+    assert slots[ActorSlot.LOWER_ROLE] == "viewer"
+
+
+def test_embedded_grandchild_inherits_ancestor_collection_isolation(tmp_path: Path) -> None:
+    """Embedded child/grandchild with empty spec security inherits ancestor GET collection isolation."""
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "NestedScopeAPI", "version": "1.0"},
+        "paths": {
+            "/v1/me": {"get": {"security": [{"bearerAuth": []}], "responses": {"200": {}}}},
+            "/v1/bundles/": {"get": {"security": [{"bearerAuth": []}], "responses": {"200": {}}}},
+            "/v1/bundles/{id}": {"get": {"security": [{"bearerAuth": []}], "responses": {"200": {}}}},
+            "/v1/bundles/entries/{id}": {"get": {"security": [], "responses": {"200": {}}}},
+            "/v1/bundles/variants/{id}": {"get": {"security": [], "responses": {"200": {}}}},
+        },
+    }
+    spec_path = tmp_path / "nested-scope.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    users = {
+        "tok-a": {"id": "u1", "email": "a@ex.test"},
+        "tok-b": {"id": "u2", "email": "b@ex.test"},
+    }
+    bundles = {
+        "b1": {
+            "id": "b1",
+            "ownerId": "u1",
+            "entries": [{"id": "e1", "text": "secret", "variants": [{"id": "v1", "val": "v-secret"}]}],
+        },
+        "b2": {
+            "id": "b2",
+            "ownerId": "u2",
+            "entries": [{"id": "e2", "text": "other", "variants": [{"id": "v2", "val": "v-other"}]}],
+        },
+    }
+    entries = {"e1": bundles["b1"]["entries"][0], "e2": bundles["b2"]["entries"][0]}
+    variants = {"v1": entries["e1"]["variants"][0], "v2": entries["e2"]["variants"][0]}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        path = req.url.path
+        if path == "/v1/me":
+            return httpx.Response(200, json=user) if user else httpx.Response(401)
+        if path in ("/v1/bundles", "/v1/bundles/"):
+            if not user:
+                return httpx.Response(401, json={"error": "auth required"})
+            return httpx.Response(200, json=[b for b in bundles.values() if b["ownerId"] == user["id"]])
+        if path.startswith("/v1/bundles/entries/"):
+            if not user:
+                return httpx.Response(500, json={"error": "missing user context"})
+            eid = path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json=entries[eid]) if eid in entries else httpx.Response(404)
+        if path.startswith("/v1/bundles/variants/"):
+            if not user:
+                return httpx.Response(500, json={"error": "missing user context"})
+            vid = path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json=variants[vid]) if vid in variants else httpx.Response(404)
+        if path.startswith("/v1/bundles/"):
+            if not user:
+                return httpx.Response(401)
+            bid = path.rsplit("/", 1)[-1]
+            item = bundles.get(bid)
+            if item and item["ownerId"] == user["id"]:
+                return httpx.Response(200, json=item)
+            return httpx.Response(403)
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://nested.local", openapi=spec_path, disposable=False),
+        output_dir=tmp_path / "out-nested",
+        actors=(
+            Actor("owner_a", role="OWNER", tenant="org_a", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor("owner_b", role="OWNER", tenant="org_b", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ),
+        budget=BudgetConfig(max_requests=400, timeout_seconds=60.0),
+    )
+
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /v1/bundles/entries/{id}" in violated_ops
+    assert "GET /v1/bundles/variants/{id}" in violated_ops
+
+
+def test_mutate_fixture_preserves_required_array_object_fields() -> None:
+    """mutate_fixture includes OpenAPI-required array/object fields from fixture body on PATCH."""
+    from falsifyrest.engine.fixtures import FixtureManager, ProvisionedFixture
+    from falsifyrest.substrate.budget import RequestBudget
+    from falsifyrest.substrate.http_client import HTTPClient
+    from falsifyrest.substrate.models import Resource
+    from falsifyrest.substrate.openapi import OpenAPISpec
+
+    spec = OpenAPISpec(
+        {
+            "openapi": "3.0.3",
+            "info": {"title": "StrictPatchAPI", "version": "1.0"},
+            "paths": {
+                "/v1/revisions/{id}": {
+                    "patch": {
+                        "requestBody": {
+                            "required": True,
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "required": ["blocks", "meta"],
+                                        "properties": {
+                                            "blocks": {"type": "array", "items": {"type": "string"}},
+                                            "meta": {"type": "object"},
+                                            "isDraft": {"type": "boolean"},
+                                        },
+                                    }
+                                }
+                            },
+                        },
+                        "responses": {"200": {}},
+                    }
+                }
+            },
+        }
+    )
+    seen_bodies: list[dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8") or "{}")
+        seen_bodies.append(body)
+        if not isinstance(body.get("blocks"), list) or not isinstance(body.get("meta"), dict):
+            return httpx.Response(500, json={"error": "blocks and meta required"})
+        return httpx.Response(200, json={"id": "r1", **body})
+
+    client = HTTPClient(
+        base_url="http://patch.local",
+        actors=[Actor("alice", role="owner", auth=AuthConfig(type="bearer", static_value="tok"))],
+        budget=RequestBudget(20),
+        openapi=spec,
+        transport=httpx.MockTransport(handler),
+    )
+    fm = FixtureManager(client=client, openapi=spec)
+    fx = ProvisionedFixture(
+        resource=Resource(
+            resource_id="r1",
+            owner="alice",
+            operation_path="/v1/revisions/{id}",
+            item_path="/v1/revisions/r1",
+            collection_path="/v1/revisions",
+            body={"id": "r1", "blocks": ["hello"], "meta": {"lang": "en"}, "isDraft": False},
+        )
+    )
+    obs = fm.mutate_fixture(fx, actor="alice", changes={"isDraft": True}, method="PATCH")
+    assert obs is not None and obs.status_code == 200
+    assert seen_bodies[0]["blocks"] == ["hello"]
+    assert seen_bodies[0]["meta"] == {"lang": "en"}
+    assert seen_bodies[0]["isDraft"] is True
+
+
+def test_role_lattice_mutation_concept_split_flags_readonly_role_and_ignores_editor() -> None:
+    """Mutation concept split flags a read-only role allowed PATCH/POST on one family, not an editor role."""
+    from falsifyrest.global_oracles.role_lattice import analyze_role_lattice
+    from falsifyrest.substrate.models import Observation, Probe
+
+    actors = {
+        "owner": Actor("owner", role="owner", tenant="t1"),
+        "editor": Actor("editor", role="editor", tenant="t1"),
+        "viewer": Actor("viewer", role="viewer", tenant="t1"),
+    }
+    obs: list[Observation] = []
+    seq = 0
+
+    def add(actor: str, method: str, path: str, op_key: str, status: int, body: Any = None) -> None:
+        nonlocal seq
+        seq += 1
+        obs.append(
+            Observation(
+                probe=Probe(f"p{seq}", actor, method, path, tag="grid_mutation"),
+                status_code=status,
+                body_json=body if body is not None else ({"id": "1", "ok": True} if 200 <= status < 300 else {"err": "no"}),
+                content_type="application/json",
+                operation_key=op_key,
+            )
+        )
+
+    for _ in range(2):
+        # Owner and editor can write across families; only owner can delete
+        for fam, path in (("/v1/docs/{id}", "/v1/docs/1"), ("/v1/views/{id}", "/v1/views/1"), ("/v1/rules/{id}", "/v1/rules/1")):
+            add("owner", "PATCH", path, f"PATCH {fam}", 200)
+            add("editor", "PATCH", path, f"PATCH {fam}", 200)
+            add("owner", "DELETE", path, f"DELETE {fam}", 200)
+            add("editor", "DELETE", path, f"DELETE {fam}", 403)
+        # Viewer is refused PATCH on docs & views, and refused DELETE on rules, YET allowed PATCH/POST on rules!
+        add("viewer", "PATCH", "/v1/docs/1", "PATCH /v1/docs/{id}", 403)
+        add("viewer", "PATCH", "/v1/views/1", "PATCH /v1/views/{id}", 403)
+        add("viewer", "DELETE", "/v1/rules/1", "DELETE /v1/rules/{id}", 403)
+        add("viewer", "PATCH", "/v1/rules/1", "PATCH /v1/rules/{id}", 200)
+        add("owner", "POST", "/v1/rules/", "POST /v1/rules/", 201)
+        add("viewer", "POST", "/v1/rules/", "POST /v1/rules/", 201)
+
+    anomalies = analyze_role_lattice(observations=obs, actors=actors, min_refusals=2)
+    splits = [(a.allowed_group, a.operation) for a in anomalies if a.kind == "ROLE_CONCEPT_SPLIT"]
+    assert ("viewer", "PATCH /v1/rules/{id}") in splits
+    assert ("viewer", "POST /v1/rules/") in splits
+    assert not any(role == "editor" for role, _ in splits)
+
+
+
