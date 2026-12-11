@@ -598,10 +598,11 @@ def run_scan(
                     for tester in other_actors:
                         deadline.check()
                         if config.grid.enable_write_delete:
-                            # Multi-field WRITE (once per (operation_path, owner, tester) to avoid wasting budget)
+                            # Multi-field WRITE (once per (operation_path, owner, tester); fallback to PUT if PATCH fails control)
                             w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
                             if write_method and write_mutations and w_key not in tested_mutation_ops:
                                 tested_mutation_ops.add(w_key)
+                                patch_had_decisive = False
                                 for idx, changes in enumerate(write_mutations):
                                     if not budget.can_afford(15):
                                         raise BudgetExhaustedError("Budget exhausted before WRITE case")
@@ -616,7 +617,27 @@ def run_scan(
                                         write_method=write_method,
                                         case_suffix=field_tag if len(write_mutations) > 1 else "",
                                     ):
-                                        cases.append(adjudicate_grid_evidence(ev))
+                                        cr = adjudicate_grid_evidence(ev)
+                                        cases.append(cr)
+                                        if cr.verdict in (Verdict.VIOLATED, Verdict.SUPPORTED):
+                                            patch_had_decisive = True
+                                if write_method == "PATCH" and not patch_had_decisive:
+                                    put_method, put_mutations = executor.pick_write_mutations(
+                                        resource, max_fields=1, methods=("PUT",)
+                                    )
+                                    if put_method == "PUT" and put_mutations and budget.can_afford(15):
+                                        put_op = openapi.match_path("PUT", resource.item_path)
+                                        put_req_auth = put_op.requires_auth if put_op else req_auth
+                                        for ev in resolver.resolve_case(
+                                            resource=resource,
+                                            tester_name=tester.name,
+                                            action=Action.WRITE,
+                                            spec_requires_auth=put_req_auth,
+                                            declared_channels=declared_channels,
+                                            write_changes=put_mutations[0],
+                                            write_method="PUT",
+                                        ):
+                                            cases.append(adjudicate_grid_evidence(ev))
 
                             # DELETE (once per (operation_path, owner, tester))
                             d_key = ("DELETE", resource.operation_path, f"{resource.owner}->{tester.name}")
@@ -672,7 +693,8 @@ def run_scan(
                                 for a_op in (post_assoc, del_assoc):
                                     if a_op is None:
                                         continue
-                                    a_key = (a_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
+                                    # Key by concrete parent resource_id so multiple parent seeds (e.g. Team 1 & Team 2) are tested
+                                    a_key = (a_op.key, resource.resource_id, tester.name)
                                     if a_key in tested_mutation_ops:
                                         continue
                                     if not budget.can_afford(12):
@@ -752,6 +774,7 @@ def run_scan(
         "llm_model": config.llm.model if config.llm.enabled else None,
         "llm_calls": llm.calls_made,
         "llm_cache_hits": llm.cache_hits,
+        "llm_last_error": llm.last_error,
         "ablation_summary": ablation,
         "budget": budget.summary(),
         "deadline": deadline.summary(),

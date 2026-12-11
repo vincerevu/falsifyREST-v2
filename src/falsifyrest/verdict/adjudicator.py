@@ -201,7 +201,7 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
 
     # No refusal anchor: check if an allowed design hypothesis cleanly explains the access.
     if not strong_anchors:
-        if IntentHypothesis.PUBLIC in ev.alive_hypotheses and ev.spec_requires_auth is False:
+        if ev.action == Action.READ and IntentHypothesis.PUBLIC in ev.alive_hypotheses and ev.spec_requires_auth is False:
             return CaseResult(
                 case_id=ev.case_id,
                 operation=ev.operation,

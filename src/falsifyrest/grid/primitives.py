@@ -308,8 +308,17 @@ class CellExecutor:
         if cell.channel == Channel.BY_ID.value:
             path = resource.item_path
         elif cell.channel == Channel.LISTING.value:
-            path = resource.collection_path
-            is_listing_channel = True
+            if resource.collection_path and self.openapi.match_path("GET", resource.collection_path) is not None:
+                path = resource.collection_path
+                is_listing_channel = True
+            elif resource.parent_path:
+                parent_col = "/" + "/".join(resource.parent_path.strip("/").split("/")[:-1])
+                if parent_col != "/" and self.openapi.match_path("GET", parent_col) is not None:
+                    path = parent_col
+                    is_listing_channel = True
+            elif resource.collection_path:
+                path = resource.collection_path
+                is_listing_channel = True
         elif cell.channel == Channel.OWNER_FILTER.value:
             if resource.collection_path:
                 param = self._find_owner_query_param(resource.collection_path)
@@ -320,6 +329,7 @@ class CellExecutor:
                     is_listing_channel = True
         elif cell.channel == Channel.PARENT_EMBED.value:
             path = resource.parent_path
+            is_listing_channel = True
         elif cell.channel == Channel.INCLUDE.value:
             if resource.parent_path:
                 inc_param = self._find_include_query_param(resource.parent_path)
@@ -690,10 +700,11 @@ class CellExecutor:
         resource: Resource,
         *,
         max_fields: int = 4,
+        methods: tuple[str, ...] = ("PATCH", "PUT"),
     ) -> tuple[str | None, list[dict[str, Any]]]:
         """Return ``(method, [changes_dict, ...])`` covering distinct writable fields in schema."""
         current = resource.body if isinstance(resource.body, dict) else {}
-        for method in ("PATCH", "PUT"):
+        for method in methods:
             op = self.openapi.match_path(method, resource.item_path)
             if op is None or not isinstance(op.request_schema, dict):
                 continue
@@ -706,21 +717,26 @@ class CellExecutor:
                     break
                 if not isinstance(prop_schema, dict) or prop_schema.get("readOnly"):
                     continue
-                if prop_name.lower() in ("id", "uuid", "_id"):
+                low_name = prop_name.lower()
+                if low_name in ("id", "uuid", "_id"):
                     continue
                 cur_val = current.get(prop_name)
                 enum_vals = prop_schema.get("enum")
+                ptype = prop_schema.get("type")
                 if isinstance(enum_vals, list) and enum_vals:
                     alt = next((v for v in enum_vals if v != cur_val), enum_vals[0])
                     candidates.append({prop_name: alt})
-                elif prop_schema.get("type") == "boolean":
+                elif ptype == "boolean":
                     candidates.append({prop_name: not bool(cur_val)})
-                elif prop_schema.get("type") == "string":
+                elif ptype == "string" or (
+                    ptype is None
+                    and not low_name.endswith(("_id", "id", "_date", "date", "_qty", "qty", "_count", "_months", "cost"))
+                ):
                     # Handle plain-string access/status fields whose schema omits explicit enum
                     if self.priors.is_access_control_field(prop_name) and isinstance(cur_val, str):
                         alt_val = "PUBLIC" if cur_val.upper() != "PUBLIC" else "PRIVATE"
                         candidates.append({prop_name: alt_val})
-                    elif prop_name.lower() in ("rowstatus", "status") and isinstance(cur_val, str):
+                    elif low_name in ("rowstatus", "status") and isinstance(cur_val, str):
                         alt_val = "ARCHIVED" if cur_val.upper() != "ARCHIVED" else "NORMAL"
                         candidates.append({prop_name: alt_val})
                     else:

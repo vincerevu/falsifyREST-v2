@@ -922,3 +922,105 @@ def test_2param_association_and_post_bfla_and_observed_param_concept_split(tmp_p
     assert len(memberships) == 0
 
 
+def test_append_only_patch_parent_listing_fallback_and_no_public_refute_on_write(tmp_path: Path) -> None:
+    """Append-only child PATCH (no DELETE in OpenAPI) succeeds; LISTING falls back to parent; WRITE is never REFUTED public."""
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "AppendOnlyAPI", "version": "1.0"},
+        "paths": {
+            "/v1/me": {"get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}}},
+            "/v1/docs": {"get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}}},
+            "/v1/docs/{id}": {"get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}}},
+            "/v1/docs/{id}/revisions": {
+                "post": {
+                    "security": [{"bearer": []}],
+                    "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"body": {"type": "string"}}}}}},
+                    "responses": {"201": {"description": "ok"}},
+                }
+            },
+            # Intentionally no DELETE and empty security [] on PATCH
+            "/v1/doc_revisions/{id}": {
+                "get": {"security": [], "responses": {"200": {"description": "ok"}}},
+                "patch": {
+                    "security": [],
+                    "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"body": {"type": "string"}}}}}},
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        },
+    }
+    spec_path = tmp_path / "openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    docs = {
+        "d1": {"id": "d1", "owner": "ua", "revisions": [{"id": "r1", "body": "v1"}]},
+        "d2": {"id": "d2", "owner": "ub", "revisions": [{"id": "r2", "body": "v2"}]},
+    }
+    revs: dict[str, dict[str, Any]] = {
+        "r1": {"id": "r1", "doc": "d1", "body": "v1"},
+        "r2": {"id": "r2", "doc": "d2", "body": "v2"},
+    }
+    seq = 10
+    tok_user = {"tok-a": "ua", "tok-b": "ub"}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        tok = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        uid = tok_user.get(tok)
+        path = req.url.path.rstrip("/")
+        if path == "/v1/me":
+            return httpx.Response(200, json={"id": uid, "role": "user"}) if uid else httpx.Response(401)
+        if path == "/v1/docs":
+            if not uid:
+                return httpx.Response(401)
+            return httpx.Response(200, json=[d for d in docs.values() if d["owner"] == uid])
+        if path.endswith("/revisions") and path.startswith("/v1/docs/") and req.method == "POST":
+            did = path.split("/")[-2]
+            if not uid or docs[did]["owner"] != uid:
+                return httpx.Response(403)
+            seq += 1
+            rid = f"r{seq}"
+            body = json.loads(req.content.decode("utf-8"))
+            rev = {"id": rid, "doc": did, "body": body.get("body", "init")}
+            revs[rid] = rev
+            docs[did]["revisions"].append(rev)
+            return httpx.Response(201, json=rev)
+        if path.startswith("/v1/docs/"):
+            did = path.split("/")[-1]
+            if not uid or docs.get(did, {}).get("owner") != uid:
+                return httpx.Response(200, json={})  # soft empty omission on parent!
+            return httpx.Response(200, json=docs[did])
+        if path.startswith("/v1/doc_revisions/"):
+            rid = path.split("/")[-1]
+            rev = revs.get(rid)
+            if rev is None:
+                return httpx.Response(404)
+            if req.method == "GET":
+                # Auth required for anonymous, but BOLA across authenticated users!
+                return httpx.Response(200, json=rev) if uid else httpx.Response(401)
+            if req.method == "PATCH":
+                if not uid:
+                    return httpx.Response(401)
+                body = json.loads(req.content.decode("utf-8"))
+                rev.update(body)
+                return httpx.Response(200, json=rev)
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://test.local", openapi=spec_path, disposable=True),
+        actors=[
+            Actor(name="anonymous", role="ANONYMOUS", anonymous=True),
+            Actor(name="alice", role="user", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor(name="bob", role="user", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ],
+        budget=BudgetConfig(max_requests=500, timeout_seconds=30),
+        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        output_dir=tmp_path / "out",
+    )
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /v1/doc_revisions/{id}" in violated_ops
+    assert "PATCH /v1/doc_revisions/{id}" in violated_ops
+
+
+

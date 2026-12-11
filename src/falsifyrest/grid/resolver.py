@@ -259,7 +259,8 @@ class GridResolver:
             state=StateChange.DEFAULT,
             action=Action.READ,
         )
-        if not anchors and resource.collection_path and listing_cell not in measured_cells:
+        if not anchors and (resource.collection_path or resource.parent_path) and listing_cell not in measured_cells:
+            measured_cells.add(listing_cell)
             m_list = self.executor.execute(listing_cell, resource=resource, actor_name=tester_actor.name)
             measurements.append(m_list)
             if m_list.anchor is not None:
@@ -267,6 +268,25 @@ class GridResolver:
             for hyp in list(alive):
                 expected = predict(listing_cell, hyp, spec_requires_auth=spec_requires_auth)
                 if refutes(expected, m_list.outcome):
+                    alive.remove(hyp)
+                    refuted.add(hyp)
+
+        # Fallback PARENT_EMBED anchor check for nested/embedded child resources when LISTING gave no anchor.
+        parent_cell = Cell(
+            actor_slot=ActorSlot.TESTER,
+            channel=Channel.PARENT_EMBED.value,
+            state=StateChange.DEFAULT,
+            action=Action.READ,
+        )
+        if not anchors and resource.parent_path and parent_cell not in measured_cells:
+            measured_cells.add(parent_cell)
+            m_parent = self.executor.execute(parent_cell, resource=resource, actor_name=tester_actor.name)
+            measurements.append(m_parent)
+            if m_parent.anchor is not None:
+                anchors.append(m_parent.anchor)
+            for hyp in list(alive):
+                expected = predict(parent_cell, hyp, spec_requires_auth=spec_requires_auth)
+                if refutes(expected, m_parent.outcome):
                     alive.remove(hyp)
                     refuted.add(hyp)
 

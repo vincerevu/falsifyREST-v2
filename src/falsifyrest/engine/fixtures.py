@@ -499,6 +499,10 @@ class FixtureManager:
         except ProtectedOperationError:
             return None
 
+    def has_delete_operation(self, item_path: str) -> bool:
+        """Return True iff the OpenAPI spec declares a ``DELETE`` route matching ``item_path``."""
+        return self.openapi.match_path("DELETE", item_path) is not None
+
     def cleanup(self, fixture: ProvisionedFixture) -> bool:
         """Delete a provisioned fixture as its owner. Returns True if gone or already deleted."""
         if fixture.cleaned_up:

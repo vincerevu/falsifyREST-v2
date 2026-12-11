@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +22,9 @@ from falsifyrest.grid.axes import DECLARED_CHANNEL_PREFIX, DeclaredChannel, Life
 from falsifyrest.grounding.seed_pool import normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.substrate.openapi import OpenAPISpec
+
+_NON_CHANNEL_PATH_RE = re.compile(r"(?i)/(health|healthz|ping|status|version|me|self|whoami|login|logout|auth|org)(/|$)")
+MAX_DECLARED_CHANNELS = 5
 
 
 @dataclass(frozen=True)
@@ -88,22 +92,30 @@ def build_structural_graph(
     collections: list[dict[str, Any]] = []
     read_ops: list[dict[str, Any]] = []
     for op in get_ops:
-        if len(read_ops) < 80:
-            read_ops.append({"path": op.path, "summary": op.summary[:100]})
+        norm = op.path.rstrip("/") or "/"
+        has_item = (
+            not op.path_params
+            and any(
+                p.startswith(norm + "/") and "{" in p[len(norm) + 1 :] and "/" not in p[len(norm) + 1 :]
+                for p in get_paths
+            )
+        )
+        # Keep read_ops compact: include alternate/sub-resource GETs (exclude /health|/me and basic 0-param roots)
+        if (
+            len(read_ops) < 35
+            and not _NON_CHANNEL_PATH_RE.search(op.path)
+            and (op.path_params or not has_item)
+        ):
+            read_ops.append({"path": op.path, "summary": op.summary[:60]})
         if op.path_params:
             continue
-        norm = op.path.rstrip("/") or "/"
-        has_item = any(
-            p.startswith(norm + "/") and "{" in p[len(norm) + 1 :] and "/" not in p[len(norm) + 1 :]
-            for p in get_paths
-        )
-        if len(collections) < 60:
+        if len(collections) < 40:
             collections.append(
                 {
                     "path": op.path,
                     "stem": normalize_stem(op.path),
                     "has_item_route": has_item,
-                    "query_params": [str(qp.get("name", "")) for qp in op.query_params if qp.get("name")][:12],
+                    "query_params": [str(qp.get("name", "")) for qp in op.query_params if qp.get("name")][:8],
                     "seeded": norm in seeded_set,
                 }
             )
@@ -116,16 +128,29 @@ def build_structural_graph(
         if not isinstance(props, dict) or not props:
             continue
         required = list(op.request_schema.get("required") or [])
+        # Prioritize required fields + FK-like fields so the structural graph stays compact on large specs
+        prioritized = [
+            (fname, fschema)
+            for fname, fschema in props.items()
+            if isinstance(fschema, dict)
+            and not fschema.get("readOnly")
+            and (fname in required or fname.lower().endswith(("_id", "id", "_type", "_date")) or len(props) <= 8)
+        ]
+        if not prioritized:
+            prioritized = [
+                (fname, fschema)
+                for fname, fschema in list(props.items())[:8]
+                if isinstance(fschema, dict) and not fschema.get("readOnly")
+            ]
         fields_summary = [
             {"name": fname, "type": str(fschema.get("type", "any"))}
-            for fname, fschema in list(props.items())[:16]
-            if isinstance(fschema, dict) and not fschema.get("readOnly")
+            for fname, fschema in prioritized[:10]
         ]
-        if len(write_ops) < 50:
+        if len(write_ops) < 25:
             write_ops.append(
                 {
                     "op": op.key,
-                    "required": required[:12],
+                    "required": required[:10],
                     "fields": fields_summary,
                 }
             )
@@ -138,7 +163,7 @@ def build_structural_graph(
         "read_ops": read_ops,
         "seeded_collections": seeded_verbatim,
         "empty_collections": empty_verbatim,
-        "existing_edges": list(existing_edges)[:40],
+        "existing_edges": list(existing_edges)[:20],
     }
 
 
@@ -209,6 +234,7 @@ class LLMProposer:
         self._transport = transport
         self.calls_made = 0
         self.cache_hits = 0
+        self.last_error: str | None = None
 
     def _cache_path(self, prompt_key: str) -> Path | None:
         if self.config.cache_dir is None:
@@ -246,10 +272,12 @@ class LLMProposer:
         use_responses = base.endswith("/responses") or self.config.provider == "openai_responses"
         if use_responses:
             url = base if base.endswith("/responses") else f"{base}/responses"
+            # OpenAI /responses with text.format=json_object requires the word 'json' in input.
+            user_input = user_prompt if "json" in user_prompt.lower() else f"Respond with valid JSON.\n{user_prompt}"
             payload: dict[str, Any] = {
                 "model": self.config.model,
                 "instructions": system_prompt,
-                "input": user_prompt,
+                "input": user_input,
                 "text": {"format": {"type": "json_object"}},
             }
         else:
@@ -264,9 +292,10 @@ class LLMProposer:
                 ],
             }
         try:
-            with httpx.Client(transport=self._transport, timeout=90.0) as client:
+            with httpx.Client(transport=self._transport, timeout=120.0) as client:
                 resp = client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
+                self.last_error = f"HTTP_{resp.status_code}"
                 return None
             resp_json = resp.json()
             if use_responses:
@@ -274,15 +303,19 @@ class LLMProposer:
             else:
                 content = resp_json["choices"][0]["message"]["content"]
             if not isinstance(content, str) or not content.strip():
+                self.last_error = "EMPTY_CONTENT"
                 return None
             parsed = json.loads(_strip_json_fences(content))
             if not isinstance(parsed, dict):
+                self.last_error = "NON_OBJECT_JSON"
                 return None
+            self.last_error = None
             if cache_file is not None:
                 cache_file.parent.mkdir(parents=True, exist_ok=True)
                 cache_file.write_text(json.dumps(parsed, indent=2), encoding="utf-8")
             return parsed
-        except Exception:
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}:{str(exc)[:120]}"
             return None
 
     def propose_from_structural_graph(
@@ -308,10 +341,10 @@ class LLMProposer:
 
         system_prompt = (
             "You analyze a compact OpenAPI structural graph (zero live user data) to propose test inputs. "
-            "Return strict JSON with keys: "
-            "\"channels\": [{\"name\": \"DECL_...\", \"path_template\": \"...\", \"query\": {}}], "
+            "Return concise strict JSON with keys: "
+            "\"channels\": up to 5 alternate/export/secondary GET read channels [{\"name\": \"DECL_...\", \"path_template\": \"...\", \"query\": {}}], "
             "\"param_producers\": [{\"consumer_op\": \"METHOD /path\", \"param_name\": \"...\", \"param_in\": \"query\"|\"body\", \"producer_path\": \"/path\"}], "
-            "\"sample_payloads\": {\"POST /path\": {\"field\": \"value\"}}. "
+            "\"sample_payloads\": {\"POST /path\": {\"field\": \"value\"}} (valid minimal JSON for POST ops with required/untyped fields). "
             "Only cite operations, paths, query parameter names, and body field names present verbatim in the input graph."
         )
         raw = self._invoke_json(system_prompt, json.dumps(graph, ensure_ascii=False))
@@ -324,19 +357,39 @@ class LLMProposer:
             for op in openapi.operations_by_method("GET")
             if not op.path_params
         }
+        collection_roots_with_item = {
+            p
+            for p in valid_zero_get_by_norm
+            if any(
+                gp.rstrip("/").startswith(p + "/")
+                and "{" in gp.rstrip("/")[len(p) + 1 :]
+                and "/" not in gp.rstrip("/")[len(p) + 1 :]
+                for gp in valid_get_paths
+            )
+        }
 
-        # 1. Validate declared alternate read channels
+        # 1. Validate declared alternate read channels (capped, excluding /health|/me and redundant collection roots)
         channels: list[DeclaredChannel] = []
         if isinstance(raw.get("channels"), list):
+            seen_ch: set[str] = set()
             for idx, item in enumerate(raw["channels"]):
+                if len(channels) >= MAX_DECLARED_CHANNELS:
+                    break
                 if not isinstance(item, dict):
                     continue
                 path_tpl = str(item.get("path_template", "")).strip()
-                if path_tpl not in valid_get_paths:
+                if path_tpl not in valid_get_paths or path_tpl in seen_ch:
                     continue
+                if _NON_CHANNEL_PATH_RE.search(path_tpl):
+                    continue
+                norm_tpl = path_tpl.rstrip("/") or "/"
+                query = item.get("query") if isinstance(item.get("query"), dict) else {}
+                # Skip plain collection roots with no extra query (already covered by Channel.LISTING)
+                if norm_tpl in collection_roots_with_item and not query:
+                    continue
+                seen_ch.add(path_tpl)
                 raw_name = str(item.get("name", f"DECL_LLM_{idx}")).strip()
                 name = raw_name if raw_name.startswith(DECLARED_CHANNEL_PREFIX) else f"{DECLARED_CHANNEL_PREFIX}{raw_name}"
-                query = item.get("query") if isinstance(item.get("query"), dict) else {}
                 channels.append(DeclaredChannel(name=name, path_template=path_tpl, query=query))
 
         # 2. Validate parameter producer edges

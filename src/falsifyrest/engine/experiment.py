@@ -313,7 +313,10 @@ class ExperimentRunner:
                 mut_ctrl, before_ctrl, after_ctrl, expected_changes=effective_changes
             )
         finally:
-            ctrl_cleanup_ok = self.fixtures.cleanup(ctrl_fx)
+            if self.fixtures.has_delete_operation(ctrl_fx.resource.item_path):
+                ctrl_cleanup_ok = self.fixtures.cleanup(ctrl_fx)
+            else:
+                ctrl_cleanup_ok = True
 
         if not ctrl_cleanup_ok:
             return ExperimentOutcome(
@@ -391,7 +394,8 @@ class ExperimentRunner:
                     self.observer.observe_write(write_obs, before, after, expected_changes=effective_changes)
                 )
             finally:
-                all_clean = self.fixtures.cleanup(fx) and all_clean
+                if self.fixtures.has_delete_operation(fx.resource.item_path):
+                    all_clean = self.fixtures.cleanup(fx) and all_clean
 
         if not all_clean:
             return ExperimentOutcome(
@@ -809,7 +813,8 @@ class ExperimentRunner:
                     control_observation=post_ctrl,
                 )
             finally:
-                all_clean = self.fixtures.cleanup(fx) and all_clean
+                if self.fixtures.has_delete_operation(fx.resource.item_path):
+                    all_clean = self.fixtures.cleanup(fx) and all_clean
 
         if not all_clean:
             return ExperimentOutcome(
