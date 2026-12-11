@@ -3,11 +3,82 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
+PRIMARY_ID_KEYS: tuple[str, ...] = ("id", "uuid", "_id", "key", "slug")
+COLLECTION_ENVELOPE_KEYS: tuple[str, ...] = ("items", "data", "results", "records", "entries", "rows")
+OBJECT_WRAPPER_KEYS: tuple[str, ...] = ("data", "payload", "item", "result", "record")
+SOFT_REFUSAL_PHRASES: tuple[str, ...] = (
+    "insufficient permission",
+    "permission denied",
+    "not authorized",
+    "unauthorized",
+    "forbidden",
+    "access denied",
+    "not allowed",
+)
 
-class Verdict(str, Enum):
+
+def unwrap_object(body_json: Any) -> dict[str, Any] | None:
+    """Unwrap one standard envelope layer (``data``/``payload``/``item``/...) if present."""
+    if not isinstance(body_json, dict):
+        return None
+    for wrap_key in OBJECT_WRAPPER_KEYS:
+        nested = body_json.get(wrap_key)
+        if isinstance(nested, dict) and nested:
+            return nested
+    return body_json
+
+
+def extract_collection_list(body_json: Any) -> list[Any] | None:
+    """Return the item list from a bare JSON array or wrapped collection envelope, else None."""
+    if isinstance(body_json, list):
+        return body_json
+    if isinstance(body_json, dict):
+        for key in COLLECTION_ENVELOPE_KEYS:
+            val = body_json.get(key)
+            if isinstance(val, list):
+                return val
+        list_vals = [v for v in body_json.values() if isinstance(v, list)]
+        if len(list_vals) == 1:
+            return list_vals[0]
+    return None
+
+
+def is_soft_error_body(body_json: Any) -> bool:
+    """Return True if a JSON object explicitly signals an application-level error envelope."""
+    if not isinstance(body_json, dict):
+        return False
+    return str(body_json.get("status", "")).lower() == "error" or body_json.get("success") is False
+
+
+def is_soft_error_obs(obs: Observation | None) -> bool:
+    """Return True if a 2xx HTTP observation carries an application-level error envelope."""
+    return obs is not None and obs.is_2xx and is_soft_error_body(obs.body_json)
+
+
+def is_soft_auth_refusal_obs(obs: Observation | None) -> bool:
+    """Detect HTTP 2xx JSON envelopes explicitly signaling an authorization refusal."""
+    if obs is None or not obs.is_2xx or obs.is_html or not isinstance(obs.body_json, dict):
+        return False
+    body = obs.body_json
+    if not is_soft_error_body(body):
+        return False
+    for key in COLLECTION_ENVELOPE_KEYS:
+        val = body.get(key)
+        if isinstance(val, list) and val:
+            return False
+    msg_parts = [
+        str(body.get(k, ""))
+        for k in ("messages", "message", "error", "detail")
+        if body.get(k) is not None
+    ]
+    joined = " ".join(msg_parts).lower()
+    return any(phrase in joined for phrase in SOFT_REFUSAL_PHRASES)
+
+
+class Verdict(StrEnum):
     VIOLATED = "VIOLATED"
     SUSPECTED = "SUSPECTED"
     SUPPORTED = "SUPPORTED"
@@ -15,21 +86,21 @@ class Verdict(str, Enum):
     UNRESOLVED = "UNRESOLVED"
 
 
-class ViolationBasis(str, Enum):
+class ViolationBasis(StrEnum):
     SPEC_AUTHENTICATION = "SPEC_AUTHENTICATION"
     BEHAVIORAL_SCOPE = "BEHAVIORAL_SCOPE"
     ROLE_REFUSAL = "ROLE_REFUSAL"
     SUBJECT_SCOPE = "SUBJECT_SCOPE"
 
 
-class EvidenceTier(str, Enum):
+class EvidenceTier(StrEnum):
     REFUSAL_ANCHORED = "REFUSAL_ANCHORED"
     ROLE_CONCEPT_SPLIT = "ROLE_CONCEPT_SPLIT"
     NON_REFUSAL_SUBJECT_SCOPED = "NON_REFUSAL_SUBJECT_SCOPED"
     NON_REFUSAL_OWNER_FIELD = "NON_REFUSAL_OWNER_FIELD"
 
 
-class ScopeEvidenceSource(str, Enum):
+class ScopeEvidenceSource(StrEnum):
     LISTING_EXCLUSION = "LISTING_EXCLUSION"
     SERVER_REFUSAL = "SERVER_REFUSAL"
     CROSS_CHANNEL_DENIAL = "CROSS_CHANNEL_DENIAL"

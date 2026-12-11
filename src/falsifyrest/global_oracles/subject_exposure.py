@@ -136,15 +136,15 @@ def analyze_subject_exposure(
         # Verify pairwise disjointness across actors
         seen_vals: set[str] = set()
         disjoint = True
-        for vals in by_actor.values():
-            if seen_vals & vals:
+        for actor_vals in by_actor.values():
+            if seen_vals & actor_vals:
                 disjoint = False
                 break
-            seen_vals |= vals
+            seen_vals |= actor_vals
         if not disjoint:
             continue
-        for actor_name, vals in by_actor.items():
-            for val in vals:
+        for actor_name, actor_vals in by_actor.items():
+            for val in actor_vals:
                 subject_of.setdefault(val, (actor_name, fname, f"GET {target}"))
 
     if not subject_of:
@@ -207,6 +207,18 @@ def analyze_subject_exposure(
         # without any server refusal is expected RBAC visibility, not a non-refusal privacy leak.
         tester_role = roles_map.get(tester) or actors[tester].role
         if not refusal_anchored and _is_admin_role(tester_role):
+            continue
+
+        # Same-tenant directory guard: teammates sharing an explicit tenant routinely see each other's
+        # email/UUID metadata in shared workspaces; without a server refusal, only flag secret tokens.
+        tester_tenant = actors[tester].tenant
+        subj_tenant = actors[subj].tenant if subj in actors else None
+        if (
+            not refusal_anchored
+            and tester_tenant is not None
+            and tester_tenant == subj_tenant
+            and not _TOKEN_RE.match(val)
+        ):
             continue
 
         if not refusal_anchored and len(obs_list) < min_exposures:

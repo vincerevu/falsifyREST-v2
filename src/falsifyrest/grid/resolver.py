@@ -193,6 +193,8 @@ class GridResolver:
         spec_requires_auth: bool | None,
         declared_channels: list[DeclaredChannel] | None,
         primary_cell: Cell,
+        write_changes: dict[str, Any] | None = None,
+        write_method: str | None = None,
     ) -> _CachedScopeResolution:
         action_kind = "READ" if action == Action.READ else "MUTATE"
         cache_key = (resource.operation_path, resource.resource_id, tester_actor.name, action_kind, spec_requires_auth)
@@ -202,6 +204,11 @@ class GridResolver:
 
         declared_map = {d.name: d for d in (declared_channels or [])}
         slots = resolve_actor_slots(owner=owner_actor, tester=tester_actor, actors=self.actors)
+        same_tenant = (
+            owner_actor.tenant is not None
+            and tester_actor.tenant is not None
+            and owner_actor.tenant == tester_actor.tenant
+        )
         alive = initial_hypotheses(owner_actor, tester_actor, spec_requires_auth=spec_requires_auth)
         refuted: set[IntentHypothesis] = set()
         candidates = build_candidate_cells(
@@ -240,6 +247,8 @@ class GridResolver:
                 resource=resource,
                 actor_name=concrete_actor,
                 declared_channels=declared_map,
+                write_changes=write_changes if next_cell.action == Action.WRITE else None,
+                write_method=write_method if next_cell.action == Action.WRITE else None,
             )
             measurements.append(m)
             if m.anchor is not None:
@@ -289,6 +298,37 @@ class GridResolver:
                 if refutes(expected, m_parent.outcome):
                     alive.remove(hyp)
                     refuted.add(hyp)
+
+        # Fallback LOWER_ROLE refusal anchor for cross-tenant WRITE/DELETE when same-tenant low-role is denied.
+        low_cell = Cell(
+            actor_slot=ActorSlot.LOWER_ROLE,
+            channel=Channel.BY_ID.value,
+            state=StateChange.DEFAULT,
+            action=action,
+        )
+        if (
+            not anchors
+            and not same_tenant
+            and action in (Action.WRITE, Action.DELETE)
+            and ActorSlot.LOWER_ROLE in slots
+            and low_cell not in measured_cells
+        ):
+            measured_cells.add(low_cell)
+            m_low = self.executor.execute(
+                low_cell,
+                resource=resource,
+                actor_name=slots[ActorSlot.LOWER_ROLE],
+                write_changes=write_changes if action == Action.WRITE else None,
+                write_method=write_method if action == Action.WRITE else None,
+            )
+            measurements.append(m_low)
+            if m_low.anchor is not None:
+                anchors.append(m_low.anchor)
+                # Server refuses same-tenant lower-role mutation -> resource is NOT public or field-open to outsiders.
+                for hyp in (IntentHypothesis.PUBLIC, IntentHypothesis.FIELD_PRIVATE):
+                    if hyp in alive:
+                        alive.remove(hyp)
+                        refuted.add(hyp)
 
         # Fallback PUBLIC check: if PUBLIC is still alive on a non-auth-required endpoint and
         # (ANONYMOUS, BY_ID) was not measured yet, probe it directly so PUBLIC is decided cleanly.
@@ -401,7 +441,7 @@ class GridResolver:
             if action == Action.READ and primary_m.anchor is not None and not tester_actor.anonymous:
                 detail_keys = primary_m.control_keys
                 if not detail_keys and isinstance(resource.body, dict):
-                    detail_keys = frozenset(str(k).lower() for k in resource.body.keys())
+                    detail_keys = frozenset(str(k).lower() for k in resource.body)
                 results.extend(
                     self._discover_cross_channel_leaks(
                         resource=resource,
@@ -428,7 +468,7 @@ class GridResolver:
                         detail="Anonymous access succeeded on OpenAPI auth-required operation",
                     )
                 )
-            elif action in (Action.WRITE, Action.DELETE) and resource.collection_path:
+            elif action in (Action.WRITE, Action.DELETE) and (resource.collection_path or resource.parent_path):
                 # For anonymous mutations on specs that omit security, check if anonymous is denied/excluded on LISTING.
                 anon_list_cell = Cell(
                     actor_slot=ActorSlot.ANONYMOUS,
@@ -440,6 +480,27 @@ class GridResolver:
                 evidence.measurements.append(m_anon_list)
                 if m_anon_list.anchor is not None:
                     evidence.anchors.append(m_anon_list.anchor)
+            elif action == Action.READ and resource.parent_path:
+                # For embedded child READ with omitted spec security, check if server refuses anonymous on parent collection.
+                anon_list_cell = Cell(
+                    actor_slot=ActorSlot.ANONYMOUS,
+                    channel=Channel.LISTING.value,
+                    state=StateChange.DEFAULT,
+                    action=Action.READ,
+                )
+                m_anon_list = self.executor.execute(anon_list_cell, resource=resource, actor_name=tester_name)
+                evidence.measurements.append(m_anon_list)
+                if m_anon_list.anchor is not None and m_anon_list.anchor.source == ScopeEvidenceSource.SERVER_REFUSAL:
+                    evidence.anchors.append(
+                        Anchor(
+                            kind="SERVER_REFUSAL",
+                            source=ScopeEvidenceSource.CROSS_CHANNEL_DENIAL,
+                            operation=m_anon_list.anchor.operation,
+                            actor=tester_name,
+                            statuses=m_anon_list.anchor.statuses,
+                            detail=f"Anonymous refused on parent collection {m_anon_list.anchor.operation} but read child via {op_key}",
+                        )
+                    )
             evidence.alive_hypotheses = alive
             evidence.refuted_hypotheses = set()
             return [evidence]
@@ -452,6 +513,8 @@ class GridResolver:
             spec_requires_auth=spec_requires_auth,
             declared_channels=declared_channels,
             primary_cell=primary_cell,
+            write_changes=write_changes,
+            write_method=write_method,
         )
         evidence.measurements.extend(scope.measurements)
         evidence.alive_hypotheses = set(scope.alive)
@@ -645,6 +708,7 @@ class GridResolver:
         tester_name: str,
         assoc_op: Operation,
         assoc_path: str,
+        fallback_paths: tuple[str, ...] = (),
         spec_requires_auth: bool | None = None,
         declared_channels: list[DeclaredChannel] | None = None,
     ) -> GridEvidence:
@@ -662,6 +726,7 @@ class GridResolver:
             actor_name=tester_name,
             assoc_op=assoc_op,
             assoc_path=assoc_path,
+            fallback_paths=fallback_paths,
         )
         evidence = GridEvidence(
             case_id=f"grid:{assoc_op.key}:{parent_resource.resource_id}:{tester_name}",

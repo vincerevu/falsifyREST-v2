@@ -346,16 +346,19 @@ def test_block3_role_concept_split_and_soft_refusal() -> None:
 
 def test_block4_admin_subject_exposure_and_dropdown_stub_fp_guards() -> None:
     """Block 4 suppresses admin non-refusal subject exposure and compact dropdown stubs, while keeping real leaks."""
-    # 4a. Subject exposure: admin reading colleague email without refusal is skipped; low-role viewer is flagged.
+    # 4a. Subject exposure: admin & same-tenant teammate reading colleague email without refusal are skipped;
+    #     cross-tenant outsider reading email OR same-tenant teammate reading secret token IS flagged.
     actors = {
         "alice": Actor(name="alice", role="user", tenant="t1"),
         "admin": Actor(name="admin", role="super_admin", tenant="t1"),
-        "viewer": Actor(name="viewer", role="viewer", tenant="t1"),
+        "teammate": Actor(name="teammate", role="viewer", tenant="t1"),
+        "outsider": Actor(name="outsider", role="viewer", tenant="t2"),
     }
     id_vals = {
-        "alice": frozenset({"alice.private@example.test"}),
+        "alice": frozenset({"alice.private@example.test", "sk_live_alicesecret999"}),
         "admin": frozenset({"admin@example.test"}),
-        "viewer": frozenset({"viewer@example.test"}),
+        "teammate": frozenset({"teammate@example.test"}),
+        "outsider": frozenset({"outsider@example.test"}),
     }
     obs = [
         Observation(
@@ -373,24 +376,54 @@ def test_block4_admin_subject_exposure_and_dropdown_stub_fp_guards() -> None:
             operation_key="GET /api/users",
         ),
         Observation(
-            probe=Probe("p3", "viewer", "GET", "/api/users", tag="function_probe"),
+            probe=Probe("p3", "teammate", "GET", "/api/users", tag="function_probe"),
             status_code=200,
             body_json=[{"id": 1, "email": "alice.private@example.test"}],
             content_type="application/json",
             operation_key="GET /api/users",
         ),
         Observation(
-            probe=Probe("p4", "viewer", "GET", "/api/users", tag="function_probe"),
+            probe=Probe("p4", "teammate", "GET", "/api/users", tag="function_probe"),
             status_code=200,
             body_json=[{"id": 1, "email": "alice.private@example.test"}],
             content_type="application/json",
             operation_key="GET /api/users",
         ),
+        Observation(
+            probe=Probe("p5", "outsider", "GET", "/api/users", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "email": "alice.private@example.test"}],
+            content_type="application/json",
+            operation_key="GET /api/users",
+        ),
+        Observation(
+            probe=Probe("p6", "outsider", "GET", "/api/users", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "email": "alice.private@example.test"}],
+            content_type="application/json",
+            operation_key="GET /api/users",
+        ),
+        Observation(
+            probe=Probe("p7", "teammate", "GET", "/api/keys", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "token": "sk_live_alicesecret999"}],
+            content_type="application/json",
+            operation_key="GET /api/keys",
+        ),
+        Observation(
+            probe=Probe("p8", "teammate", "GET", "/api/keys", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "token": "sk_live_alicesecret999"}],
+            content_type="application/json",
+            operation_key="GET /api/keys",
+        ),
     ]
     events = analyze_subject_exposure(observations=obs, actors=actors, identity_values=id_vals)
-    testers = {e.tester for e in events}
-    assert "admin" not in testers
-    assert "viewer" in testers
+    flagged_pairs = {(e.tester, e.operation) for e in events}
+    assert ("admin", "GET /api/users") not in flagged_pairs
+    assert ("teammate", "GET /api/users") not in flagged_pairs
+    assert ("outsider", "GET /api/users") in flagged_pairs
+    assert ("teammate", "GET /api/keys") in flagged_pairs
 
     # 4b. Compact dropdown stub in LISTING after BY_ID 403 is NOT flagged as CROSS_CHANNEL_DENIAL;
     #     full object / sensitive-field LISTING leak IS still flagged!
@@ -1021,6 +1054,125 @@ def test_append_only_patch_parent_listing_fallback_and_no_public_refute_on_write
     violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
     assert "GET /v1/doc_revisions/{id}" in violated_ops
     assert "PATCH /v1/doc_revisions/{id}" in violated_ops
+
+
+def test_anon_child_parent_refusal_lower_role_mutation_anchor_and_assoc_fallback(tmp_path: Path) -> None:
+    """Verifies anonymous embedded-child refusal anchor, cross-tenant LOWER_ROLE mutation anchor, and assoc fallback."""
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "AnchorAPI", "version": "1.0"},
+        "paths": {
+            "/v1/me": {"get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}}},
+            "/v1/buckets": {
+                "get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}},
+            },
+            "/v1/buckets/{id}": {
+                "get": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}},
+            },
+            "/v1/buckets/{id}/members/{userId}": {
+                "post": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}},
+                "delete": {"security": [{"bearer": []}], "responses": {"200": {"description": "ok"}}},
+            },
+            "/v1/buckets/entries": {
+                "post": {
+                    "security": [],
+                    "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}}}}}},
+                    "responses": {"201": {"description": "ok"}},
+                }
+            },
+            # Intentionally empty security [] on embedded child routes
+            "/v1/buckets/entries/{id}": {
+                "get": {"security": [], "responses": {"200": {"description": "ok"}}},
+                "patch": {
+                    "security": [],
+                    "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"title": {"type": "string"}}}}}},
+                    "responses": {"200": {"description": "ok"}},
+                },
+                "delete": {"security": [], "responses": {"204": {"description": "ok"}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    buckets: dict[str, dict[str, Any]] = {
+        "b1": {"id": "b1", "owner": "ua", "entries": [{"id": "e1", "title": "Secret Entry"}]},
+    }
+    entries: dict[str, dict[str, Any]] = {"e1": {"id": "e1", "title": "Secret Entry"}}
+    seq = 10
+    tok_map = {"tok-a": ("ua", "owner"), "tok-v": ("uv", "viewer"), "tok-b": ("ub", "owner")}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        tok = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        uid, role = tok_map.get(tok, (None, None))
+        path = req.url.path.rstrip("/")
+        if path == "/v1/me":
+            return httpx.Response(200, json={"id": uid, "role": role}) if uid else httpx.Response(401)
+        if path == "/v1/buckets":
+            if not uid:
+                return httpx.Response(401, json={"error": "unauth"})
+            return httpx.Response(200, json=[buckets["b1"]]) if uid in ("ua", "uv") else httpx.Response(200, json=[])
+        if path == "/v1/buckets/b1":
+            if uid in ("ua", "uv"):
+                return httpx.Response(200, json=buckets["b1"])
+            return httpx.Response(403, json={"error": "denied"})
+        if path.startswith("/v1/buckets/b1/members/"):
+            target_u = path.split("/")[-1]
+            # 1st candidate returns 400 (already member), 2nd candidate succeeds (tests fallback!)
+            if target_u == "uv":
+                return httpx.Response(400, json={"error": "already member"})
+            return httpx.Response(200, json={"ok": True})
+        if path == "/v1/buckets/entries" and req.method == "POST":
+            if role == "viewer":
+                return httpx.Response(403)
+            seq += 1
+            eid = f"e{seq}"
+            body = json.loads(req.content.decode("utf-8"))
+            entries[eid] = {"id": eid, "title": body.get("title", "x")}
+            return httpx.Response(201, json=entries[eid])
+        if path.startswith("/v1/buckets/entries/"):
+            eid = path.split("/")[-1]
+            e = entries.get(eid)
+            if e is None:
+                return httpx.Response(404)
+            if req.method == "GET":
+                # Bug: anonymous AND outsider can read!
+                return httpx.Response(200, json=e)
+            if req.method == "PATCH":
+                # Same-org viewer is refused 403, but cross-org bob succeeds!
+                if role == "viewer":
+                    return httpx.Response(403, json={"error": "viewer forbidden"})
+                body = json.loads(req.content.decode("utf-8"))
+                e.update(body)
+                return httpx.Response(200, json=e)
+            if req.method == "DELETE":
+                if role == "viewer":
+                    return httpx.Response(403, json={"error": "viewer forbidden"})
+                del entries[eid]
+                return httpx.Response(204)
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://test.local", openapi=spec_path, disposable=True),
+        actors=[
+            Actor(name="anonymous", role="ANONYMOUS", anonymous=True),
+            Actor(name="owner_a", role="OWNER", tenant="org_a", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor(name="viewer", role="VIEWER", tenant="org_a", auth=AuthConfig(type="bearer", static_value="tok-v")),
+            Actor(name="owner_b", role="OWNER", tenant="org_b", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ],
+        budget=BudgetConfig(max_requests=600, timeout_seconds=30),
+        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        output_dir=tmp_path / "out",
+    )
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    violated = {(f.operation, f.tester) for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert ("GET /v1/buckets/entries/{id}", "anonymous") in violated
+    assert ("PATCH /v1/buckets/entries/{id}", "owner_b") in violated
+    assert ("DELETE /v1/buckets/entries/{id}", "owner_b") in violated
+    assert ("POST /v1/buckets/{id}/members/{userId}", "owner_b") in violated
+    assert ("DELETE /v1/buckets/{id}/members/{userId}", "owner_b") in violated
+
 
 
 

@@ -103,9 +103,7 @@ def _effective_requires_auth(doc: dict[str, Any], op_raw: dict[str, Any]) -> boo
         return None
     if len(sec) == 0:
         return False
-    if any(isinstance(entry, dict) and len(entry) == 0 for entry in sec):
-        return False
-    return True
+    return not any(isinstance(entry, dict) and len(entry) == 0 for entry in sec)
 
 
 def _extract_request_body(doc: dict[str, Any], container: dict[str, Any] | None) -> tuple[dict[str, Any] | None, str]:
@@ -259,10 +257,12 @@ class OpenAPISpec:
             if not isinstance(rp, dict) or rp.get("in") != "path":
                 continue
             pname = str(rp.get("name", "")).strip()
-            schema = rp.get("schema") if isinstance(rp.get("schema"), dict) else {}
+            raw_schema = rp.get("schema")
+            schema: dict[str, Any] = raw_schema if isinstance(raw_schema, dict) else {}
             vals: list[str] = []
-            if isinstance(schema.get("enum"), list):
-                vals.extend(str(v).strip() for v in schema["enum"] if v is not None and str(v).strip())
+            enum_list = schema.get("enum")
+            if isinstance(enum_list, list):
+                vals.extend(str(v).strip() for v in enum_list if v is not None and str(v).strip())
             for ex_key in ("example", "default"):
                 ex = rp.get(ex_key) if ex_key in rp else schema.get(ex_key)
                 if isinstance(ex, (str, int)) and not isinstance(ex, bool) and str(ex).strip():
@@ -297,10 +297,7 @@ def load_openapi(source: str | Path | dict[str, Any]) -> OpenAPISpec:
     if not path.is_file():
         raise FileNotFoundError(f"OpenAPI spec file not found: {path}")
     text = path.read_text(encoding="utf-8")
-    if path.suffix.lower() == ".json":
-        doc = json.loads(text)
-    else:
-        doc = yaml.safe_load(text)
+    doc = json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
     if not isinstance(doc, dict):
         raise ValueError(f"OpenAPI spec must decode to a JSON/YAML object: {path}")
     return OpenAPISpec(doc)
@@ -434,11 +431,11 @@ def generate_multipart(
                 continue
             fmt = str(prop_schema.get("format", "")).lower()
             if fmt in ("binary", "byte") or prop_name.lower() in ("file", "upload", "blob", "attachment"):
-                files[prop_name] = (f"{seed}.txt", f"falsifyrest-upload-{seed}".encode("utf-8"), "text/plain")
+                files[prop_name] = (f"{seed}.txt", f"falsifyrest-upload-{seed}".encode(), "text/plain")
             else:
                 val = generate_payload(prop_schema, seed=f"{seed}_{prop_name}")
                 if val is not None and not isinstance(val, (dict, list)):
                     data[prop_name] = str(val)
     if not files:
-        files["file"] = (f"{seed}.txt", f"falsifyrest-upload-{seed}".encode("utf-8"), "text/plain")
+        files["file"] = (f"{seed}.txt", f"falsifyrest-upload-{seed}".encode(), "text/plain")
     return data, files

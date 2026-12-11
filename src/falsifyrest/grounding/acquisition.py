@@ -10,7 +10,13 @@ from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import ID_FIELD_NAMES, NamePriors
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
-from falsifyrest.substrate.models import Operation, Probe, Resource
+from falsifyrest.substrate.models import (
+    OBJECT_WRAPPER_KEYS,
+    Operation,
+    Probe,
+    Resource,
+    extract_collection_list,
+)
 from falsifyrest.substrate.openapi import OpenAPISpec, generate_multipart, generate_payload
 
 _DIRECT_USER_PARAM_WORDS: tuple[str, ...] = ("creator", "owner", "user", "author")
@@ -18,22 +24,10 @@ _DIRECT_USER_PARAM_WORDS: tuple[str, ...] = ("creator", "owner", "user", "author
 
 def extract_items(body_json: Any) -> list[dict[str, Any]]:
     """Extract a list of item objects from bare JSON arrays or wrapped collection envelopes."""
-    if isinstance(body_json, list):
-        return [item for item in body_json if isinstance(item, dict)]
-    if isinstance(body_json, dict):
-        for key in ("items", "data", "results", "records", "entries", "rows"):
-            val = body_json.get(key)
-            if isinstance(val, list):
-                return [item for item in val if isinstance(item, dict)]
-        # Fallback: single list-of-dicts value anywhere at top level
-        list_vals = [
-            v
-            for v in body_json.values()
-            if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)
-        ]
-        if len(list_vals) == 1:
-            return list(list_vals[0])
-    return []
+    items = extract_collection_list(body_json)
+    if items is None:
+        return []
+    return [item for item in items if isinstance(item, dict)]
 
 
 def extract_resource_id(item: Any) -> str | None:
@@ -44,8 +38,7 @@ def extract_resource_id(item: Any) -> str | None:
         val = item.get(key)
         if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip():
             return str(val).strip()
-    # Check one wrapper layer (e.g. {"data": {"id": ...}}, {"payload": {"id": ...}})
-    for wrap_key in ("data", "payload", "item", "result", "record"):
+    for wrap_key in OBJECT_WRAPPER_KEYS:
         nested = item.get(wrap_key)
         if isinstance(nested, dict):
             found = extract_resource_id(nested)
@@ -483,15 +476,15 @@ def harvest_query_scoped_collections(
                         continue
 
                     for item in items:
-                        rid = extract_resource_id(item)
-                        if not rid:
+                        rid_opt = extract_resource_id(item)
+                        if not rid_opt:
                             continue
-                        seed_pool.record_container_id(col_op.path, actor.name, rid)
+                        seed_pool.record_container_id(col_op.path, actor.name, rid_opt)
                         if item_op is None:
                             continue
-                        item_path = _fill_path(item_op.path, {item_op.path_params[-1]: rid})
+                        item_path = _fill_path(item_op.path, {item_op.path_params[-1]: rid_opt})
                         res = Resource(
-                            resource_id=rid,
+                            resource_id=rid_opt,
                             owner=actor.name,
                             operation_path=item_op.path,
                             item_path=item_path,
@@ -499,7 +492,7 @@ def harvest_query_scoped_collections(
                             tenant=actor.tenant,
                             body=item,
                         )
-                        seen_by.setdefault((item_op.path, rid), []).append((actor.name, res))
+                        seen_by.setdefault((item_op.path, rid_opt), []).append((actor.name, res))
                     if items:
                         break
             if matched_any:

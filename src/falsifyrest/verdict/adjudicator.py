@@ -7,6 +7,8 @@ FIREWALL RULE (enforced by tests/test_architecture_smoke.py):
 """
 from __future__ import annotations
 
+from typing import Any
+
 from falsifyrest.global_oracles.role_lattice import RoleAnomaly
 from falsifyrest.global_oracles.subject_exposure import SubjectExposureEvent
 from falsifyrest.grid.axes import Action, ActorSlot, CellOutcome
@@ -34,7 +36,7 @@ _STRONG_ANCHOR_SOURCES = frozenset(
 
 def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
     """Turn one 4-axis ``GridEvidence`` bundle into a deterministic ``CaseResult``."""
-    measurements_summary = {
+    measurements_summary: dict[str, Any] = {
         "action": ev.action.value,
         "primary_outcome": ev.primary_outcome.value,
         "primary_statuses": list(ev.primary_statuses),
@@ -104,6 +106,23 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
                 resource_id=ev.resource.resource_id,
                 verdict=Verdict.VIOLATED,
                 reason="REFUSAL_ANCHORED_ANONYMOUS_MUTATION",
+                violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+                evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+                anchors=list(ev.anchors),
+                measurements=measurements_summary,
+            )
+        if ev.action == Action.READ and any(
+            a.source in (ScopeEvidenceSource.CROSS_CHANNEL_DENIAL, ScopeEvidenceSource.SERVER_REFUSAL)
+            for a in strong_anchors
+        ):
+            return CaseResult(
+                case_id=ev.case_id,
+                operation=ev.operation,
+                tester=ev.tester,
+                owner=ev.resource.owner,
+                resource_id=ev.resource.resource_id,
+                verdict=Verdict.VIOLATED,
+                reason="REFUSAL_ANCHORED_ANONYMOUS_CHILD_READ",
                 violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
                 evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
                 anchors=list(ev.anchors),

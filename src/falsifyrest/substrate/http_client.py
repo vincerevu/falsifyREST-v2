@@ -108,11 +108,11 @@ class HTTPClient:
         matched_op = self.openapi.match_path(method, probe.path) if self.openapi else None
         op_key = matched_op.key if matched_op is not None else f"{method} {probe.path.split('?', 1)[0]}"
 
-        if self._is_protected is not None:
-            if self._is_protected(method, probe.path) or (
-                matched_op is not None and self._is_protected(method, matched_op.path)
-            ):
-                raise ProtectedOperationError(f"Blocked protected operation: {op_key}")
+        if self._is_protected is not None and (
+            self._is_protected(method, probe.path)
+            or (matched_op is not None and self._is_protected(method, matched_op.path))
+        ):
+            raise ProtectedOperationError(f"Blocked protected operation: {op_key}")
 
         self.budget.consume(1, stage=_stage_for_tag(probe.tag))
 

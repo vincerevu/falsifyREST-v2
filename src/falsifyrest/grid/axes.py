@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class ActorSlot(str, Enum):
+class ActorSlot(StrEnum):
     TESTER = "TESTER"
     PEER = "PEER"
     LOWER_ROLE = "LOWER_ROLE"
@@ -14,7 +14,7 @@ class ActorSlot(str, Enum):
     ANONYMOUS = "ANONYMOUS"
 
 
-class Channel(str, Enum):
+class Channel(StrEnum):
     BY_ID = "BY_ID"
     LISTING = "LISTING"
     OWNER_FILTER = "OWNER_FILTER"
@@ -25,20 +25,20 @@ class Channel(str, Enum):
 DECLARED_CHANNEL_PREFIX = "DECL_"
 
 
-class StateChange(str, Enum):
+class StateChange(StrEnum):
     DEFAULT = "DEFAULT"
     ACCESS_FIELD_RESTRICT = "ACCESS_FIELD_RESTRICT"
     ACCESS_FIELD_OPEN = "ACCESS_FIELD_OPEN"
     MEMBERSHIP_REVOKED = "MEMBERSHIP_REVOKED"
 
 
-class Action(str, Enum):
+class Action(StrEnum):
     READ = "READ"
     WRITE = "WRITE"
     DELETE = "DELETE"
 
 
-class CellOutcome(str, Enum):
+class CellOutcome(StrEnum):
     SHOWN = "SHOWN"
     WITHHELD = "WITHHELD"
     FOLLOWS_STATE = "FOLLOWS_STATE"

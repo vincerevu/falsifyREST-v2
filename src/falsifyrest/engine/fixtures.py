@@ -10,7 +10,14 @@ from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.acquisition import extract_resource_id, find_item_operation
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
-from falsifyrest.substrate.models import Observation, Operation, Probe, Resource
+from falsifyrest.substrate.models import (
+    Observation,
+    Operation,
+    Probe,
+    Resource,
+    is_soft_error_obs,
+    unwrap_object,
+)
 from falsifyrest.substrate.openapi import OpenAPISpec, generate_multipart, generate_payload
 
 _STRIP_CLONE_KEYS = frozenset(
@@ -33,13 +40,6 @@ def _coerce_fk_value(raw_id: str, prop_schema: dict[str, Any] | None) -> Any:
     return str(raw_id)
 
 
-def _is_soft_error(obs: Observation | None) -> bool:
-    """Return True if a 2xx JSON response explicitly signals an application-level error envelope."""
-    if obs is None or not obs.is_2xx or not isinstance(obs.body_json, dict):
-        return False
-    return str(obs.body_json.get("status", "")).lower() == "error" or obs.body_json.get("success") is False
-
-
 _UNIQUE_LIKE_KEYS: frozenset[str] = frozenset(
     {"slug", "email", "username", "serial", "asset_tag", "tag", "code", "key"}
 )
@@ -52,9 +52,7 @@ def _is_fk_field(field_name: str, prop_schema: dict[str, Any] | None, known_stem
     if low.endswith(("_id", "_uuid")) or (len(field_name) > 2 and field_name.endswith(("Id", "Uuid"))):
         return True
     schema_type = str((prop_schema or {}).get("type", "")).lower()
-    if schema_type in ("integer", "number") and normalize_stem(field_name) in known_stems:
-        return True
-    return False
+    return schema_type in ("integer", "number") and normalize_stem(field_name) in known_stems
 
 
 @dataclass
@@ -71,7 +69,7 @@ def _clone_seed_body_for_create(
     overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a sanitized payload from an observed valid resource body (strips read-only IDs)."""
-    source = seed_body.get("data") if isinstance(seed_body.get("data"), dict) else seed_body
+    source = unwrap_object(seed_body) or {}
     cloned: dict[str, Any] = {}
     for k, v in source.items():
         if k.lower() in _STRIP_CLONE_KEYS or v is None:
@@ -166,10 +164,7 @@ class FixtureManager:
                         break
             elif _is_fk_field(key, prop_schema, known_stems):
                 ids = self.seed_pool.ids_for_stem(key, actor=owner) or self.seed_pool.ids_for_stem(key)
-                if ids:
-                    chosen_id = ids[0]
-                else:
-                    chosen_id = self.seed_pool.nested_field_id(col_for_lookup, key)
+                chosen_id = ids[0] if ids else self.seed_pool.nested_field_id(col_for_lookup, key)
             if chosen_id is not None:
                 filled[key] = _coerce_fk_value(chosen_id, prop_schema)
                 continue
@@ -241,7 +236,7 @@ class FixtureManager:
                 )
             )
             # Validation-aware fallback 1: retry once using sanitized clone of observed seed + FK resolution.
-            if (obs.status_code in (400, 422) or _is_soft_error(obs)) and self.client.budget.can_afford(1):
+            if (obs.status_code in (400, 422) or is_soft_error_obs(obs)) and self.client.budget.can_afford(1):
                 template = self._seed_templates.get(col_lookup.rstrip("/"))
                 if template:
                     cloned = _clone_seed_body_for_create(template, overrides=overrides)
@@ -266,7 +261,7 @@ class FixtureManager:
                             )
                         )
             # Validation-aware fallback 2: retry once using spec-validated sample payload + FK resolution.
-            if (obs.status_code in (400, 422) or _is_soft_error(obs)) and self.client.budget.can_afford(1):
+            if (obs.status_code in (400, 422) or is_soft_error_obs(obs)) and self.client.budget.can_afford(1):
                 sample = self._sample_payloads.get(post_op.key)
                 if sample:
                     sample_body = dict(sample)
@@ -347,7 +342,7 @@ class FixtureManager:
         if (
             create_obs is None
             or not create_obs.is_2xx
-            or _is_soft_error(create_obs)
+            or is_soft_error_obs(create_obs)
             or not isinstance(create_obs.body_json, dict)
         ):
             return None
@@ -390,7 +385,7 @@ class FixtureManager:
             overrides=None,
             tag="function_probe_post",
         )
-        if obs is not None and obs.is_2xx and not _is_soft_error(obs) and isinstance(obs.body_json, dict):
+        if obs is not None and obs.is_2xx and not is_soft_error_obs(obs) and isinstance(obs.body_json, dict):
             rid = extract_resource_id(obs.body_json)
             if rid:
                 del_path = f"{post_op.path.rstrip('/')}/{rid}"

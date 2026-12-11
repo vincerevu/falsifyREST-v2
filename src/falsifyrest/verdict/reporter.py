@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -122,7 +122,7 @@ def _normalize_state_reset(raw: Any) -> dict[str, Any]:
 def _enrich_provenance_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
     """Fill benchmark provenance defaults while preserving all caller-supplied legacy keys."""
     meta: dict[str, Any] = {
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "timestamp_utc": datetime.now(UTC).isoformat(),
         **(metadata or {}),
     }
     meta["openapi_sha256"] = _resolve_openapi_sha256(meta)

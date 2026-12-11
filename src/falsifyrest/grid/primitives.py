@@ -20,8 +20,22 @@ from falsifyrest.grid.axes import (
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.priors.naming import HIGH_PRIVILEGE_ROLE_WORDS, LOW_PRIVILEGE_ROLE_WORDS, NamePriors
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
-from falsifyrest.substrate.models import Actor, Anchor, Operation, Probe, Resource, ScopeEvidenceSource
+from falsifyrest.substrate.models import (
+    PRIMARY_ID_KEYS,
+    Actor,
+    Anchor,
+    Operation,
+    Probe,
+    Resource,
+    ScopeEvidenceSource,
+    extract_collection_list,
+    unwrap_object,
+)
 from falsifyrest.substrate.openapi import OpenAPISpec, generate_payload
+
+_PREFERRED_EDIT_TEXT_FIELDS: frozenset[str] = frozenset(
+    {"title", "name", "notes", "description", "content", "label", "summary", "comment", "text", "body"}
+)
 
 
 @dataclass(frozen=True)
@@ -41,15 +55,9 @@ class CellMeasurement:
     matched_item_string_keys: frozenset[str] = frozenset()
 
 
-_PRIMARY_ID_KEYS: tuple[str, ...] = ("id", "uuid", "_id", "key", "slug")
-_COLLECTION_ENVELOPE_KEYS: tuple[str, ...] = ("items", "data", "results", "records", "entries", "rows")
-
-
 def _extract_object_keys(body_json: Any) -> frozenset[str]:
-    if not isinstance(body_json, dict):
-        return frozenset()
-    source = body_json.get("data") if isinstance(body_json.get("data"), dict) else body_json
-    return frozenset(str(k).lower() for k in source.keys())
+    source = unwrap_object(body_json)
+    return frozenset(str(k).lower() for k in source) if source is not None else frozenset()
 
 
 def _extract_matched_listing_item(observations: tuple[Any, ...], resource_id: str) -> tuple[frozenset[str], frozenset[str]]:
@@ -57,28 +65,16 @@ def _extract_matched_listing_item(observations: tuple[Any, ...], resource_id: st
     for obs in observations:
         if not obs.is_2xx or not obs.is_json or obs.is_html:
             continue
-        body = obs.body_json
-        items: list[Any] | None = None
-        if isinstance(body, list):
-            items = body
-        elif isinstance(body, dict):
-            for key in _COLLECTION_ENVELOPE_KEYS:
-                if isinstance(body.get(key), list):
-                    items = body[key]
-                    break
-            if items is None:
-                list_vals = [v for v in body.values() if isinstance(v, list)]
-                if len(list_vals) == 1:
-                    items = list_vals[0]
+        items = extract_collection_list(obs.body_json)
         if not items:
             continue
         for item in items:
             if not isinstance(item, dict):
                 continue
-            for pk in _PRIMARY_ID_KEYS:
+            for pk in PRIMARY_ID_KEYS:
                 val = item.get(pk)
                 if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip() == resource_id:
-                    all_keys = frozenset(str(k).lower() for k in item.keys())
+                    all_keys = frozenset(str(k).lower() for k in item)
                     str_keys = frozenset(
                         str(k).lower() for k, v in item.items() if isinstance(v, str) and v.strip()
                     )
@@ -247,6 +243,7 @@ class CellExecutor:
         actor_name: str,
         assoc_op: Operation,
         assoc_path: str,
+        fallback_paths: tuple[str, ...] = (),
     ) -> CellMeasurement:
         """Execute a controlled 2-param association POST/DELETE experiment on ``assoc_path``."""
         act = Action.DELETE if assoc_op.method.upper() == "DELETE" else Action.WRITE
@@ -260,6 +257,7 @@ class CellExecutor:
             tester=actor_name,
             method=assoc_op.method,
             assoc_path=assoc_path,
+            fallback_paths=fallback_paths,
             body=body if isinstance(body, dict) else None,
             repetitions=2,
             disposable=self.disposable,
@@ -308,13 +306,16 @@ class CellExecutor:
         if cell.channel == Channel.BY_ID.value:
             path = resource.item_path
         elif cell.channel == Channel.LISTING.value:
-            if resource.collection_path and self.openapi.match_path("GET", resource.collection_path) is not None:
+            if resource.collection_path and self.openapi.get("GET", resource.collection_path) is not None:
                 path = resource.collection_path
                 is_listing_channel = True
             elif resource.parent_path:
                 parent_col = "/" + "/".join(resource.parent_path.strip("/").split("/")[:-1])
-                if parent_col != "/" and self.openapi.match_path("GET", parent_col) is not None:
+                if parent_col != "/" and self.openapi.get("GET", parent_col) is not None:
                     path = parent_col
+                    is_listing_channel = True
+                else:
+                    path = resource.parent_path
                     is_listing_channel = True
             elif resource.collection_path:
                 path = resource.collection_path
@@ -446,6 +447,7 @@ class CellExecutor:
         if not resource.collection_path or not self.disposable:
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="WRITE_UNAVAILABLE")
 
+        method: str | None
         if method_override and changes_override:
             method, changes = method_override, changes_override
         else:
@@ -712,7 +714,11 @@ class CellExecutor:
             if not isinstance(props, dict):
                 continue
             candidates: list[dict[str, Any]] = []
-            for prop_name, prop_schema in props.items():
+            ordered_props = sorted(
+                props.items(),
+                key=lambda kv: (0 if kv[0].lower() in _PREFERRED_EDIT_TEXT_FIELDS else 1),
+            )
+            for prop_name, prop_schema in ordered_props:
                 if len(candidates) >= max_fields:
                     break
                 if not isinstance(prop_schema, dict) or prop_schema.get("readOnly"):

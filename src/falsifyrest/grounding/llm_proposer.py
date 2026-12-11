@@ -240,7 +240,7 @@ class LLMProposer:
         if self.config.cache_dir is None:
             return None
         digest = hashlib.sha256(
-            f"{self.config.provider}:{self.config.model}:{prompt_key}".encode("utf-8")
+            f"{self.config.provider}:{self.config.model}:{prompt_key}".encode()
         ).hexdigest()[:24]
         return self.config.cache_dir / f"{digest}.json"
 
@@ -383,7 +383,8 @@ class LLMProposer:
                 if _NON_CHANNEL_PATH_RE.search(path_tpl):
                     continue
                 norm_tpl = path_tpl.rstrip("/") or "/"
-                query = item.get("query") if isinstance(item.get("query"), dict) else {}
+                raw_query = item.get("query")
+                query: dict[str, Any] = dict(raw_query) if isinstance(raw_query, dict) else {}
                 # Skip plain collection roots with no extra query (already covered by Channel.LISTING)
                 if norm_tpl in collection_roots_with_item and not query:
                     continue
@@ -491,6 +492,7 @@ class LLMProposer:
                 continue
             raw_name = str(item.get("name", f"DECL_LLM_{idx}")).strip()
             name = raw_name if raw_name.startswith(DECLARED_CHANNEL_PREFIX) else f"{DECLARED_CHANNEL_PREFIX}{raw_name}"
-            query = item.get("query") if isinstance(item.get("query"), dict) else {}
+            raw_query = item.get("query")
+            query: dict[str, Any] = dict(raw_query) if isinstance(raw_query, dict) else {}
             validated.append(DeclaredChannel(name=name, path_template=path_tpl, query=query))
         return validated

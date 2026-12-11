@@ -92,11 +92,10 @@ class Deadline:
         return min(default, max(0.1, rem))
 
     def summary(self) -> dict[str, float | bool | None]:
+        rem = self.remaining_seconds()
         return {
             "timeout_seconds": self.timeout_seconds,
             "elapsed_seconds": round(self.elapsed_seconds(), 3),
-            "remaining_seconds": (
-                round(self.remaining_seconds(), 3) if self.timeout_seconds is not None else None
-            ),
+            "remaining_seconds": round(rem, 3) if rem is not None else None,
             "expired": self.expired,
         }

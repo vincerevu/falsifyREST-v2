@@ -6,7 +6,14 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from falsifyrest.substrate.models import Observation, Resource
+from falsifyrest.substrate.models import (
+    PRIMARY_ID_KEYS,
+    Observation,
+    Resource,
+    extract_collection_list,
+    is_soft_error_obs,
+    unwrap_object,
+)
 
 _IGNORED_LEAK_KEYS = frozenset(
     {"id", "visibility", "status", "rowstatus", "type", "role", "tenant", "state", "scope", "kind"}
@@ -34,33 +41,14 @@ def canonical_fingerprint(value: Any) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
-_PRIMARY_ID_KEYS: tuple[str, ...] = ("id", "uuid", "_id", "key", "slug")
-_COLLECTION_ENVELOPE_KEYS: tuple[str, ...] = ("items", "data", "results", "records", "entries", "rows")
-
-
-def _extract_collection_list(body_json: Any) -> list[Any] | None:
-    """Return the item list if ``body_json`` is a bare JSON array or wrapped collection envelope, else None."""
-    if isinstance(body_json, list):
-        return body_json
-    if isinstance(body_json, dict):
-        for key in _COLLECTION_ENVELOPE_KEYS:
-            val = body_json.get(key)
-            if isinstance(val, list):
-                return val
-        list_vals = [v for v in body_json.values() if isinstance(v, list)]
-        if len(list_vals) == 1:
-            return list_vals[0]
-    return None
-
-
 def collection_contains_item_id(body_json: Any, resource_id: str) -> bool | None:
     """Return True/False if ``resource_id`` is a primary item ID in collection ``body_json``, or None if not a list."""
-    items = _extract_collection_list(body_json)
+    items = extract_collection_list(body_json)
     if items is None or not resource_id:
         return None
     for item in items:
         if isinstance(item, dict):
-            for key in _PRIMARY_ID_KEYS:
+            for key in PRIMARY_ID_KEYS:
                 val = item.get(key)
                 if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip() == resource_id:
                     return True
@@ -84,14 +72,11 @@ def _is_empty_payload(obs: Observation) -> bool:
     if obs.body_json is not None:
         if obs.body_json in ({}, [], ""):
             return True
-        if isinstance(obs.body_json, dict) and set(obs.body_json.keys()) == {"data"} and obs.body_json["data"] in (
-            None,
-            {},
-            [],
-            "",
-        ):
-            return True
-        return False
+        return (
+            isinstance(obs.body_json, dict)
+            and set(obs.body_json) == {"data"}
+            and obs.body_json["data"] in (None, {}, [], "")
+        )
     return not obs.body_text.strip()
 
 
@@ -158,9 +143,9 @@ def _changed_fields(before_json: Any, after_json: Any, expected_changes: dict[st
     if expected_changes:
         for k in expected_changes:
             tags.append(f"field:{k}")
-    if isinstance(before_json, dict) and isinstance(after_json, dict):
-        b_map = before_json.get("data") if isinstance(before_json.get("data"), dict) else before_json
-        a_map = after_json.get("data") if isinstance(after_json.get("data"), dict) else after_json
+    b_map = unwrap_object(before_json)
+    a_map = unwrap_object(after_json)
+    if b_map is not None and a_map is not None:
         for k, a_val in a_map.items():
             if k in b_map and b_map[k] != a_val:
                 tag = f"field:{k}"
@@ -217,6 +202,8 @@ class EffectObserver:
             return EffectResult(False, "WRITE", detail=f"TRANSPORT_ERROR:{write_obs.error}")
         if not write_obs.is_2xx:
             return EffectResult(False, "WRITE", detail=f"WRITE_NON_2XX:{write_obs.status_code}")
+        if is_soft_error_obs(write_obs):
+            return EffectResult(False, "WRITE", detail="WRITE_SOFT_ERROR_2XX")
         if not before_obs.is_2xx or before_obs.is_html or not after_obs.is_2xx or after_obs.is_html:
             return EffectResult(False, "WRITE", detail="READBACK_INVALID")
 

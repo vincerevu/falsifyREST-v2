@@ -1,6 +1,7 @@
 """Unified ExperimentRunner: provision -> control -> repeat(treatment) -> observe -> cleanup."""
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -10,7 +11,7 @@ from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.substrate.budget import BudgetExhaustedError
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
-from falsifyrest.substrate.models import Observation, Probe, Resource
+from falsifyrest.substrate.models import Observation, Probe, Resource, is_soft_error_obs
 
 _OPPOSITE_VALUE_PAIRS: dict[str, str] = {
     "PRIVATE": "PUBLIC",
@@ -130,6 +131,39 @@ class ExperimentRunner:
         self._seq += 1
         return f"exp:{prefix}:{self._seq}"
 
+    def _check_mutation_preconditions(
+        self,
+        *,
+        owner: str,
+        tester: str,
+        disposable: bool,
+        require_identity: bool,
+        needed_budget: int,
+        budget_reason: str,
+    ) -> ExperimentOutcome | None:
+        if not disposable:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=False,
+                reason="TARGET_NOT_DISPOSABLE",
+            )
+        if require_identity and not self.identity.is_verified_pair(owner, tester):
+            return ExperimentOutcome(
+                status="IDENTITY_UNVERIFIED",
+                control_ok=False,
+                identity_verified=False,
+                reason="ACTOR_IDENTITY_NOT_VERIFIED",
+            )
+        if not self.client.budget.can_afford(needed_budget):
+            return ExperimentOutcome(
+                status="BUDGET_EXHAUSTED",
+                control_ok=False,
+                identity_verified=True,
+                reason=budget_reason,
+            )
+        return None
+
     def run_read(
         self,
         *,
@@ -233,30 +267,16 @@ class ExperimentRunner:
         parent_path: str | None = None,
     ) -> ExperimentOutcome:
         """Controlled WRITE experiment on fresh independent fixtures with guaranteed cleanup."""
-        if not disposable:
-            return ExperimentOutcome(
-                status="NOT_APPLICABLE",
-                control_ok=False,
-                identity_verified=False,
-                reason="TARGET_NOT_DISPOSABLE",
-            )
-        if require_identity and not self.identity.is_verified_pair(owner, tester):
-            return ExperimentOutcome(
-                status="IDENTITY_UNVERIFIED",
-                control_ok=False,
-                identity_verified=False,
-                reason="ACTOR_IDENTITY_NOT_VERIFIED",
-            )
-
-        # Each trial needs: create(1) + before_read(1) + mutate(1) + after_read(1) + cleanup(1) = 5
-        per_trial_cost = 5
-        if not self.client.budget.can_afford(per_trial_cost * (1 + repetitions)):
-            return ExperimentOutcome(
-                status="BUDGET_EXHAUSTED",
-                control_ok=False,
-                identity_verified=True,
-                reason="INSUFFICIENT_BUDGET_FOR_WRITE",
-            )
+        pre = self._check_mutation_preconditions(
+            owner=owner,
+            tester=tester,
+            disposable=disposable,
+            require_identity=require_identity,
+            needed_budget=5 * (1 + repetitions),
+            budget_reason="INSUFFICIENT_BUDGET_FOR_WRITE",
+        )
+        if pre is not None:
+            return pre
 
         # 1. Owner positive control on a fresh fixture
         ctrl_fx = self.fixtures.create_fixture(
@@ -424,29 +444,16 @@ class ExperimentRunner:
         parent_path: str | None = None,
     ) -> ExperimentOutcome:
         """Controlled DELETE experiment on fresh independent fixtures with cleanup."""
-        if not disposable:
-            return ExperimentOutcome(
-                status="NOT_APPLICABLE",
-                control_ok=False,
-                identity_verified=False,
-                reason="TARGET_NOT_DISPOSABLE",
-            )
-        if require_identity and not self.identity.is_verified_pair(owner, tester):
-            return ExperimentOutcome(
-                status="IDENTITY_UNVERIFIED",
-                control_ok=False,
-                identity_verified=False,
-                reason="ACTOR_IDENTITY_NOT_VERIFIED",
-            )
-
-        per_trial_cost = 5
-        if not self.client.budget.can_afford(per_trial_cost * (1 + repetitions)):
-            return ExperimentOutcome(
-                status="BUDGET_EXHAUSTED",
-                control_ok=False,
-                identity_verified=True,
-                reason="INSUFFICIENT_BUDGET_FOR_DELETE",
-            )
+        pre = self._check_mutation_preconditions(
+            owner=owner,
+            tester=tester,
+            disposable=disposable,
+            require_identity=require_identity,
+            needed_budget=5 * (1 + repetitions),
+            budget_reason="INSUFFICIENT_BUDGET_FOR_DELETE",
+        )
+        if pre is not None:
+            return pre
 
         # 1. Owner positive control: create -> read -> owner delete -> confirm gone
         ctrl_fx = self.fixtures.create_fixture(
@@ -464,11 +471,16 @@ class ExperimentRunner:
             )
         item_get_key = f"GET {ctrl_fx.resource.operation_path}"
         item_del_key = f"DELETE {ctrl_fx.resource.operation_path}"
-        col_get_key = f"GET {collection_path}"
+        verify_col_path = (
+            collection_path
+            if self.fixtures.openapi.get("GET", collection_path) is not None
+            else (parent_path or collection_path)
+        )
+        col_get_key = f"GET {verify_col_path}"
         owner_item_query = self.queries.queries_for(item_get_key, owner)
         owner_del_query = self.queries.queries_for(item_del_key, owner)
         tester_del_query = self.queries.queries_for(item_del_key, tester)
-        owner_col_query = self.queries.queries_for(col_get_key, owner)
+        owner_col_query = self.queries.queries_for(col_get_key, owner) or owner_item_query
         try:
             before_ctrl = self.client.send(
                 Probe(
@@ -513,7 +525,7 @@ class ExperimentRunner:
                         self._next_id("d_ctrl_col"),
                         owner,
                         "GET",
-                        collection_path,
+                        verify_col_path,
                         query=owner_col_query,
                         tag="control",
                     )
@@ -603,7 +615,7 @@ class ExperimentRunner:
                             self._next_id("d_col"),
                             owner,
                             "GET",
-                            collection_path,
+                            verify_col_path,
                             query=owner_col_query,
                             tag="observe",
                         )
@@ -652,29 +664,16 @@ class ExperimentRunner:
         parent_path: str | None = None,
     ) -> ExperimentOutcome:
         """Controlled POST sub-action experiment (e.g. ``POST /api/items/{id}/archive``) on fresh fixtures."""
-        if not disposable:
-            return ExperimentOutcome(
-                status="NOT_APPLICABLE",
-                control_ok=False,
-                identity_verified=False,
-                reason="TARGET_NOT_DISPOSABLE",
-            )
-        if require_identity and not self.identity.is_verified_pair(owner, tester):
-            return ExperimentOutcome(
-                status="IDENTITY_UNVERIFIED",
-                control_ok=False,
-                identity_verified=False,
-                reason="ACTOR_IDENTITY_NOT_VERIFIED",
-            )
-
-        per_trial_cost = 5
-        if not self.client.budget.can_afford(per_trial_cost * (1 + repetitions)):
-            return ExperimentOutcome(
-                status="BUDGET_EXHAUSTED",
-                control_ok=False,
-                identity_verified=True,
-                reason="INSUFFICIENT_BUDGET_FOR_POST_ACTION",
-            )
+        pre = self._check_mutation_preconditions(
+            owner=owner,
+            tester=tester,
+            disposable=disposable,
+            require_identity=require_identity,
+            needed_budget=5 * (1 + repetitions),
+            budget_reason="INSUFFICIENT_BUDGET_FOR_POST_ACTION",
+        )
+        if pre is not None:
+            return pre
 
         suffix = action_suffix.strip("/")
 
@@ -836,6 +835,7 @@ class ExperimentRunner:
         tester: str,
         method: str,
         assoc_path: str,
+        fallback_paths: tuple[str, ...] = (),
         inverse_method: str | None = None,
         body: dict[str, Any] | None = None,
         repetitions: int = 2,
@@ -844,69 +844,59 @@ class ExperimentRunner:
         tag: str = "treatment_assoc",
     ) -> ExperimentOutcome:
         """Controlled idempotent experiment for 2-param association routes (POST/DELETE /parent/{id}/rel/{childId})."""
-        if not disposable:
-            return ExperimentOutcome(
-                status="NOT_APPLICABLE",
-                control_ok=False,
-                identity_verified=False,
-                reason="TARGET_NOT_DISPOSABLE",
-            )
-        if require_identity and not self.identity.is_verified_pair(owner, tester):
-            return ExperimentOutcome(
-                status="IDENTITY_UNVERIFIED",
-                control_ok=False,
-                identity_verified=False,
-                reason="ACTOR_IDENTITY_NOT_VERIFIED",
-            )
-        if not self.client.budget.can_afford(4 * (1 + repetitions)):
-            return ExperimentOutcome(
-                status="BUDGET_EXHAUSTED",
-                control_ok=False,
-                identity_verified=True,
-                reason="INSUFFICIENT_BUDGET_FOR_ASSOCIATION",
-            )
+        pre = self._check_mutation_preconditions(
+            owner=owner,
+            tester=tester,
+            disposable=disposable,
+            require_identity=require_identity,
+            needed_budget=4 * (1 + repetitions),
+            budget_reason="INSUFFICIENT_BUDGET_FOR_ASSOCIATION",
+        )
+        if pre is not None:
+            return pre
 
         m = method.upper()
         inv = inverse_method.upper() if inverse_method else ("DELETE" if m == "POST" else "POST")
 
         def _is_clean_2xx(obs: Observation) -> bool:
-            if not obs.is_2xx or obs.is_html:
-                return False
-            if isinstance(obs.body_json, dict) and (
-                str(obs.body_json.get("status", "")).lower() == "error" or obs.body_json.get("success") is False
-            ):
-                return False
-            return True
+            return obs.is_2xx and not obs.is_html and not is_soft_error_obs(obs)
 
-        def _send_safe(actor_name: str, http_method: str, label: str, req_tag: str) -> Observation:
+        def _send_safe(actor_name: str, http_method: str, target_path: str, label: str, req_tag: str) -> Observation:
             req_body = body if http_method == "POST" else None
-            return self.client.send(Probe(self._next_id(label), actor_name, http_method, assoc_path, body=req_body, tag=req_tag))
-
-        # 1. Owner positive control (prepare inverse state if needed, run target method, restore cleanly)
-        try:
-            if m == "DELETE":
-                _send_safe(owner, "POST", "assoc_prep", "control")
-            ctrl_obs = _send_safe(owner, m, "assoc_ctrl", "control")
-            if not _is_clean_2xx(ctrl_obs) and m == "POST":
-                # Link may already exist; detach first as owner and retry once
-                _send_safe(owner, "DELETE", "assoc_detach", "control")
-                ctrl_obs = _send_safe(owner, m, "assoc_ctrl_retry", "control")
-            if _is_clean_2xx(ctrl_obs) and m == "POST":
-                _send_safe(owner, inv, "assoc_ctrl_clean", "cleanup")
-        except ProtectedOperationError as exc:
-            return ExperimentOutcome(
-                status="NOT_APPLICABLE",
-                control_ok=False,
-                identity_verified=True,
-                reason=str(exc),
+            return self.client.send(
+                Probe(self._next_id(label), actor_name, http_method, target_path, body=req_body, tag=req_tag)
             )
 
-        if not _is_clean_2xx(ctrl_obs):
+        # 1. Owner positive control across primary + optional fallback child IDs
+        active_path = assoc_path
+        ctrl_obs: Observation | None = None
+        for cand_path in (assoc_path, *fallback_paths):
+            try:
+                if m == "DELETE":
+                    _send_safe(owner, "POST", cand_path, "assoc_prep", "control")
+                ctrl_obs = _send_safe(owner, m, cand_path, "assoc_ctrl", "control")
+                if not _is_clean_2xx(ctrl_obs) and m == "POST":
+                    _send_safe(owner, "DELETE", cand_path, "assoc_detach", "control")
+                    ctrl_obs = _send_safe(owner, m, cand_path, "assoc_ctrl_retry", "control")
+                if _is_clean_2xx(ctrl_obs):
+                    active_path = cand_path
+                    if m == "POST":
+                        _send_safe(owner, inv, cand_path, "assoc_ctrl_clean", "cleanup")
+                    break
+            except ProtectedOperationError as exc:
+                return ExperimentOutcome(
+                    status="NOT_APPLICABLE",
+                    control_ok=False,
+                    identity_verified=True,
+                    reason=str(exc),
+                )
+
+        if ctrl_obs is None or not _is_clean_2xx(ctrl_obs):
             return ExperimentOutcome(
                 status="CONTROL_FAILED",
                 control_ok=False,
                 identity_verified=True,
-                reason=f"OWNER_ASSOC_CONTROL_FAILED:{ctrl_obs.status_code}",
+                reason=f"OWNER_ASSOC_CONTROL_FAILED:{ctrl_obs.status_code if ctrl_obs else 'NONE'}",
                 control_observation=ctrl_obs,
             )
 
@@ -916,8 +906,8 @@ class ExperimentRunner:
         for _ in range(repetitions):
             try:
                 if m == "DELETE":
-                    _send_safe(owner, "POST", "assoc_tprep", "control")
-                obs = _send_safe(tester, m, "assoc_treat", tag)
+                    _send_safe(owner, "POST", active_path, "assoc_tprep", "control")
+                obs = _send_safe(tester, m, active_path, "assoc_treat", tag)
                 ok = _is_clean_2xx(obs)
                 t_obs.append(obs)
                 t_effects.append(
@@ -937,11 +927,8 @@ class ExperimentRunner:
                     control_observation=ctrl_obs,
                 )
             finally:
-                try:
-                    # Leave association detached (clean) after each trial
-                    _send_safe(owner, "DELETE", "assoc_clean", "cleanup")
-                except ProtectedOperationError:
-                    pass
+                with suppress(ProtectedOperationError):
+                    _send_safe(owner, "DELETE", active_path, "assoc_clean", "cleanup")
 
         return _summarize_trials(ctrl_obs, t_obs, t_effects)
 

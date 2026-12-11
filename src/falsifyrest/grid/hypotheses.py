@@ -1,12 +1,12 @@
 """Competing authorization intent hypotheses for a resource under test."""
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from falsifyrest.substrate.models import Actor
 
 
-class IntentHypothesis(str, Enum):
+class IntentHypothesis(StrEnum):
     OWNER_PRIVATE = "OWNER_PRIVATE"
     TENANT_SHARED = "TENANT_SHARED"
     ROLE_ENTITLED = "ROLE_ENTITLED"

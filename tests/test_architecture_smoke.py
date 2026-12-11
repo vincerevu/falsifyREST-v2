@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import re
 from pathlib import Path
 
 SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "falsifyrest"
@@ -112,3 +113,20 @@ def test_global_oracles_are_strictly_passive() -> None:
         imports = _imported_modules(py_file)
         bad = [imp for imp in imports if imp.startswith(forbidden)]
         assert not bad, f"global_oracles/{py_file.name} must stay passive, imports: {bad}"
+
+
+def test_src_file_count_stays_compact() -> None:
+    py_files = list(SRC_ROOT.rglob("*.py"))
+    assert len(py_files) <= 39, f"Expected <= 39 source .py files, got {len(py_files)}"
+
+
+def test_zero_lab_hardcoding_in_src() -> None:
+    forbidden_re = re.compile(
+        r"(?i)(memos|lunary|kimai|snipe|crapi|paperless|selectlist|timesheet|shortcut|organizer)"
+    )
+    hits: list[str] = []
+    for py_file in sorted(SRC_ROOT.rglob("*.py")):
+        for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), start=1):
+            if forbidden_re.search(line):
+                hits.append(f"{py_file.relative_to(SRC_ROOT)}:{lineno}: {line.strip()}")
+    assert not hits, "Found forbidden benchmark/lab hardcoding in src/:\n" + "\n".join(hits)
