@@ -322,10 +322,19 @@ class FixtureManager:
         parent_id: str | None = None,
         parent_path: str | None = None,
     ) -> ProvisionedFixture | None:
-        """Create one fresh resource as ``owner`` via ``POST <collection_path>`` (or nested parent create)."""
+        """Create one fresh resource as ``owner`` via ``POST <collection_path>`` (or ``/create`` / nested create)."""
         post_op = self.openapi.match_path("POST", collection_path)
         post_target_path = collection_path
-        item_op = find_item_operation(self.openapi, post_op.path if post_op else collection_path)
+        if post_op is None:
+            create_candidate = f"{collection_path.rstrip('/')}/create"
+            create_op = self.openapi.match_path("POST", create_candidate)
+            if create_op is not None:
+                post_op = create_op
+                post_target_path = match_trailing_slash(create_candidate, create_op.path)
+        item_base = post_op.path if post_op else collection_path
+        if item_base.rstrip("/").endswith("/create"):
+            item_base = item_base.rstrip("/")[: -len("/create")] or "/"
+        item_op = find_item_operation(self.openapi, item_base)
         if post_op is None and item_op is not None and parent_path:
             nested = self._find_nested_create_path(collection_path, parent_path)
             if nested is not None:
@@ -356,7 +365,10 @@ class FixtureManager:
         if not rid:
             return None
 
-        item_path = match_trailing_slash(f"{collection_path.rstrip('/')}/{rid}", item_op.path)
+        item_col = collection_path.rstrip("/")
+        if item_col.endswith("/create"):
+            item_col = item_col[: -len("/create")] or "/"
+        item_path = match_trailing_slash(f"{item_col.rstrip('/')}/{rid}", item_op.path)
         owner_actor = self.client.actors.get(owner)
         res = Resource(
             resource_id=rid,
@@ -411,6 +423,37 @@ class FixtureManager:
                             break
         return obs
 
+    def resolve_update_op(
+        self,
+        item_path: str,
+        *,
+        method: str | None = None,
+    ) -> tuple[str, str, Operation] | None:
+        """Resolve an item update operation: ``PATCH <item>``, ``PUT <item>``, or RPC ``POST <item>/update``."""
+        candidates = (method.upper(),) if method else ("PATCH", "PUT", "POST")
+        for m in candidates:
+            if m in ("PATCH", "PUT"):
+                op = self.openapi.match_path(m, item_path)
+                if op is not None:
+                    return m, match_trailing_slash(item_path, op.path), op
+            elif m == "POST":
+                upd_path = f"{item_path.rstrip('/')}/update"
+                op = self.openapi.match_path("POST", upd_path)
+                if op is not None:
+                    return "POST", match_trailing_slash(upd_path, op.path), op
+        return None
+
+    def resolve_delete_op(self, item_path: str) -> tuple[str, Operation] | None:
+        """Resolve an item delete operation: ``DELETE <item>`` or RPC ``DELETE <item>/delete``."""
+        op = self.openapi.match_path("DELETE", item_path)
+        if op is not None:
+            return match_trailing_slash(item_path, op.path), op
+        del_path = f"{item_path.rstrip('/')}/delete"
+        op2 = self.openapi.match_path("DELETE", del_path)
+        if op2 is not None:
+            return match_trailing_slash(del_path, op2.path), op2
+        return None
+
     def mutate_fixture(
         self,
         fixture: ProvisionedFixture,
@@ -420,24 +463,16 @@ class FixtureManager:
         method: str | None = None,
         tag: str = "fixture_state",
     ) -> Observation | None:
-        """Apply ``changes`` to ``fixture`` via PATCH (preferred) or PUT, with 400/422 merged-body retry."""
-        chosen_method = method.upper() if method else None
-        if chosen_method is None:
-            if self.openapi.match_path("PATCH", fixture.resource.item_path) is not None:
-                chosen_method = "PATCH"
-            elif self.openapi.match_path("PUT", fixture.resource.item_path) is not None:
-                chosen_method = "PUT"
-            else:
-                return None
-
-        op = self.openapi.match_path(chosen_method, fixture.resource.item_path)
-        if op is None:
+        """Apply ``changes`` to ``fixture`` via PATCH, PUT, or RPC POST /update, with merged-body retry."""
+        resolved = self.resolve_update_op(fixture.resource.item_path, method=method)
+        if resolved is None:
             return None
+        chosen_method, target_path, op = resolved
         query = self.queries.queries_for(op.key, actor) if self.queries is not None else {}
 
         raw_body = unwrap_object(fixture.resource.body) if isinstance(fixture.resource.body, dict) else None
         base_body = _clone_seed_body_for_create(fixture.resource.body) if isinstance(fixture.resource.body, dict) else {}
-        body = {**base_body, **changes} if chosen_method == "PUT" else dict(changes)
+        body = {**base_body, **changes} if chosen_method in ("PUT", "POST") else dict(changes)
         # Preserve OpenAPI-declared required properties (including array/object fields) so strict PATCH/PUT handlers succeed.
         if isinstance(op.request_schema, dict):
             req_fields = op.request_schema.get("required")
@@ -458,7 +493,7 @@ class FixtureManager:
                     self._next_id("mutate"),
                     actor,
                     chosen_method,
-                    fixture.resource.item_path,
+                    target_path,
                     query=query,
                     body=body,
                     tag=tag,
@@ -478,7 +513,7 @@ class FixtureManager:
                             self._next_id("mutate_retry"),
                             actor,
                             chosen_method,
-                            fixture.resource.item_path,
+                            target_path,
                             query=query,
                             body=merged,
                             tag=tag,
@@ -498,13 +533,13 @@ class FixtureManager:
                     replacement = next((v for v in observed_vals if v != cur_val and v != failed_val), None)
                     alt_changes[k] = replacement if replacement is not None else failed_val
                 if alt_changes != changes:
-                    alt_body = {**base_body, **alt_changes} if (chosen_method == "PUT" or base_body) else alt_changes
+                    alt_body = {**base_body, **alt_changes} if (chosen_method in ("PUT", "POST") or base_body) else alt_changes
                     obs = self.client.send(
                         Probe(
                             self._next_id("mutate_obsval"),
                             actor,
                             chosen_method,
-                            fixture.resource.item_path,
+                            target_path,
                             query=query,
                             body=alt_body,
                             tag=tag,
@@ -515,16 +550,17 @@ class FixtureManager:
             return None
 
     def has_delete_operation(self, item_path: str) -> bool:
-        """Return True iff the OpenAPI spec declares a ``DELETE`` route matching ``item_path``."""
-        return self.openapi.match_path("DELETE", item_path) is not None
+        """Return True iff the OpenAPI spec declares a ``DELETE`` route matching ``item_path`` (or ``/delete``)."""
+        return self.resolve_delete_op(item_path) is not None
 
     def cleanup(self, fixture: ProvisionedFixture, *, fallback_actors: tuple[str, ...] = ()) -> bool:
         """Delete a provisioned fixture as its owner (with optional fallback actors). Returns True if gone."""
         if fixture.cleaned_up:
             return True
-        del_op = self.openapi.match_path("DELETE", fixture.resource.item_path)
-        if del_op is None:
+        resolved_del = self.resolve_delete_op(fixture.resource.item_path)
+        if resolved_del is None:
             return False
+        del_path, del_op = resolved_del
         candidates: list[str] = [fixture.resource.owner]
         for fb in fallback_actors:
             if fb and fb not in candidates:
@@ -539,7 +575,7 @@ class FixtureManager:
                         self._next_id("cleanup"),
                         cleaner,
                         "DELETE",
-                        fixture.resource.item_path,
+                        del_path,
                         query=query,
                         tag="cleanup",
                     )

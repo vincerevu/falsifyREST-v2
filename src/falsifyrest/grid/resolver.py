@@ -19,14 +19,15 @@ from falsifyrest.grid.predictions import predict, refutes
 from falsifyrest.grid.primitives import CellExecutor, CellMeasurement, resolve_actor_slots
 from falsifyrest.grid.selector import build_candidate_cells, build_discovery_cells, select_next_cell
 from falsifyrest.grounding.seed_pool import normalize_stem
-from falsifyrest.priors.naming import HIGH_PRIVILEGE_ROLE_WORDS
 from falsifyrest.substrate.models import Actor, Anchor, Operation, Resource, ScopeEvidenceSource
+
+_ADMIN_ROLE_WORDS: tuple[str, ...] = ("admin", "super", "root", "host")
 
 
 def _is_admin_actor(actor: Actor, server_role: str | None = None) -> bool:
     for role in (actor.role, server_role or ""):
         low = role.lower()
-        if any(w in low for w in HIGH_PRIVILEGE_ROLE_WORDS):
+        if any(w in low for w in _ADMIN_ROLE_WORDS):
             return True
     return False
 
@@ -620,6 +621,24 @@ class GridResolver:
         evidence.owner_field_mismatch = mismatch
         evidence.allow_non_refusal_owner_field = self.allow_non_refusal_owner_field
         if not mismatch or not self.allow_non_refusal_owner_field:
+            return
+        # On a single-instance READ (not cross-tenant), if the server deliberately included this
+        # resource in tester's own LISTING, a creator/owner field reflects shared authorship, not a leak.
+        owner_actor = self.actors.get(resource.owner)
+        tester_actor = self.actors.get(tester_name)
+        single_instance = (
+            owner_actor is not None
+            and tester_actor is not None
+            and owner_actor.tenant is None
+            and tester_actor.tenant is None
+        )
+        shown_in_listing = any(
+            m.cell.channel == Channel.LISTING.value
+            and m.cell.actor_slot == ActorSlot.TESTER
+            and m.outcome == CellOutcome.SHOWN
+            for m in evidence.measurements
+        )
+        if evidence.action == Action.READ and single_instance and shown_in_listing:
             return
         has_refusal_proof = bool(evidence.anchors) and not (evidence.alive_hypotheses & ALLOWED_HYPOTHESES)
         if not has_refusal_proof:

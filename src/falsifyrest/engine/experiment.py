@@ -482,7 +482,17 @@ class ExperimentRunner:
                 reason="FIXTURE_PROVISION_FAILED",
             )
         item_get_key = f"GET {ctrl_fx.resource.operation_path}"
-        item_del_key = f"DELETE {ctrl_fx.resource.operation_path}"
+        ctrl_del_resolved = self.fixtures.resolve_delete_op(ctrl_fx.resource.item_path)
+        if ctrl_del_resolved is None:
+            self.fixtures.cleanup(ctrl_fx)
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason="DELETE_OP_NOT_FOUND",
+            )
+        ctrl_del_path, ctrl_del_op = ctrl_del_resolved
+        item_del_key = ctrl_del_op.key
         verify_col_path = (
             collection_path
             if self.fixtures.openapi.get("GET", collection_path) is not None
@@ -509,7 +519,7 @@ class ExperimentRunner:
                     self._next_id("d_ctrl"),
                     owner,
                     "DELETE",
-                    ctrl_fx.resource.item_path,
+                    ctrl_del_path,
                     query=owner_del_query,
                     tag="control",
                 )
@@ -603,12 +613,14 @@ class ExperimentRunner:
                         tag="observe",
                     )
                 )
+                fx_del_resolved = self.fixtures.resolve_delete_op(fx.resource.item_path)
+                fx_del_path = fx_del_resolved[0] if fx_del_resolved is not None else fx.resource.item_path
                 del_obs = self.client.send(
                     Probe(
                         self._next_id("d_treat"),
                         tester,
                         "DELETE",
-                        fx.resource.item_path,
+                        fx_del_path,
                         query=tester_del_query,
                         tag=tag,
                     )

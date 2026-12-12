@@ -11,6 +11,7 @@ Stages:
 """
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -37,7 +38,7 @@ from falsifyrest.grid.axes import (
     StateChange,
 )
 from falsifyrest.grid.primitives import CellExecutor, _role_rank
-from falsifyrest.grid.resolver import GridResolver
+from falsifyrest.grid.resolver import GridResolver, _is_admin_actor
 from falsifyrest.grounding.acquisition import (
     acquire_from_trace,
     acquire_live_seeds,
@@ -65,6 +66,7 @@ from falsifyrest.substrate.models import (
     ScopeEvidenceSource,
     Verdict,
     ViolationBasis,
+    extract_collection_list,
     is_soft_error_obs,
     unwrap_object,
 )
@@ -446,11 +448,21 @@ def _stage_read_grid(
     resolver: GridResolver,
     declared_channels: list[DeclaredChannel],
     cases: list[CaseResult],
+    pass1_request_cap: int | None = None,
+    pass1_time_cap: float | None = None,
 ) -> None:
     """Stage 3 Pass 1: READ, NoAuth, P2 Cross-Channel Discovery, and leaf item sub-GETs."""
+
+    def _pass1_cap_reached() -> bool:
+        if pass1_request_cap is not None and budget.used >= pass1_request_cap:
+            return True
+        return pass1_time_cap is not None and deadline.elapsed_seconds() >= pass1_time_cap
+
     has_anon = "anonymous" in client.actors
     for resource in balanced_resources:
         deadline.check()
+        if _pass1_cap_reached():
+            break
         item_op = openapi.get("GET", resource.operation_path)
         req_auth = item_op.requires_auth if item_op else None
 
@@ -467,6 +479,8 @@ def _stage_read_grid(
         other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
         for tester in other_actors:
             deadline.check()
+            if _pass1_cap_reached():
+                break
             if _is_tester_own_identity_record(resource, resolver.executor.identity.verify(tester.name)):
                 continue
             if not budget.can_afford(3):
@@ -480,7 +494,12 @@ def _stage_read_grid(
             ):
                 cases.append(adjudicate_grid_evidence(ev))
 
+        if _pass1_cap_reached():
+            break
+
         for sub_op in find_item_sub_gets(openapi, resource.operation_path, priors=priors):
+            if _pass1_cap_reached():
+                break
             sub_tail = sub_op.path.rstrip("/").split("/")[-1]
             sub_res = Resource(
                 resource_id=resource.resource_id,
@@ -502,6 +521,8 @@ def _stage_read_grid(
                 queries.record(sub_op.key, resource.owner, parent_q)
             for tester in other_actors:
                 deadline.check()
+                if _pass1_cap_reached():
+                    break
                 if _is_tester_own_identity_record(resource, resolver.executor.identity.verify(tester.name)):
                     continue
                 if not budget.can_afford(3):
@@ -546,7 +567,10 @@ def _stage_mutation_grid(
         req_auth = item_op.requires_auth if item_op else None
         other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
         write_method, write_mutations = executor.pick_write_mutations(resource, max_fields=config.grid.max_write_fields)
-        write_op = openapi.match_path(write_method, resource.item_path) if write_method else None
+        resolved_write = (
+            executor.fixtures.resolve_update_op(resource.item_path, method=write_method) if write_method else None
+        )
+        write_op = resolved_write[2] if resolved_write is not None else None
         if (
             write_method
             and write_op is not None
@@ -554,7 +578,8 @@ def _stage_mutation_grid(
         ):
             write_method, write_mutations, write_op = None, [], None
         write_req_auth = write_op.requires_auth if write_op else req_auth
-        del_op = openapi.match_path("DELETE", resource.item_path)
+        resolved_del = executor.fixtures.resolve_delete_op(resource.item_path)
+        del_op = resolved_del[1] if resolved_del is not None else None
         if del_op is not None and is_protected_operation(
             "DELETE", del_op.path, explicit_protected=config.safety.protected_operations
         ):
@@ -904,9 +929,13 @@ def _stage_fk_injection(
                 ):
                     scope_cache[key] = m_list.anchor
                     return m_list.anchor
-        # Path 2b: Cross-tenant SERVER_REFUSAL on parent BY_ID for tenant-exclusive parent ID.
+        # Path 2b: Direct BY_ID SERVER_REFUSAL on foreign parent (cross-tenant OR single-instance non-admin).
         parent_tenant = tenant_exclusive.get(parent.resource_id) or parent.tenant
-        if parent_tenant is not None and tester.tenant != parent_tenant and budget.can_afford(3):
+        allow_by_id_check = (
+            (parent_tenant is not None and tester.tenant != parent_tenant)
+            or (parent_tenant is None and not _is_admin_actor(tester))
+        )
+        if allow_by_id_check and budget.can_afford(3):
             by_id_cell = Cell(ActorSlot.TESTER, Channel.BY_ID.value, StateChange.DEFAULT, Action.READ)
             m_item = executor.execute(by_id_cell, resource=parent, actor_name=tester_name)
             if (
@@ -929,12 +958,17 @@ def _stage_fk_injection(
         if not isinstance(props, dict) or not props:
             continue
         col_norm = post_op.path.rstrip("/") or "/"
-        item_op = find_item_operation(openapi, post_op.path)
+        item_base = col_norm[: -len("/create")] if col_norm.endswith("/create") else col_norm
+        item_op = find_item_operation(openapi, item_base or "/")
         mut_ops = [
             (m, openapi.get(m, item_op.path))
             for m in ("PATCH", "PUT")
             if item_op is not None and openapi.get(m, item_op.path) is not None
         ]
+        if item_op is not None:
+            rpc_upd = openapi.get("POST", f"{item_op.path.rstrip('/')}/update")
+            if rpc_upd is not None:
+                mut_ops.append(("POST", rpc_upd))
 
         fk_fields = [
             (fname, fschema if isinstance(fschema, dict) else None)
@@ -982,7 +1016,11 @@ def _stage_fk_injection(
                 if lowest is not None and lowest not in picked:
                     picked.append(lowest)
 
-                coerced_val = _coerce_fk_value(parent.resource_id, prop_schema)
+                if isinstance(prop_schema, dict) and prop_schema.get("type") == "array":
+                    item_schema = prop_schema.get("items") if isinstance(prop_schema.get("items"), dict) else None
+                    coerced_val: Any = [_coerce_fk_value(parent.resource_id, item_schema)]
+                else:
+                    coerced_val = _coerce_fk_value(parent.resource_id, prop_schema)
                 for tester in picked:
                     deadline.check()
                     if not budget.can_afford(12):
@@ -1069,6 +1107,299 @@ def _stage_fk_injection(
                                     },
                                 )
                             )
+
+
+def _non_empty_json_obs(obs: Any) -> bool:
+    """Return True if ``obs`` is a non-error, non-HTML 2xx JSON response with non-empty record data."""
+    if not obs.is_2xx or obs.is_html or not obs.is_json or is_soft_error_obs(obs):
+        return False
+    body = obs.body_json
+    if isinstance(body, list):
+        return len(body) > 0
+    if isinstance(body, dict):
+        items = extract_collection_list(body)
+        if items is not None:
+            return len(items) > 0
+        return bool(body)
+    return False
+
+
+def _obs_shares_content(ctrl_body: Any, treat_body: Any, *, anchor_id: str = "") -> bool:
+    """Return True if ``treat_body`` reproduces ``anchor_id`` or non-trivial strings from ``ctrl_body``."""
+    if anchor_id and anchor_id in json.dumps(treat_body, ensure_ascii=False):
+        return True
+    ctrl_strs = {
+        s
+        for s in re.findall(r'"([^"\\]{10,})"', json.dumps(ctrl_body, ensure_ascii=False))
+        if not s.startswith(("http://", "https://", "202"))
+    }
+    if not ctrl_strs:
+        return False
+    dumped = json.dumps(treat_body, ensure_ascii=False)
+    return any(s in dumped for s in ctrl_strs)
+
+
+_QUERY_FK_SKIP: frozenset[str] = frozenset(
+    {"id", "userid", "user_id", "ownerid", "owner_id", "creatorid", "creator_id", "authorid", "author_id"}
+)
+_QUERY_FK_EXTRA: frozenset[str] = frozenset(
+    {"fk_model_id", "model_id", "table_id", "base_id", "parent_id", "resource_id", "knowledge_id", "channel_id"}
+)
+
+
+def _stage_cross_parent_and_fk_read(
+    *,
+    client: HTTPClient,
+    openapi: OpenAPISpec,
+    budget: RequestBudget,
+    deadline: Deadline,
+    pool: SeedPool,
+    executor: CellExecutor,
+    priors: NamePriors,
+    cases: list[CaseResult],
+) -> None:
+    """Stage 3 Pass 4: Refusal-anchored 2-ID Cross-Parent Swap and Query-Param FK Read."""
+    auth_actors = [a for a in client.actors.values() if not a.anonymous]
+    if len(auth_actors) < 2:
+        return
+    all_seeds = pool.all_resources()
+    if not all_seeds:
+        return
+
+    # Index parent resources by normalized collection path and by resource_id.
+    by_id: dict[str, Resource] = {r.resource_id: r for r in all_seeds}
+    by_col: dict[str, list[Resource]] = defaultdict(list)
+    for r in all_seeds:
+        if r.collection_path:
+            by_col[r.collection_path.rstrip("/") or "/"].append(r)
+
+    # 4A. 2-ID Cross-Parent Swap on 2-param GET operations: GET /A/{p1}/.../B/{p2}[/{tail}]
+    violated_swap: set[tuple[str, str]] = set()
+    two_param_gets = [
+        op
+        for op in openapi.operations_by_method("GET")
+        if len(op.path_params) == 2 and not priors.is_self_identity_path(op.path)
+    ]
+    for op in two_param_gets:
+        deadline.check()
+        if not budget.can_afford(6):
+            return
+        p1_name, p2_name = op.path_params[0], op.path_params[1]
+        op_norm = op.path.rstrip("/")
+        matching_children = [
+            r
+            for r in all_seeds
+            if r.parent_id
+            and (
+                r.operation_path.rstrip("/") == op_norm
+                or op_norm.startswith(r.operation_path.rstrip("/") + "/")
+            )
+        ]
+        for child in matching_children[:3]:
+            parent_res = by_id.get(child.parent_id or "")
+            parent_col = (
+                parent_res.collection_path.rstrip("/")
+                if parent_res is not None and parent_res.collection_path
+                else (
+                    "/" + "/".join(child.parent_path.strip("/").split("/")[:-1])
+                    if child.parent_path
+                    else ""
+                )
+            )
+            if not parent_col:
+                continue
+            parent_peers = by_col.get(parent_col, [])
+            for tester in auth_actors:
+                deadline.check()
+                if tester.name == child.owner or _is_admin_actor(tester):
+                    continue
+                if (op.key, tester.name) in violated_swap or not budget.can_afford(6):
+                    continue
+                # Find an alternative parent ID owned by (or belonging to) tester in the same collection.
+                alt_parent = next(
+                    (
+                        pr
+                        for pr in parent_peers
+                        if pr.resource_id != child.parent_id and pr.owner == tester.name
+                    ),
+                    None,
+                )
+                if alt_parent is None:
+                    # Also allow any distinct parent in the same collection that tester can GET 2xx.
+                    for pr in parent_peers:
+                        if pr.resource_id == child.parent_id or not budget.can_afford(7):
+                            continue
+                        chk = client.send(
+                            Probe(f"swap_alt:{tester.name}:{pr.resource_id}", tester.name, "GET", pr.item_path, tag="grid_read")
+                        )
+                        if chk.is_2xx and not chk.is_html:
+                            alt_parent = pr
+                            break
+                if alt_parent is None:
+                    continue
+
+                direct_path = (
+                    op.path.replace(f"{{{p1_name}}}", str(child.parent_id))
+                    .replace(f"{{{p2_name}}}", str(child.resource_id))
+                )
+                swapped_path = (
+                    op.path.replace(f"{{{p1_name}}}", str(alt_parent.resource_id))
+                    .replace(f"{{{p2_name}}}", str(child.resource_id))
+                )
+                # Step 1: Verify repeated SERVER_REFUSAL on direct victim path (p1_owner, p2_owner).
+                ref1 = client.send(Probe(f"swap_ref1:{tester.name}:{child.resource_id}", tester.name, "GET", direct_path, tag="grid_read"))
+                ref2 = client.send(Probe(f"swap_ref2:{tester.name}:{child.resource_id}", tester.name, "GET", direct_path, tag="grid_read"))
+                if not (ref1.is_refusal and ref2.is_refusal):
+                    continue
+                # Step 2: Owner positive control on direct path.
+                ctrl = client.send(Probe(f"swap_ctrl:{child.owner}:{child.resource_id}", child.owner, "GET", direct_path, tag="control"))
+                if not _non_empty_json_obs(ctrl):
+                    continue
+                # Step 3: Swapped treatment (p1_tester, p2_owner) repeated 2x.
+                t1 = client.send(Probe(f"swap_t1:{tester.name}:{child.resource_id}", tester.name, "GET", swapped_path, tag="grid_read"))
+                t2 = client.send(Probe(f"swap_t2:{tester.name}:{child.resource_id}", tester.name, "GET", swapped_path, tag="grid_read"))
+                if (
+                    _non_empty_json_obs(t1)
+                    and _non_empty_json_obs(t2)
+                    and _obs_shares_content(ctrl.body_json, t1.body_json, anchor_id=child.resource_id)
+                    and _obs_shares_content(ctrl.body_json, t2.body_json, anchor_id=child.resource_id)
+                ):
+                    violated_swap.add((op.key, tester.name))
+                    ref_statuses = tuple(s for s in (ref1.status_code, ref2.status_code) if s is not None)
+                    t_statuses = [s for s in (t1.status_code, t2.status_code) if s is not None]
+                    anchor = Anchor(
+                        kind="SERVER_REFUSAL",
+                        source=ScopeEvidenceSource.CROSS_CHANNEL_DENIAL,
+                        operation=op.key,
+                        actor=tester.name,
+                        statuses=ref_statuses,
+                        detail=(
+                            f"Refused on direct parent {child.parent_id} ({ref_statuses}) "
+                            f"but read child {child.resource_id} via swapped parent {alt_parent.resource_id}"
+                        ),
+                    )
+                    cases.append(
+                        CaseResult(
+                            case_id=f"swap:{op.key}:{child.resource_id}:{tester.name}",
+                            operation=op.key,
+                            tester=tester.name,
+                            owner=child.owner,
+                            resource_id=child.resource_id,
+                            verdict=Verdict.VIOLATED,
+                            reason="REFUSAL_ANCHORED_CROSS_PARENT_SWAP",
+                            violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+                            evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+                            anchors=[anchor],
+                            measurements={
+                                "action": "READ",
+                                "direct_parent": child.parent_id,
+                                "swapped_parent": alt_parent.resource_id,
+                                "primary_statuses": t_statuses,
+                            },
+                        )
+                    )
+
+    # 4B. Query-Param FK Read on zero-param GET operations with FK-like query params.
+    known_stems = set(pool.stems().keys())
+    violated_qfk: set[tuple[str, str]] = set()
+    parent_refusal_cache: dict[tuple[str, str], Anchor | None] = {}
+
+    def _refusal_anchor_for(parent: Resource, tester_name: str) -> Anchor | None:
+        ck = (parent.item_path, tester_name)
+        if ck in parent_refusal_cache:
+            return parent_refusal_cache[ck]
+        if not budget.can_afford(4):
+            return None
+        for ch in (Channel.BY_ID.value, Channel.LISTING.value):
+            m = executor.execute(
+                Cell(ActorSlot.TESTER, ch, StateChange.DEFAULT, Action.READ),
+                resource=parent,
+                actor_name=tester_name,
+            )
+            if m.outcome == CellOutcome.WITHHELD and m.anchor is not None:
+                parent_refusal_cache[ck] = m.anchor
+                return m.anchor
+        parent_refusal_cache[ck] = None
+        return None
+
+    for op in openapi.operations_by_method("GET"):
+        deadline.check()
+        if op.path_params or not op.query_params or priors.is_self_identity_path(op.path):
+            continue
+        qp_names = [
+            str(p.get("name", ""))
+            for p in op.query_params
+            if isinstance(p, dict) and p.get("name")
+        ]
+        fk_qparams = [
+            qp
+            for qp in qp_names
+            if qp.lower() not in _QUERY_FK_SKIP
+            and (qp.lower() in _QUERY_FK_EXTRA or _is_fk_field(qp, None, known_stems))
+        ]
+        if not fk_qparams:
+            continue
+        for qparam in fk_qparams[:2]:
+            # Match candidate parent seeds by stem similarity (or tables/models for fk_model_id).
+            q_stem = normalize_stem(re.sub(r"(?i)^(fk_)?|_?id$", "", qparam))
+            cand_parents: list[Resource] = []
+            for r in all_seeds:
+                r_stem = normalize_stem(r.collection_path or r.operation_path)
+                if not r_stem:
+                    continue
+                if q_stem and (
+                    q_stem == r_stem
+                    or r_stem.endswith(q_stem)
+                    or (q_stem == "model" and r_stem in ("table", "model"))
+                ):
+                    cand_parents.append(r)
+            for parent in cand_parents[:3]:
+                for tester in auth_actors:
+                    deadline.check()
+                    if tester.name == parent.owner or _is_admin_actor(tester):
+                        continue
+                    if (op.key, tester.name) in violated_qfk or not budget.can_afford(6):
+                        continue
+                    qfk_anchor = _refusal_anchor_for(parent, tester.name)
+                    if qfk_anchor is None:
+                        continue
+                    q_dict: dict[str, Any] = {qparam: parent.resource_id}
+                    for extra_qp in qp_names:
+                        if extra_qp.lower() in ("row_id", "rowid", "record_id", "recordid"):
+                            q_dict[extra_qp] = "1"
+                    ctrl = client.send(Probe(f"qfk_ctrl:{parent.owner}:{op.path}", parent.owner, "GET", op.path, query=q_dict, tag="control"))
+                    if not _non_empty_json_obs(ctrl):
+                        continue
+                    t1 = client.send(Probe(f"qfk_t1:{tester.name}:{op.path}", tester.name, "GET", op.path, query=q_dict, tag="grid_read"))
+                    t2 = client.send(Probe(f"qfk_t2:{tester.name}:{op.path}", tester.name, "GET", op.path, query=q_dict, tag="grid_read"))
+                    if (
+                        _non_empty_json_obs(t1)
+                        and _non_empty_json_obs(t2)
+                        and _obs_shares_content(ctrl.body_json, t1.body_json)
+                        and _obs_shares_content(ctrl.body_json, t2.body_json)
+                    ):
+                        violated_qfk.add((op.key, tester.name))
+                        t_statuses = [s for s in (t1.status_code, t2.status_code) if s is not None]
+                        cases.append(
+                            CaseResult(
+                                case_id=f"qfk:{op.key}:{qparam}:{parent.resource_id}:{tester.name}",
+                                operation=op.key,
+                                tester=tester.name,
+                                owner=parent.owner,
+                                resource_id=parent.resource_id,
+                                verdict=Verdict.VIOLATED,
+                                reason="REFUSAL_ANCHORED_QUERY_FK_READ",
+                                violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+                                evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+                                anchors=[qfk_anchor],
+                                measurements={
+                                    "action": "READ",
+                                    "fk_query_param": qparam,
+                                    "foreign_parent_id": parent.resource_id,
+                                    "primary_statuses": t_statuses,
+                                },
+                            )
+                        )
 
 
 def _stage_global_oracles(
@@ -1203,6 +1534,12 @@ def run_scan(
                 if tfx.resource not in balanced_resources:
                     balanced_resources.append(tfx.resource)
 
+            pass1_req_cap = int(budget.limit * 0.55) if config.target.disposable else None
+            pass1_time_cap = (
+                deadline.timeout_seconds * 0.50
+                if config.target.disposable and deadline.timeout_seconds is not None
+                else None
+            )
             _stage_read_grid(
                 balanced_resources=balanced_resources,
                 client=client,
@@ -1214,6 +1551,8 @@ def run_scan(
                 resolver=resolver,
                 declared_channels=declared_channels,
                 cases=cases,
+                pass1_request_cap=pass1_req_cap,
+                pass1_time_cap=pass1_time_cap,
             )
             if config.target.disposable:
                 _stage_mutation_grid(
@@ -1246,6 +1585,16 @@ def run_scan(
                         verified_identities=verified_identities,
                         cases=cases,
                     )
+            _stage_cross_parent_and_fk_read(
+                client=client,
+                openapi=openapi,
+                budget=budget,
+                deadline=deadline,
+                pool=pool,
+                executor=executor,
+                priors=priors,
+                cases=cases,
+            )
         except BudgetExhaustedError:
             stopped_early = "BUDGET_EXHAUSTED"
         except DeadlineExpiredError:

@@ -395,7 +395,10 @@ class CellExecutor:
         if not path:
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="CHANNEL_UNAVAILABLE")
 
-        use_collection_mode = cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value)
+        use_collection_mode = (
+            cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value)
+            or cell.channel in declared_channels
+        )
         outcome = self.runner.run_read(
             resource=target_resource,
             tester=actor_name,
@@ -763,13 +766,16 @@ class CellExecutor:
         resource: Resource,
         *,
         max_fields: int = 4,
-        methods: tuple[str, ...] = ("PATCH", "PUT"),
+        methods: tuple[str, ...] = ("PATCH", "PUT", "POST"),
     ) -> tuple[str | None, list[dict[str, Any]]]:
         """Return ``(method, [changes_dict, ...])`` covering distinct writable fields in schema."""
         current = resource.body if isinstance(resource.body, dict) else {}
         for method in methods:
-            op = self.openapi.match_path(method, resource.item_path)
-            if op is None or not isinstance(op.request_schema, dict):
+            resolved = self.fixtures.resolve_update_op(resource.item_path, method=method)
+            if resolved is None:
+                continue
+            chosen_method, _target_path, op = resolved
+            if not isinstance(op.request_schema, dict):
                 continue
             props = op.request_schema.get("properties")
             if not isinstance(props, dict):
@@ -809,7 +815,7 @@ class CellExecutor:
                     else:
                         candidates.append({prop_name: f"falsifyrest-canary-{prop_name}"})
             if candidates:
-                return method, candidates
+                return chosen_method, candidates
         return None, []
 
     def _pick_write_mutation(self, resource: Resource) -> tuple[str | None, dict[str, Any]]:

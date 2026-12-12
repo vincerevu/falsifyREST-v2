@@ -434,3 +434,230 @@ def test_role_concept_split_filters_self_scoped_static_children_but_keeps_real_l
     assert "GET /api/v1/users/selectlist" in flagged_ops
     assert "GET /admin/users/{id}/calendar-heatmap" in flagged_ops
     assert os.environ.get("NONEXISTENT_SENTINEL_CHECK") is None
+
+
+def test_level1_admin_role_words_and_rpc_update_delete(tmp_path: Path, monkeypatch: Any) -> None:
+    """Level 1: EDITOR is not treated as ADMIN in privilege-direction guard, and RPC POST /update + DELETE /delete work."""
+    from falsifyrest.grid.resolver import _is_admin_actor
+
+    assert _is_admin_actor(Actor(name="admin", role="ADMIN")) is True
+    assert _is_admin_actor(Actor(name="editor", role="EDITOR")) is False
+    assert _is_admin_actor(Actor(name="viewer", role="VIEWER")) is False
+
+    monkeypatch.setenv("TOK_RPC_OWN", "rpc-own")
+    spec = _write_spec(
+        tmp_path,
+        {
+            "/api/v1/events/create": {
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["title"],
+                                    "properties": {"title": {"type": "string"}},
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {"description": "created"}},
+                }
+            },
+            "/api/v1/events/{event_id}": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/v1/events/{event_id}/update": {
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {"title": {"type": "string"}},
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {"description": "ok"}},
+                }
+            },
+            "/api/v1/events/{event_id}/delete": {"delete": {"responses": {"200": {"description": "ok"}}}},
+        },
+    )
+
+    state: dict[str, dict[str, Any]] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/api/v1/events/create":
+            payload = json.loads(request.content.decode())
+            state["ev-1"] = {"id": "ev-1", "title": payload.get("title", "")}
+            return httpx.Response(201, json=state["ev-1"])
+        if request.method == "GET" and request.url.path == "/api/v1/events/ev-1":
+            if "ev-1" in state:
+                return httpx.Response(200, json=state["ev-1"])
+            return httpx.Response(404)
+        if request.method == "POST" and request.url.path == "/api/v1/events/ev-1/update":
+            payload = json.loads(request.content.decode())
+            state["ev-1"]["title"] = payload.get("title", state["ev-1"]["title"])
+            return httpx.Response(200, json=state["ev-1"])
+        if request.method == "DELETE" and request.url.path == "/api/v1/events/ev-1/delete":
+            state.pop("ev-1", None)
+            return httpx.Response(200, json={"deleted": True})
+        return httpx.Response(404)
+
+    actors = [Actor(name="owner", role="EDITOR", auth=AuthConfig(type="bearer", env="TOK_RPC_OWN"))]
+    client = HTTPClient(
+        base_url="http://test.local",
+        actors=actors,
+        budget=RequestBudget(limit=50),
+        openapi=spec,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        fm = FixtureManager(client=client, openapi=spec)
+        fx = fm.create_fixture(owner="owner", collection_path="/api/v1/events")
+        assert fx is not None
+        assert fx.resource.item_path == "/api/v1/events/ev-1"
+        assert fm.has_delete_operation(fx.resource.item_path) is True
+        mut = fm.mutate_fixture(fx, actor="owner", changes={"title": "updated-title"})
+        assert mut is not None and mut.is_2xx
+        assert state["ev-1"]["title"] == "updated-title"
+        assert fm.cleanup(fx) is True
+        assert "ev-1" not in state
+    finally:
+        client.close()
+
+
+def test_level1_cross_parent_swap_and_query_fk_read(tmp_path: Path, monkeypatch: Any) -> None:
+    """Level 1 Pass 4: Refusal-anchored 2-ID cross-parent swap and query-param FK read detect BOLA cleanly."""
+    from falsifyrest.grounding.seed_pool import SeedPool
+    from falsifyrest.pipeline import _stage_cross_parent_and_fk_read
+    from falsifyrest.priors.naming import NamePriors
+    from falsifyrest.substrate.models import CaseResult
+
+    monkeypatch.setenv("TOK_ADM2", "tok-adm2")
+    monkeypatch.setenv("TOK_ED2", "tok-ed2")
+    spec = _write_spec(
+        tmp_path,
+        {
+            "/api/me": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/channels/{id}": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/channels/{id}/messages/{msg_id}/thread": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/tables/{table_id}": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/comments": {
+                "get": {
+                    "parameters": [
+                        {"name": "fk_model_id", "in": "query", "schema": {"type": "string"}},
+                        {"name": "row_id", "in": "query", "schema": {"type": "string"}},
+                    ],
+                    "responses": {"200": {"description": "ok"}},
+                }
+            },
+        },
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        auth = request.headers.get("authorization", "")
+        is_adm = auth == "Bearer tok-adm2"
+        p = request.url.path
+        if p == "/api/me":
+            return httpx.Response(200, json={"id": "u-adm" if is_adm else "u-ed"})
+        if p == "/api/channels/ch-priv":
+            return httpx.Response(200, json={"id": "ch-priv"}) if is_adm else httpx.Response(403)
+        if p == "/api/channels/ch-pub":
+            return httpx.Response(200, json={"id": "ch-pub"})
+        if p == "/api/channels/ch-priv/messages/msg-secret/thread":
+            if is_adm:
+                return httpx.Response(200, json=[{"id": "msg-secret", "content": "PRIVATE_THREAD_PAYLOAD_991"}])
+            return httpx.Response(403)
+        if p == "/api/channels/ch-pub/messages/msg-secret/thread":
+            # Buggy handler checks channel membership on ch-pub, then fetches msg-secret without checking channel_id!
+            return httpx.Response(200, json=[{"id": "msg-secret", "content": "PRIVATE_THREAD_PAYLOAD_991"}])
+        if p == "/api/tables/tbl-vault":
+            return httpx.Response(200, json={"id": "tbl-vault"}) if is_adm else httpx.Response(403)
+        if p == "/api/comments":
+            if request.url.params.get("fk_model_id") == "tbl-vault":
+                return httpx.Response(200, json={"list": [{"id": "c1", "comment": "SECRET_BASE_COMMENT_771"}]})
+            return httpx.Response(200, json={"list": []})
+        return httpx.Response(404)
+
+    actors = [
+        Actor(name="admin", role="ADMIN", auth=AuthConfig(type="bearer", env="TOK_ADM2")),
+        Actor(name="editor", role="EDITOR", auth=AuthConfig(type="bearer", env="TOK_ED2")),
+    ]
+    budget = RequestBudget(limit=100)
+    deadline = Deadline()
+    client = HTTPClient(
+        base_url="http://test.local",
+        actors=actors,
+        budget=budget,
+        deadline=deadline,
+        openapi=spec,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        identity = IdentityBinder(client=client, openapi=spec)
+        identity.bootstrap()
+        observer = EffectObserver()
+        queries = QueryCarrier()
+        fixtures = FixtureManager(client=client, openapi=spec, queries=queries)
+        runner = ExperimentRunner(
+            client=client, observer=observer, identity=identity, fixtures=fixtures, queries=queries
+        )
+        executor = CellExecutor(
+            client=client, openapi=spec, runner=runner, fixtures=fixtures, identity=identity
+        )
+        pool = SeedPool()
+        pool.add(
+            Resource(
+                resource_id="ch-priv",
+                owner="admin",
+                operation_path="/api/channels/{id}",
+                item_path="/api/channels/ch-priv",
+                collection_path="/api/channels",
+            )
+        )
+        pool.add(
+            Resource(
+                resource_id="ch-pub",
+                owner="editor",
+                operation_path="/api/channels/{id}",
+                item_path="/api/channels/ch-pub",
+                collection_path="/api/channels",
+            )
+        )
+        pool.add(
+            Resource(
+                resource_id="msg-secret",
+                owner="admin",
+                operation_path="/api/channels/{id}/messages/{msg_id}",
+                item_path="/api/channels/ch-priv/messages/msg-secret",
+                collection_path="/api/channels/ch-priv/messages",
+                parent_id="ch-priv",
+                parent_path="/api/channels/ch-priv",
+            )
+        )
+        pool.add(
+            Resource(
+                resource_id="tbl-vault",
+                owner="admin",
+                operation_path="/api/tables/{table_id}",
+                item_path="/api/tables/tbl-vault",
+                collection_path="/api/tables",
+            )
+        )
+        cases: list[CaseResult] = []
+        _stage_cross_parent_and_fk_read(
+            client=client,
+            openapi=spec,
+            budget=budget,
+            deadline=deadline,
+            pool=pool,
+            executor=executor,
+            priors=NamePriors(enabled=True),
+            cases=cases,
+        )
+        ops = {c.operation for c in cases if c.verdict.value == "VIOLATED"}
+        assert "GET /api/channels/{id}/messages/{msg_id}/thread" in ops
+        assert "GET /api/comments" in ops
+    finally:
+        client.close()
