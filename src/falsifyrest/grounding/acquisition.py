@@ -61,15 +61,35 @@ def find_item_operation(openapi: OpenAPISpec, collection_path: str) -> Operation
     return None
 
 
+def _normalize_template_params(template: str) -> str:
+    """Normalize ``{param_name}`` placeholders to ``{*}`` for alias-agnostic prefix matching."""
+    return "/".join(
+        "{*}" if seg.startswith("{") and seg.endswith("}") else seg
+        for seg in template.strip("/").split("/")
+        if seg
+    )
+
+
+def _match_normalized_prefix(op_path: str, parent_item_template: str) -> str | None:
+    """Return the remaining suffix after ``parent_item_template`` (matching param positions regardless of alias)."""
+    parent_norm = _normalize_template_params(parent_item_template)
+    op_norm = _normalize_template_params(op_path)
+    if not parent_norm or not op_norm.startswith(parent_norm + "/"):
+        return None
+    parent_segs = [s for s in parent_item_template.strip("/").split("/") if s]
+    op_segs = [s for s in op_path.strip("/").split("/") if s]
+    if len(op_segs) <= len(parent_segs):
+        return None
+    return "/".join(op_segs[len(parent_segs) :])
+
+
 def find_nested_child_collections(openapi: OpenAPISpec, parent_item_template: str) -> list[Operation]:
     """Find ``GET <parent_item_template>/<child>`` collections under a parent item template."""
-    prefix = parent_item_template.rstrip("/") + "/"
     results: list[Operation] = []
     for op in openapi.operations_by_method("GET"):
-        if op.path.startswith(prefix):
-            tail = op.path[len(prefix) :].strip("/")
-            if tail and "/" not in tail and not tail.startswith("{"):
-                results.append(op)
+        tail = _match_normalized_prefix(op.path, parent_item_template)
+        if tail and "/" not in tail and not tail.startswith("{"):
+            results.append(op)
     return results
 
 
@@ -80,12 +100,9 @@ def find_item_post_actions(
 ) -> list[Operation]:
     """Find ``POST <item_template>/<subaction>`` operations (excluding membership grant routes)."""
     name_priors = priors or NamePriors(enabled=True)
-    prefix = item_template.rstrip("/") + "/"
     actions: list[Operation] = []
     for op in openapi.operations_by_method("POST"):
-        if not op.path.startswith(prefix):
-            continue
-        tail = op.path[len(prefix) :].strip("/")
+        tail = _match_normalized_prefix(op.path, item_template)
         if not tail or "/" in tail or tail.startswith("{"):
             continue
         if name_priors.is_membership_path(op.path):
@@ -101,12 +118,9 @@ def find_item_sub_gets(
 ) -> list[Operation]:
     """Find static read sub-routes ``GET <item_template>/<subpath>`` that do not have their own item route."""
     name_priors = priors or NamePriors(enabled=True)
-    prefix = item_template.rstrip("/") + "/"
     results: list[Operation] = []
     for op in openapi.operations_by_method("GET"):
-        if not op.path.startswith(prefix):
-            continue
-        tail = op.path[len(prefix) :].strip("/")
+        tail = _match_normalized_prefix(op.path, item_template)
         if not tail or "/" in tail or tail.startswith("{"):
             continue
         if name_priors.is_self_identity_path(op.path):
@@ -123,13 +137,13 @@ def find_association_pairs(
     parent_item_template: str,
 ) -> list[tuple[str, Operation | None, Operation | None]]:
     """Find 2-param association routes ``POST``/``DELETE <parent_item_template>/<rel>/{childId}``."""
-    prefix = parent_item_template.rstrip("/") + "/"
     by_path: dict[str, dict[str, Operation]] = {}
     for method in ("POST", "DELETE"):
         for op in openapi.operations_by_method(method):
-            if not op.path.startswith(prefix) or len(op.path_params) != 2:
+            tail = _match_normalized_prefix(op.path, parent_item_template)
+            if not tail:
                 continue
-            tail_parts = [p for p in op.path[len(prefix) :].strip("/").split("/") if p]
+            tail_parts = [p for p in tail.split("/") if p]
             if len(tail_parts) != 2:
                 continue
             rel, child_seg = tail_parts
