@@ -275,10 +275,14 @@ def _detect_lattice_inversions(m: _TenantRoleMatrix, *, min_order_witnesses: int
                     witnesses = [
                         w for w in other_ops if m.cell.get((high, w)) == "ALLOW" and m.cell.get((low, w)) == "REFUSE"
                     ]
-                    counter = [
-                        w for w in other_ops if m.cell.get((low, w)) == "ALLOW" and m.cell.get((high, w)) == "REFUSE"
+                    # Check comparability across the ENTIRE tenant matrix so incomparable peer roles
+                    # (e.g. different functional domains) are never mistaken for a strict hierarchy.
+                    global_counter = [
+                        w
+                        for w in m.ops
+                        if w != target_op and m.cell.get((low, w)) == "ALLOW" and m.cell.get((high, w)) == "REFUSE"
                     ]
-                    if len(witnesses) < min_order_witnesses or counter:
+                    if len(witnesses) < min_order_witnesses or global_counter:
                         continue
                     statuses = tuple(m.role_refusals.get((high, target_op), ()))
                     if not statuses:
@@ -545,7 +549,7 @@ def _detect_mutation_concept_splits(
 
             other_refused_writes = refused_write_fams - {fam}
             other_allowed_writes = allowed_write_fams - {fam}
-            if len(other_refused_writes) < 2 or len(other_allowed_writes) > 1:
+            if len(other_refused_writes) < 2 or other_allowed_writes:
                 continue
 
             candidate_writes = [op for op in fam_ops if op.split(" ", 1)[0] in write_methods]

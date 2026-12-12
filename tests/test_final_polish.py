@@ -1557,5 +1557,166 @@ def test_private_owner_filter_seed_catches_leak_when_snapshot_only_has_public(tm
     assert set(notes.keys()) == {"1", "2", "3"}
 
 
+def test_observe_post_action_rejects_soft_error_2xx() -> None:
+    """observe_post_action and observe_delete reject HTTP 200 soft-error JSON responses."""
+    from falsifyrest.engine.observer import EffectObserver
+    from falsifyrest.substrate.models import Observation, Probe
+
+    obs_engine = EffectObserver()
+    before = Observation(
+        probe=Probe("b1", "admin", "GET", "/api/v1/items/1"),
+        status_code=200,
+        body_json={"id": 1, "qty": 5},
+        content_type="application/json",
+    )
+    soft_err = Observation(
+        probe=Probe("p1", "denied", "POST", "/api/v1/items/1/checkout"),
+        status_code=200,
+        body_json={"status": "error", "messages": "Unauthorized"},
+        content_type="application/json",
+    )
+    assert obs_engine.observe_post_action(soft_err, before, before).has_effect is False
+    del_err = Observation(
+        probe=Probe("d1", "denied", "DELETE", "/api/v1/items/1"),
+        status_code=200,
+        body_json={"status": "error", "messages": "Unauthorized"},
+        content_type="application/json",
+    )
+    assert obs_engine.observe_delete(del_err, before, before, resource_id="1").has_effect is False
+
+
+def test_role_lattice_ignores_incomparable_roles_and_partial_writers() -> None:
+    """Incomparable functional roles do not trigger ROLE_LATTICE_INVERSION, and partial writers do not trigger mutation split."""
+    from falsifyrest.global_oracles.role_lattice import analyze_role_lattice
+    from falsifyrest.substrate.models import Observation, Probe
+
+    actors = {
+        "admin": Actor("admin", role="admin", tenant="t1"),
+        "clerk": Actor("clerk", role="clerk", tenant="t1"),
+        "auditor": Actor("auditor", role="auditor", tenant="t1"),
+    }
+    obs: list[Observation] = []
+    seq = 0
+
+    def add(actor: str, method: str, path: str, op_key: str, status: int) -> None:
+        nonlocal seq
+        seq += 1
+        obs.append(
+            Observation(
+                probe=Probe(f"r{seq}", actor, method, path, tag="function_probe"),
+                status_code=status,
+                body_json={"id": 1, "name": "ok"} if 200 <= status < 300 else {"error": "forbidden"},
+                content_type="application/json",
+                operation_key=op_key,
+            )
+        )
+
+    for _ in range(2):
+        # clerk has accessories + licenses, auditor has users + reports -> incomparable functional roles!
+        add("clerk", "GET", "/api/v1/accessories", "GET /api/v1/accessories", 200)
+        add("auditor", "GET", "/api/v1/accessories", "GET /api/v1/accessories", 403)
+        add("clerk", "GET", "/api/v1/licenses", "GET /api/v1/licenses", 200)
+        add("auditor", "GET", "/api/v1/licenses", "GET /api/v1/licenses", 403)
+        add("clerk", "GET", "/api/v1/users", "GET /api/v1/users", 403)
+        add("auditor", "GET", "/api/v1/users", "GET /api/v1/users", 200)
+        add("clerk", "GET", "/api/v1/reports/activity", "GET /api/v1/reports/activity", 403)
+        add("auditor", "GET", "/api/v1/reports/activity", "GET /api/v1/reports/activity", 200)
+        # clerk is a partial writer (can write hardware + accessories, refused delete & other writes)
+        add("admin", "DELETE", "/api/v1/accessories/1", "DELETE /api/v1/accessories/{id}", 200)
+        add("clerk", "DELETE", "/api/v1/accessories/1", "DELETE /api/v1/accessories/{id}", 403)
+        add("admin", "POST", "/api/v1/accessories", "POST /api/v1/accessories", 201)
+        add("clerk", "POST", "/api/v1/accessories", "POST /api/v1/accessories", 201)
+        add("admin", "POST", "/api/v1/hardware", "POST /api/v1/hardware", 201)
+        add("clerk", "POST", "/api/v1/hardware", "POST /api/v1/hardware", 201)
+        add("admin", "PATCH", "/api/v1/consumables/1", "PATCH /api/v1/consumables/{id}", 200)
+        add("clerk", "PATCH", "/api/v1/consumables/1", "PATCH /api/v1/consumables/{id}", 403)
+        add("admin", "PATCH", "/api/v1/components/1", "PATCH /api/v1/components/{id}", 200)
+        add("clerk", "PATCH", "/api/v1/components/1", "PATCH /api/v1/components/{id}", 403)
+
+    anomalies = analyze_role_lattice(observations=obs, actors=actors, min_refusals=2)
+    assert not any(a.kind == "ROLE_LATTICE_INVERSION" and a.operation == "GET /api/v1/users" for a in anomalies)
+    assert not any(a.kind == "ROLE_CONCEPT_SPLIT" and a.operation == "POST /api/v1/accessories" for a in anomalies)
+
+
+def test_subject_exposure_ignores_admin_creator_email_but_keeps_tokens() -> None:
+    """Admin creator email on an authorized resource is not flagged without refusal, while secret tokens still are."""
+    from falsifyrest.global_oracles.subject_exposure import analyze_subject_exposure
+    from falsifyrest.substrate.models import Observation, Probe
+
+    actors = {
+        "super_admin": Actor("super_admin", role="SUPER_ADMIN"),
+        "lead": Actor("lead", role="TEAMLEAD"),
+    }
+    id_vals = {
+        "super_admin": frozenset({"super@company.test", "sk_live_secret_token_9999"}),
+        "lead": frozenset({"lead@company.test"}),
+    }
+    obs = [
+        Observation(
+            probe=Probe("i1", "lead", "GET", "/api/invoices", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "creator": {"email": "super@company.test"}}],
+            content_type="application/json",
+            operation_key="GET /api/invoices",
+        ),
+        Observation(
+            probe=Probe("i2", "lead", "GET", "/api/invoices", tag="function_probe"),
+            status_code=200,
+            body_json=[{"id": 1, "creator": {"email": "super@company.test"}}],
+            content_type="application/json",
+            operation_key="GET /api/invoices",
+        ),
+        Observation(
+            probe=Probe("t1", "lead", "GET", "/api/keys", tag="function_probe"),
+            status_code=200,
+            body_json={"token": "sk_live_secret_token_9999"},
+            content_type="application/json",
+            operation_key="GET /api/keys",
+        ),
+        Observation(
+            probe=Probe("t2", "lead", "GET", "/api/keys", tag="function_probe"),
+            status_code=200,
+            body_json={"token": "sk_live_secret_token_9999"},
+            content_type="application/json",
+            operation_key="GET /api/keys",
+        ),
+    ]
+    events = analyze_subject_exposure(observations=obs, actors=actors, identity_values=id_vals)
+    ops = {e.operation for e in events}
+    assert "GET /api/invoices" not in ops
+    assert "GET /api/keys" in ops
+
+
+def test_self_identity_record_guard_skips_own_profile_keeps_other_resource() -> None:
+    """Self-record guard skips reading tester's own user profile without skipping unrelated resources sharing an integer ID."""
+    from falsifyrest.grounding.identity import ActorIdentity
+    from falsifyrest.pipeline import _is_tester_own_identity_record
+    from falsifyrest.substrate.models import Resource
+
+    admin_ident = ActorIdentity(
+        actor_name="admin",
+        principal="2",
+        endpoint="/api/users/me",
+        unique_values=frozenset({"2", "admin", "admin@example.test"}),
+    )
+    own_user = Resource(
+        resource_id="2",
+        owner="super_admin",
+        operation_path="/api/users/{id}",
+        item_path="/api/users/2",
+        body={"id": 2, "username": "admin", "email": "admin@example.test"},
+    )
+    other_memo = Resource(
+        resource_id="2",
+        owner="alice",
+        operation_path="/api/memo/{id}",
+        item_path="/api/memo/2",
+        body={"id": 2, "creatorId": 1, "content": "Alice private note"},
+    )
+    assert _is_tester_own_identity_record(own_user, admin_ident) is True
+    assert _is_tester_own_identity_record(other_memo, admin_ident) is False
+
+
+
 
 

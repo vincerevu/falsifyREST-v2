@@ -416,6 +416,24 @@ def _stage_grounding(
     return verified_identities, proposals.declared_channels, lifecycle_pairs
 
 
+def _is_tester_own_identity_record(resource: Resource, tester_ident: Any) -> bool:
+    """Return True iff ``resource`` is demonstrably ``tester``'s own user/account record."""
+    if tester_ident is None or resource.resource_id != tester_ident.principal:
+        return False
+    if not isinstance(resource.body, dict):
+        return False
+    secondary_unique = {v for v in getattr(tester_ident, "unique_values", ()) if v and v != tester_ident.principal}
+    if not secondary_unique:
+        return False
+    body = unwrap_object(resource.body) or {}
+    body_vals = {
+        str(v).strip()
+        for v in body.values()
+        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip()
+    }
+    return bool(body_vals & secondary_unique)
+
+
 def _stage_read_grid(
     *,
     balanced_resources: list[Resource],
@@ -449,6 +467,8 @@ def _stage_read_grid(
         other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
         for tester in other_actors:
             deadline.check()
+            if _is_tester_own_identity_record(resource, resolver.executor.identity.verify(tester.name)):
+                continue
             if not budget.can_afford(3):
                 raise BudgetExhaustedError("Budget exhausted before next READ grid case")
             for ev in resolver.resolve_case(
@@ -478,6 +498,8 @@ def _stage_read_grid(
                 queries.record(sub_op.key, resource.owner, parent_q)
             for tester in other_actors:
                 deadline.check()
+                if _is_tester_own_identity_record(resource, resolver.executor.identity.verify(tester.name)):
+                    continue
                 if not budget.can_afford(3):
                     raise BudgetExhaustedError("Budget exhausted before sub-GET READ case")
                 tester_q = queries.queries_for(f"GET {resource.operation_path}", tester.name)

@@ -250,6 +250,8 @@ class EffectObserver:
             return EffectResult(False, "DELETE", detail=f"TRANSPORT_ERROR:{delete_obs.error}")
         if not delete_obs.is_2xx:
             return EffectResult(False, "DELETE", detail=f"DELETE_NON_2XX:{delete_obs.status_code}")
+        if is_soft_error_obs(delete_obs):
+            return EffectResult(False, "DELETE", detail="DELETE_SOFT_ERROR_2XX")
         if not before_obs.is_2xx or before_obs.is_html:
             return EffectResult(False, "DELETE", detail="BEFORE_READBACK_INVALID")
 
@@ -314,6 +316,8 @@ class EffectObserver:
             return EffectResult(False, "POST_ACTION", detail=f"TRANSPORT_ERROR:{post_obs.error}")
         if not post_obs.is_2xx or post_obs.is_html:
             return EffectResult(False, "POST_ACTION", detail=f"POST_NON_2XX:{post_obs.status_code}")
+        if is_soft_error_obs(post_obs):
+            return EffectResult(False, "POST_ACTION", detail="POST_SOFT_ERROR_2XX")
 
         tags: list[str] = []
         state_changed = False

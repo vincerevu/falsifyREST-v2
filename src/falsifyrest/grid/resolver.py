@@ -18,6 +18,7 @@ from falsifyrest.grid.hypotheses import ALLOWED_HYPOTHESES, IntentHypothesis, in
 from falsifyrest.grid.predictions import predict, refutes
 from falsifyrest.grid.primitives import CellExecutor, CellMeasurement, resolve_actor_slots
 from falsifyrest.grid.selector import build_candidate_cells, build_discovery_cells, select_next_cell
+from falsifyrest.grounding.seed_pool import normalize_stem
 from falsifyrest.substrate.models import Actor, Anchor, Operation, Resource, ScopeEvidenceSource
 
 _OWNER_FIELD_KEYS: frozenset[str] = frozenset(
@@ -50,8 +51,12 @@ _SUMMARY_STUB_KEYS: frozenset[str] = frozenset(
         "title",
         "label",
         "text",
+        "comment",
         "color",
         "colour",
+        "country",
+        "currency",
+        "timezone",
         "visible",
         "active",
         "enabled",
@@ -74,12 +79,13 @@ def _is_compact_summary_stub(
     measurement: CellMeasurement,
     detail_keys: frozenset[str],
 ) -> bool:
-    """Return True when a LISTING item is strictly a compact reference/dropdown stub of a rich detail object."""
+    """Return True when a LISTING item is a redacted reference/dropdown summary of a richer detail object."""
     if not measurement.matched_item_keys or len(detail_keys) < 6:
         return False
-    if len(measurement.matched_item_keys) * 2 >= len(detail_keys):
+    omitted_detail_keys = detail_keys - measurement.matched_item_keys
+    if len(omitted_detail_keys) < 3:
         return False
-    # All non-empty string values in the listing item must be basic display/identifier labels.
+    # All non-empty string values in the listing item must be basic display/selector metadata fields.
     return measurement.matched_item_string_keys.issubset(_SUMMARY_STUB_KEYS)
 
 
@@ -826,8 +832,13 @@ class GridResolver:
     ) -> list[GridEvidence]:
         """P2 Grid Discovery: BY_ID was refused -> probe other channels for the same object."""
         declared_map = {d.name: d for d in (declared_channels or [])}
+        res_stem = normalize_stem(resource.collection_path or resource.operation_path)
         leaks: list[GridEvidence] = []
         for cell in build_discovery_cells(resource=resource, declared_channels=declared_channels):
+            if cell.channel in declared_map and resource.resource_id.isdigit():
+                decl_stem = normalize_stem(declared_map[cell.channel].path_template)
+                if res_stem and decl_stem and decl_stem != res_stem:
+                    continue
             m = self.executor.execute(
                 cell,
                 resource=resource,
