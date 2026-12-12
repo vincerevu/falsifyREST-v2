@@ -1717,6 +1717,74 @@ def test_self_identity_record_guard_skips_own_profile_keeps_other_resource() -> 
     assert _is_tester_own_identity_record(other_memo, admin_ident) is False
 
 
+def test_protected_delete_operation_is_skipped_without_crashing(tmp_path: Path) -> None:
+    """Configuring DELETE /{id} in safety.protected_operations never crashes run_delete or the scan."""
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "ProtDelAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {}}}},
+            "/api/roles": {
+                "get": {"responses": {"200": {}}},
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}
+                            }
+                        }
+                    },
+                    "responses": {"201": {}},
+                },
+            },
+            "/api/roles/{id}": {
+                "get": {"responses": {"200": {}}},
+                "delete": {"responses": {"200": {}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "protdel.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    users = {"tok-a": {"id": "1", "name": "admin"}, "tok-b": {"id": "2", "name": "viewer"}}
+    roles: dict[str, dict[str, Any]] = {"1": {"id": 1, "name": "Admin"}}
+    delete_hits = 0
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal delete_hits
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        if user is None:
+            return httpx.Response(401)
+        if req.url.path == "/api/me":
+            return httpx.Response(200, json=user)
+        if req.url.path == "/api/roles" and req.method == "GET":
+            return httpx.Response(200, json=list(roles.values()))
+        if req.url.path.startswith("/api/roles/"):
+            if req.method == "DELETE":
+                delete_hits += 1
+                return httpx.Response(200)
+            return httpx.Response(200, json=roles["1"])
+        return httpx.Response(404)
+
+    from falsifyrest.config import SafetyConfig
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://protdel.local", openapi=spec_path, disposable=True),
+        output_dir=tmp_path / "out-protdel",
+        actors=(
+            Actor("admin", role="admin", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor("viewer", role="viewer", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ),
+        budget=BudgetConfig(max_requests=200, timeout_seconds=30.0),
+        safety=SafetyConfig(protected_operations=("DELETE /api/roles/{id}",)),
+    )
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    assert summary.stopped_early is None
+    assert delete_hits == 0
+
+
+
 
 
 

@@ -543,8 +543,18 @@ def _stage_mutation_grid(
         other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
         write_method, write_mutations = executor.pick_write_mutations(resource, max_fields=config.grid.max_write_fields)
         write_op = openapi.match_path(write_method, resource.item_path) if write_method else None
+        if (
+            write_method
+            and write_op is not None
+            and is_protected_operation(write_method, write_op.path, explicit_protected=config.safety.protected_operations)
+        ):
+            write_method, write_mutations, write_op = None, [], None
         write_req_auth = write_op.requires_auth if write_op else req_auth
         del_op = openapi.match_path("DELETE", resource.item_path)
+        if del_op is not None and is_protected_operation(
+            "DELETE", del_op.path, explicit_protected=config.safety.protected_operations
+        ):
+            del_op = None
         del_req_auth = del_op.requires_auth if del_op else req_auth
         post_actions = find_item_post_actions(openapi, resource.operation_path, priors=priors)
         assoc_pairs = find_association_pairs(openapi, resource.operation_path)

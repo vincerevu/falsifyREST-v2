@@ -539,6 +539,13 @@ class ExperimentRunner:
                 )
             if ctrl_eff.has_effect:
                 ctrl_fx.cleaned_up = True
+        except ProtectedOperationError as exc:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason=str(exc),
+            )
         finally:
             if not ctrl_fx.cleaned_up:
                 self.fixtures.cleanup(ctrl_fx)
@@ -631,6 +638,14 @@ class ExperimentRunner:
                     fx.cleaned_up = True
                 t_obs.append(del_obs)
                 t_effects.append(eff)
+            except ProtectedOperationError as exc:
+                return ExperimentOutcome(
+                    status="NOT_APPLICABLE",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason=str(exc),
+                    control_observation=del_ctrl,
+                )
             finally:
                 if not fx.cleaned_up:
                     all_clean = self.fixtures.cleanup(fx) and all_clean
