@@ -579,11 +579,18 @@ def _stage_mutation_grid(
     declared_channels: list[DeclaredChannel],
     lifecycle_pairs: dict[str, LifecycleGrantPair],
     cases: list[CaseResult],
+    mutation_request_cap: int | None = None,
 ) -> None:
     """Stage 3 Pass 2: Multi-field WRITE/PUT, DELETE, POST sub-actions, 2-param associations, and C4 Lifecycle."""
     tested_mutation_ops: set[tuple[str, str, str]] = set()
     has_anon = "anonymous" in client.actors
+
+    def _mutation_cap_reached() -> bool:
+        return mutation_request_cap is not None and budget.used >= mutation_request_cap
+
     for resource in balanced_resources:
+        if _mutation_cap_reached():
+            return
         if not resource.collection_path:
             continue
         item_op = openapi.get("GET", resource.operation_path)
@@ -626,6 +633,8 @@ def _stage_mutation_grid(
 
         for tester in other_actors:
             deadline.check()
+            if _mutation_cap_reached():
+                return
             if config.grid.enable_write_delete:
                 w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
                 if write_method and write_mutations and w_key not in tested_mutation_ops:
@@ -1557,9 +1566,9 @@ def run_scan(
                 if tfx.resource not in balanced_resources:
                     balanced_resources.append(tfx.resource)
 
-            pass1_req_cap = int(budget.limit * 0.55) if config.target.disposable else None
+            pass1_req_cap = int(budget.limit * 0.45) if config.target.disposable else None
             pass1_time_cap = (
-                deadline.timeout_seconds * 0.50
+                deadline.timeout_seconds * 0.45
                 if config.target.disposable and deadline.timeout_seconds is not None
                 else None
             )
@@ -1578,6 +1587,7 @@ def run_scan(
                 pass1_time_cap=pass1_time_cap,
             )
             if config.target.disposable:
+                mutation_req_cap = int(budget.limit * 0.78) if config.grid.enable_write_delete else None
                 _stage_mutation_grid(
                     config=config,
                     balanced_resources=balanced_resources,
@@ -1593,6 +1603,7 @@ def run_scan(
                     declared_channels=declared_channels,
                     lifecycle_pairs=lifecycle_pairs,
                     cases=cases,
+                    mutation_request_cap=mutation_req_cap,
                 )
                 if config.grid.enable_write_delete:
                     _stage_fk_injection(

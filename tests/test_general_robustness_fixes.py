@@ -661,3 +661,196 @@ def test_level1_cross_parent_swap_and_query_fk_read(tmp_path: Path, monkeypatch:
         assert "GET /api/comments" in ops
     finally:
         client.close()
+
+
+def test_sub_resource_refusal_does_not_trigger_parent_cross_channel_leak(tmp_path: Path, monkeypatch: Any) -> None:
+    """Refusal on a static-suffix sub-endpoint (e.g. /{id}/history/) must not flag readable parent GETs."""
+    from falsifyrest.engine.experiment import ExperimentRunner
+    from falsifyrest.grid.axes import Action
+    from falsifyrest.grid.primitives import CellExecutor
+    from falsifyrest.grid.resolver import GridResolver
+    from falsifyrest.grounding.identity import IdentityBinder
+    from falsifyrest.priors.naming import NamePriors
+
+    monkeypatch.setenv("TOK_ADM", "tok-adm")
+    monkeypatch.setenv("TOK_USR", "tok-usr")
+    spec = _write_spec(
+        tmp_path,
+        {
+            "/api/docs/": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/docs/{id}/": {"get": {"responses": {"200": {"description": "ok"}}}},
+            "/api/docs/{id}/history/": {"get": {"responses": {"200": {"description": "ok"}}}},
+        },
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        tok = request.headers.get("authorization", "")
+        if request.url.path == "/api/docs/7/history/":
+            if "tok-adm" in tok:
+                return httpx.Response(200, json=[{"action": "created"}])
+            return httpx.Response(403, json={"detail": "admin only"})
+        if request.url.path == "/api/docs/7/":
+            return httpx.Response(200, json={"id": 7, "title": "shared"})
+        if request.url.path == "/api/docs/":
+            return httpx.Response(200, json={"results": [{"id": 7, "title": "shared"}]})
+        return httpx.Response(404)
+
+    actors = [
+        Actor(name="admin", role="ADMIN", auth=AuthConfig(type="bearer", env="TOK_ADM")),
+        Actor(name="user", role="USER", auth=AuthConfig(type="bearer", env="TOK_USR")),
+    ]
+    client = HTTPClient(
+        base_url="http://test.local",
+        actors=actors,
+        budget=RequestBudget(limit=100),
+        openapi=spec,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        priors = NamePriors(enabled=True)
+        obs = EffectObserver()
+        ident = IdentityBinder(client=client, openapi=spec, priors=priors)
+        fm = FixtureManager(client=client, openapi=spec)
+        runner = ExperimentRunner(client=client, identity=ident, fixtures=fm, observer=obs)
+        executor = CellExecutor(
+            client=client,
+            openapi=spec,
+            runner=runner,
+            fixtures=fm,
+            identity=ident,
+            priors=priors,
+            observer=obs,
+        )
+        resolver = GridResolver(executor=executor, actors=client.actors)
+        sub_res = Resource(
+            resource_id="7",
+            owner="admin",
+            operation_path="/api/docs/{id}/history/",
+            item_path="/api/docs/7/history/",
+            collection_path="/api/docs/",
+            body={"id": 7, "title": "shared"},
+        )
+        evidences = resolver.resolve_case(resource=sub_res, tester_name="user", action=Action.READ)
+        assert len(evidences) == 1
+        assert evidences[0].operation == "GET /api/docs/{id}/history/"
+    finally:
+        client.close()
+
+
+def test_generate_multipart_omits_optional_fields_by_default() -> None:
+    """generate_multipart(required_only=True) sends binary + required fields only, omitting optional FKs."""
+    from falsifyrest.substrate.openapi import generate_multipart
+
+    schema = {
+        "type": "object",
+        "required": ["document"],
+        "properties": {
+            "document": {"type": "string", "format": "binary"},
+            "title": {"type": "string"},
+            "correspondent": {"type": "integer", "nullable": True},
+            "storage_path": {"type": "integer", "nullable": True},
+        },
+    }
+    data, files = generate_multipart(schema, seed="probe")
+    assert "document" in files
+    assert data == {}
+
+    data_all, files_all = generate_multipart(schema, seed="probe", required_only=False)
+    assert "document" in files_all
+    assert "correspondent" in data_all and "title" in data_all
+
+
+def test_mutation_grid_respects_mutation_request_cap(tmp_path: Path, monkeypatch: Any) -> None:
+    """_stage_mutation_grid stops cleanly when budget.used reaches mutation_request_cap."""
+    from falsifyrest.config import RunConfig, TargetConfig
+    from falsifyrest.engine.experiment import ExperimentRunner
+    from falsifyrest.grid.primitives import CellExecutor
+    from falsifyrest.grid.resolver import GridResolver
+    from falsifyrest.grounding.identity import IdentityBinder
+    from falsifyrest.grounding.seed_pool import SeedPool
+    from falsifyrest.pipeline import _stage_mutation_grid
+    from falsifyrest.priors.naming import NamePriors
+    from falsifyrest.substrate.budget import Deadline
+    from falsifyrest.substrate.models import CaseResult
+
+    monkeypatch.setenv("TOK_A", "tok-a")
+    monkeypatch.setenv("TOK_B", "tok-b")
+    spec = _write_spec(
+        tmp_path,
+        {
+            "/api/items": {
+                "get": {"responses": {"200": {"description": "ok"}}},
+                "post": {"responses": {"201": {"description": "ok"}}},
+            },
+            "/api/items/{id}": {
+                "get": {"responses": {"200": {"description": "ok"}}},
+                "delete": {"responses": {"204": {"description": "ok"}}},
+            },
+        },
+    )
+    actors = [
+        Actor(name="owner", role="USER", auth=AuthConfig(type="bearer", env="TOK_A")),
+        Actor(name="other", role="USER", auth=AuthConfig(type="bearer", env="TOK_B")),
+    ]
+    budget = RequestBudget(limit=100)
+    budget.consume(80, stage="grid_read")
+    client = HTTPClient(
+        base_url="http://test.local",
+        actors=actors,
+        budget=budget,
+        openapi=spec,
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"id": 1})),
+    )
+    try:
+        priors = NamePriors(enabled=True)
+        obs = EffectObserver()
+        ident = IdentityBinder(client=client, openapi=spec, priors=priors)
+        fm = FixtureManager(client=client, openapi=spec)
+        runner = ExperimentRunner(client=client, identity=ident, fixtures=fm, observer=obs)
+        executor = CellExecutor(
+            client=client,
+            openapi=spec,
+            runner=runner,
+            fixtures=fm,
+            identity=ident,
+            priors=priors,
+            observer=obs,
+            disposable=True,
+        )
+        resolver = GridResolver(executor=executor, actors=client.actors)
+        cfg = RunConfig(
+            target=TargetConfig(base_url="http://test.local", openapi=tmp_path / "openapi.json", disposable=True),
+            output_dir=tmp_path / "out",
+            actors=tuple(actors),
+        )
+        cases: list[CaseResult] = []
+        _stage_mutation_grid(
+            config=cfg,
+            balanced_resources=[
+                Resource(
+                    resource_id="1",
+                    owner="owner",
+                    operation_path="/api/items/{id}",
+                    item_path="/api/items/1",
+                    collection_path="/api/items",
+                    body={"id": 1, "name": "a"},
+                )
+            ],
+            client=client,
+            openapi=spec,
+            budget=budget,
+            deadline=Deadline(timeout_seconds=60.0),
+            pool=SeedPool(),
+            identity=ident,
+            priors=priors,
+            executor=executor,
+            resolver=resolver,
+            declared_channels=[],
+            lifecycle_pairs={},
+            cases=cases,
+            mutation_request_cap=78,
+        )
+        assert cases == []
+        assert budget.used == 80
+    finally:
+        client.close()

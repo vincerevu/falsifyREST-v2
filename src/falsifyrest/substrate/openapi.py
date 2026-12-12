@@ -438,11 +438,18 @@ def generate_multipart(
     schema: dict[str, Any] | None,
     *,
     seed: str = "sample",
+    required_only: bool = True,
 ) -> tuple[dict[str, str], dict[str, tuple[str, bytes, str]]]:
-    """Synthesize ``(form_data, files)`` for a ``multipart/form-data`` OpenAPI schema."""
+    """Synthesize ``(form_data, files)`` for a ``multipart/form-data`` OpenAPI schema.
+
+    When ``required_only`` is True (default), optional non-file fields are omitted so
+    strict servers do not reject synthetic values for optional foreign keys or enums.
+    """
     data: dict[str, str] = {}
     files: dict[str, tuple[str, bytes, str]] = {}
     props = schema.get("properties") if isinstance(schema, dict) else None
+    required_raw = schema.get("required") if isinstance(schema, dict) else None
+    required_set = set(required_raw) if isinstance(required_raw, list) else set()
     if isinstance(props, dict):
         for prop_name, prop_schema in props.items():
             if not isinstance(prop_schema, dict) or prop_schema.get("readOnly"):
@@ -450,7 +457,7 @@ def generate_multipart(
             fmt = str(prop_schema.get("format", "")).lower()
             if fmt in ("binary", "byte") or prop_name.lower() in ("file", "upload", "blob", "attachment"):
                 files[prop_name] = (f"{seed}.txt", f"falsifyrest-upload-{seed}".encode(), "text/plain")
-            else:
+            elif not required_only or prop_name in required_set:
                 val = generate_payload(prop_schema, seed=f"{seed}_{prop_name}")
                 if val is not None and not isinstance(val, (dict, list)):
                     data[prop_name] = str(val)

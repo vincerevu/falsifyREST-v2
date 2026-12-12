@@ -484,7 +484,8 @@ class GridResolver:
             if primary_m.anchor is not None:
                 evidence.anchors.append(primary_m.anchor)
             results = [evidence]
-            if action == Action.READ and primary_m.anchor is not None and not tester_actor.anonymous:
+            is_primary_item_op = resource.operation_path.rstrip("/").endswith("}")
+            if action == Action.READ and is_primary_item_op and primary_m.anchor is not None and not tester_actor.anonymous:
                 detail_keys = primary_m.control_keys
                 if not detail_keys and isinstance(resource.body, dict):
                     detail_keys = frozenset(str(k).lower() for k in resource.body)
