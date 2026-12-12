@@ -195,7 +195,28 @@ def acquire_from_trace(
         if isinstance(entry.get("query"), dict):
             queries.record(op.key, actor, entry["query"])
         body_json = entry.get("response_body")
-        if method == "GET" and op.path_params and isinstance(body_json, dict):
+        item_op = find_item_operation(openapi, op.path) if method == "GET" else None
+        if method == "GET" and item_op is not None and extract_items(body_json):
+            base_params = openapi.extract_path_params(op.path, path) if op.path_params else {}
+            child_param = item_op.path_params[-1]
+            for item in extract_items(body_json):
+                rid = extract_resource_id(item)
+                if not rid:
+                    continue
+                filled = {**base_params, child_param: rid}
+                item_path = _fill_path(item_op.path, filled)
+                seed_pool.add(
+                    Resource(
+                        resource_id=rid,
+                        owner=actor,
+                        operation_path=item_op.path,
+                        item_path=item_path,
+                        collection_path=path.split("?", 1)[0],
+                        tenant=tenants.get(actor),
+                        body=item,
+                    )
+                )
+        elif method == "GET" and op.path_params and isinstance(body_json, dict):
             params = openapi.extract_path_params(op.path, path)
             rid = extract_resource_id(body_json) or (params[op.path_params[-1]] if params else None)
             if rid:
@@ -209,26 +230,6 @@ def acquire_from_trace(
                         collection_path=collection_path,
                         tenant=tenants.get(actor),
                         body=body_json,
-                    )
-                )
-        elif method == "GET" and not op.path_params:
-            item_op = find_item_operation(openapi, op.path)
-            if item_op is None:
-                continue
-            for item in extract_items(body_json):
-                rid = extract_resource_id(item)
-                if not rid:
-                    continue
-                item_path = _fill_path(item_op.path, {item_op.path_params[-1]: rid})
-                seed_pool.add(
-                    Resource(
-                        resource_id=rid,
-                        owner=actor,
-                        operation_path=item_op.path,
-                        item_path=item_path,
-                        collection_path=op.path,
-                        tenant=tenants.get(actor),
-                        body=item,
                     )
                 )
     return seed_pool
@@ -281,17 +282,42 @@ def _harvest_nested_children(
     queries: QueryCarrier,
     parents: list[Resource],
     next_probe_id: Any,
-) -> None:
+    max_children_per_parent: int = 4,
+) -> list[Resource]:
+    added: list[Resource] = []
+    # Bound per-(operation_path, owner) parent expansion so huge seed sets don't exhaust budget
+    expanded_per_op_owner: dict[tuple[str, str], int] = {}
     for parent in parents:
+        key = (parent.operation_path, parent.owner)
+        if expanded_per_op_owner.get(key, 0) >= 3:
+            continue
         parent_op = openapi.get("GET", parent.operation_path)
         if parent_op is None or not parent_op.path_params:
             continue
-        parent_param_name = parent_op.path_params[-1]
-        for child_col_op in find_nested_child_collections(openapi, parent.operation_path):
+        parent_params = openapi.extract_path_params(parent.operation_path, parent.item_path)
+        if not parent_params:
+            parent_params = {parent_op.path_params[-1]: parent.resource_id}
+        child_cols = find_nested_child_collections(openapi, parent.operation_path)
+        if not child_cols:
+            continue
+        expanded_per_op_owner[key] = expanded_per_op_owner.get(key, 0) + 1
+        for child_col_op in child_cols:
             child_item_op = find_item_operation(openapi, child_col_op.path)
             if child_item_op is None or not client.budget.can_afford(1):
                 continue
-            concrete_col = _fill_path(child_col_op.path, {parent_param_name: parent.resource_id})
+            # Match parent param names (including aliases like project_id vs pk)
+            col_fill: dict[str, str] = {}
+            for pname in child_col_op.path_params:
+                if pname in parent_params:
+                    col_fill[pname] = parent_params[pname]
+                elif len(parent_op.path_params) == len(child_col_op.path_params):
+                    idx = child_col_op.path_params.index(pname)
+                    col_fill[pname] = parent_params.get(parent_op.path_params[idx], parent.resource_id)
+                else:
+                    col_fill[pname] = parent.resource_id
+            concrete_col = _fill_path(child_col_op.path, col_fill)
+            if "{" in concrete_col:
+                continue
             child_query = queries.queries_for(child_col_op.key, parent.owner)
             try:
                 obs = client.send(
@@ -308,29 +334,107 @@ def _harvest_nested_children(
                 continue
             if not obs.is_2xx or not obs.is_json or obs.is_html:
                 continue
+            count_here = 0
             for item in extract_items(obs.body_json):
                 cid = extract_resource_id(item)
                 if not cid:
                     continue
                 pool.record_container_id(concrete_col, parent.owner, cid)
                 child_param_name = child_item_op.path_params[-1]
-                concrete_item = _fill_path(
-                    child_item_op.path,
-                    {parent_param_name: parent.resource_id, child_param_name: cid},
+                item_fill = {**col_fill, child_param_name: cid}
+                concrete_item = _fill_path(child_item_op.path, item_fill)
+                if "{" in concrete_item:
+                    continue
+                child_res = Resource(
+                    resource_id=cid,
+                    owner=parent.owner,
+                    operation_path=child_item_op.path,
+                    item_path=concrete_item,
+                    collection_path=concrete_col,
+                    parent_id=parent.resource_id,
+                    parent_path=parent.item_path,
+                    tenant=parent.tenant,
+                    body=item,
                 )
-                pool.add(
-                    Resource(
-                        resource_id=cid,
-                        owner=parent.owner,
-                        operation_path=child_item_op.path,
-                        item_path=concrete_item,
-                        collection_path=concrete_col,
-                        parent_id=parent.resource_id,
-                        parent_path=parent.item_path,
-                        tenant=parent.tenant,
-                        body=item,
-                    )
-                )
+                pool.add(child_res)
+                added.append(child_res)
+                count_here += 1
+                if count_here >= max_children_per_parent:
+                    break
+    return added
+
+
+def _extract_named_param_value(item: dict[str, Any], param_name: str) -> str | None:
+    """Resolve a named OpenAPI path parameter (e.g. owner, repo, org, username) from a JSON item."""
+    low = param_name.lower()
+    direct_keys: tuple[str, ...] = (param_name, low)
+    if low in ("owner", "creator", "author"):
+        nested = item.get("owner") or item.get("creator") or item.get("author")
+        if isinstance(nested, dict):
+            for nk in ("login", "username", "name", "slug", "id"):
+                nv = nested.get(nk)
+                if isinstance(nv, str) and nv.strip():
+                    return nv.strip()
+        elif isinstance(nested, str) and nested.strip():
+            return nested.strip()
+    if low in ("repo", "repository", "project", "org", "organization", "team"):
+        direct_keys = (param_name, low, "name", "username", "slug")
+    elif low in ("username", "user"):
+        direct_keys = (param_name, "username", "login")
+    for k in direct_keys:
+        v = item.get(k)
+        if isinstance(v, str) and v.strip() and "/" not in v:
+            return v.strip()
+    return None
+
+
+def _seed_composite_from_items(
+    *,
+    openapi: OpenAPISpec,
+    pool: SeedPool,
+    raw_items: list[tuple[str, str | None, str, dict[str, Any]]],
+) -> list[Resource]:
+    """Seed 1-param and 2-param named GET templates (e.g. /repos/{owner}/{repo}, /orgs/{org}) from 0-param items."""
+    candidate_ops = [
+        op
+        for op in openapi.operations_by_method("GET")
+        if 1 <= len(op.path_params) <= 2 and not pool.for_operation(op.path)
+    ]
+    added: list[Resource] = []
+    seen_paths: set[str] = set()
+    for op in candidate_ops:
+        op_stem = normalize_stem(op.path)
+        for owner, tenant, col_path, item in raw_items:
+            col_stem = normalize_stem(col_path)
+            if op_stem and col_stem and op_stem != col_stem:
+                continue
+            filled: dict[str, str] = {}
+            ok = True
+            for pname in op.path_params:
+                val = _extract_named_param_value(item, pname)
+                if not val:
+                    ok = False
+                    break
+                filled[pname] = val
+            if not ok:
+                continue
+            concrete = _fill_path(op.path, filled)
+            if "{" in concrete or concrete in seen_paths:
+                continue
+            seen_paths.add(concrete)
+            rid = filled[op.path_params[-1]]
+            res = Resource(
+                resource_id=rid,
+                owner=owner,
+                operation_path=op.path,
+                item_path=concrete,
+                collection_path=col_path,
+                tenant=tenant,
+                body=item,
+            )
+            pool.add(res)
+            added.append(res)
+    return added
 
 
 def harvest_query_scoped_collections(
@@ -553,6 +657,7 @@ def acquire_live_seeds(
 
     # Track which actors see each (item_op_path, rid) to prefer unique owners over shared listings.
     seen_by: dict[tuple[str, str], list[tuple[str, Resource]]] = {}
+    unmatched_col_items: list[tuple[str, str | None, str, dict[str, Any]]] = []
     query_scoped_candidates: list[Operation] = []
     mandatory_scope_paths: set[str] = set()
 
@@ -594,6 +699,7 @@ def acquire_live_seeds(
                 found_items_here = True
                 pool.record_container_id(col_op.path, actor.name, rid)
                 if item_op is None:
+                    unmatched_col_items.append((actor.name, actor.tenant, col_op.path, item))
                     continue
                 item_path = _fill_path(item_op.path, {item_op.path_params[-1]: rid})
                 res = Resource(
@@ -615,8 +721,11 @@ def acquire_live_seeds(
     for (_op_path, _rid), entries in seen_by.items():
         pool.add(_pick_best_owner_entry(entries, identity_binder))
 
-    # 2. Harvest one level of nested child collections under discovered parent resources
-    _harvest_nested_children(
+    if unmatched_col_items:
+        _seed_composite_from_items(openapi=openapi, pool=pool, raw_items=unmatched_col_items)
+
+    # 2. Harvest up to two levels of nested child collections under discovered parent resources
+    depth1_children = _harvest_nested_children(
         client=client,
         openapi=openapi,
         pool=pool,
@@ -624,6 +733,15 @@ def acquire_live_seeds(
         parents=list(pool.all_resources()),
         next_probe_id=next_probe_id,
     )
+    if depth1_children:
+        _harvest_nested_children(
+            client=client,
+            openapi=openapi,
+            pool=pool,
+            queries=q_carrier,
+            parents=depth1_children,
+            next_probe_id=next_probe_id,
+        )
 
     # 3. Deterministic query-scoped collection harvesting using observed container IDs
     if query_scoped_candidates and pool.stems():

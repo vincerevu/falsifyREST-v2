@@ -116,12 +116,18 @@ def _parse_actor(item: dict[str, Any]) -> Actor:
             query=auth_raw.get("query"),
             static_value=auth_raw.get("value"),
         )
+    role = str(item.get("role", "user"))
+    anonymous = (
+        bool(item.get("anonymous", False))
+        or role.upper() == "ANONYMOUS"
+        or (auth is None and name.lower() == "anonymous")
+    )
     return Actor(
         name=name,
-        role=str(item.get("role", "user")),
+        role=role,
         tenant=item.get("tenant"),
         auth=auth,
-        anonymous=bool(item.get("anonymous", False)),
+        anonymous=anonymous,
     )
 
 

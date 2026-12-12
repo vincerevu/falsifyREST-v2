@@ -194,6 +194,18 @@ def _resolve_assoc_child_ids(
     return out
 
 
+_PUBLIC_META_PATH_RE = re.compile(
+    r"(?:^|/)(?:version|info|healthz?|ping|status|licenses?|templates?|search|settings/(?:ui|api|attachment|repository))(?:/|$)",
+    re.IGNORECASE,
+)
+
+
+def _is_soft_capped(deadline: Deadline, *, fraction: float) -> bool:
+    if deadline.timeout_seconds is None or deadline.timeout_seconds <= 0:
+        return False
+    return deadline.elapsed_seconds() >= deadline.timeout_seconds * fraction
+
+
 def _probe_zero_param_functions(
     *,
     client: HTTPClient,
@@ -235,12 +247,14 @@ def _probe_zero_param_functions(
     cases: list[CaseResult] = []
     seq = 0
     for op, concrete_path in get_targets:
+        if _is_soft_capped(client.deadline, fraction=0.25):
+            break
         for actor in client.actors.values():
-            if actor.anonymous or not client.budget.can_afford(1):
+            if actor.anonymous or not client.budget.can_afford(1) or _is_soft_capped(client.deadline, fraction=0.25):
                 continue
             actor_query = queries.queries_for(op.key, actor.name) if queries is not None else {}
             for _ in range(2):
-                if not client.budget.can_afford(1):
+                if not client.budget.can_afford(1) or _is_soft_capped(client.deadline, fraction=0.25):
                     break
                 seq += 1
                 try:
@@ -252,7 +266,7 @@ def _probe_zero_param_functions(
                 if obs.error or (obs.status_code is not None and obs.status_code >= 500):
                     break
 
-        if op.path_params or not client.budget.can_afford(2):
+        if op.path_params or not client.budget.can_afford(2) or _is_soft_capped(client.deadline, fraction=0.25):
             continue
         anon_query = queries.queries_for(op.key, "anonymous") if queries is not None else {}
         anon_obs = []
@@ -264,7 +278,14 @@ def _probe_zero_param_functions(
                 )
             except (ProtectedOperationError, BudgetExhaustedError):
                 break
-        if len(anon_obs) == 2 and all(observer.observe_read(o).has_effect for o in anon_obs) and op.requires_auth is True:
+        explicit_sec = isinstance(op.raw, dict) and "security" in op.raw
+        is_inherited_public_meta = (not explicit_sec) and bool(_PUBLIC_META_PATH_RE.search(op.path))
+        if (
+            len(anon_obs) == 2
+            and all(observer.observe_read(o).has_effect for o in anon_obs)
+            and op.requires_auth is True
+            and not is_inherited_public_meta
+        ):
             statuses = tuple(o.status_code for o in anon_obs if o.status_code is not None)
             cases.append(
                 CaseResult(
@@ -299,15 +320,17 @@ def _probe_zero_param_functions(
             and not _AUTH_OR_ADMIN_POST_RE.search(op.path)
         ]
         for post_op in zero_posts:
+            if _is_soft_capped(client.deadline, fraction=0.32):
+                break
             p_norm = post_op.path.rstrip("/")
             parent_norm = "/" + "/".join(p_norm.strip("/").split("/")[:-1]) if "/" in p_norm.strip("/") else ""
             if p_norm not in zero_get_paths and parent_norm not in zero_get_paths:
                 continue
             for actor_name in auth_actor_names:
-                if not client.budget.can_afford(2):
+                if not client.budget.can_afford(2) or _is_soft_capped(client.deadline, fraction=0.32):
                     break
                 for _ in range(2):
-                    if not client.budget.can_afford(2):
+                    if not client.budget.can_afford(2) or _is_soft_capped(client.deadline, fraction=0.32):
                         break
                     post_obs = fixtures.probe_zero_param_post(
                         actor=actor_name,

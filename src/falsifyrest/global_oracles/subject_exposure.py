@@ -215,6 +215,12 @@ def analyze_subject_exposure(
         if not refusal_anchored and subj_is_admin and not _TOKEN_RE.match(val):
             continue
 
+        # Bare UUID foreign keys (e.g. userId/creatorId on shared collections) are routine
+        # referential metadata unless backed by a field-channel server refusal; without a
+        # refusal, require PII (email/phone) or a secret token.
+        if not refusal_anchored and _UUID_RE.match(val) and not _TOKEN_RE.match(val):
+            continue
+
         # Same-tenant directory guard: teammates sharing an explicit tenant routinely see each other's
         # email/UUID metadata in shared workspaces; without a server refusal, only flag secret tokens.
         tester_tenant = actors[tester].tenant
