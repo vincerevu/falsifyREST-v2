@@ -458,10 +458,10 @@ class FixtureManager:
                     tag=tag,
                 )
             )
-            # If partial PATCH is rejected with 400/422, retry once with the merged writable body.
+            # If partial PATCH is rejected with 400/422 or a 2xx soft-error, retry once with the merged writable body.
             if (
                 chosen_method == "PATCH"
-                and obs.status_code in (400, 422)
+                and (obs.status_code in (400, 422) or is_soft_error_obs(obs))
                 and base_body
                 and self.client.budget.can_afford(1)
             ):
@@ -478,9 +478,9 @@ class FixtureManager:
                             tag=tag,
                         )
                     )
-            # If still 400/422, retry once with an observed valid scalar value for mutated field(s).
+            # If still 400/422 or soft-error, retry once with an observed valid scalar value for mutated field(s).
             if (
-                obs.status_code in (400, 422)
+                (obs.status_code in (400, 422) or is_soft_error_obs(obs))
                 and self.seed_pool is not None
                 and fixture.resource.collection_path
                 and self.client.budget.can_afford(1)
@@ -512,32 +512,37 @@ class FixtureManager:
         """Return True iff the OpenAPI spec declares a ``DELETE`` route matching ``item_path``."""
         return self.openapi.match_path("DELETE", item_path) is not None
 
-    def cleanup(self, fixture: ProvisionedFixture) -> bool:
-        """Delete a provisioned fixture as its owner. Returns True if gone or already deleted."""
+    def cleanup(self, fixture: ProvisionedFixture, *, fallback_actors: tuple[str, ...] = ()) -> bool:
+        """Delete a provisioned fixture as its owner (with optional fallback actors). Returns True if gone."""
         if fixture.cleaned_up:
             return True
         del_op = self.openapi.match_path("DELETE", fixture.resource.item_path)
         if del_op is None:
             return False
-        if not self.client.budget.can_afford(1):
-            return False
-        query = self.queries.queries_for(del_op.key, fixture.resource.owner) if self.queries is not None else {}
-        try:
-            obs = self.client.send(
-                Probe(
-                    self._next_id("cleanup"),
-                    fixture.resource.owner,
-                    "DELETE",
-                    fixture.resource.item_path,
-                    query=query,
-                    tag="cleanup",
+        candidates: list[str] = [fixture.resource.owner]
+        for fb in fallback_actors:
+            if fb and fb not in candidates:
+                candidates.append(fb)
+        for cleaner in candidates:
+            if not self.client.budget.can_afford(1):
+                return False
+            query = self.queries.queries_for(del_op.key, cleaner) if self.queries is not None else {}
+            try:
+                obs = self.client.send(
+                    Probe(
+                        self._next_id("cleanup"),
+                        cleaner,
+                        "DELETE",
+                        fixture.resource.item_path,
+                        query=query,
+                        tag="cleanup",
+                    )
                 )
-            )
-        except ProtectedOperationError:
-            return False
-        if obs.is_2xx or obs.is_not_found:
-            fixture.cleaned_up = True
-            return True
+            except ProtectedOperationError:
+                continue
+            if (obs.is_2xx and not is_soft_error_obs(obs)) or obs.is_not_found:
+                fixture.cleaned_up = True
+                return True
         return False
 
     @contextmanager

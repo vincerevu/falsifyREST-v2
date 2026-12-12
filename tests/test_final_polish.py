@@ -1100,4 +1100,462 @@ def test_role_lattice_mutation_concept_split_flags_readonly_role_and_ignores_edi
     assert not any(role == "editor" for role, _ in splits)
 
 
+def test_role_lattice_mutation_split_tolerates_single_buggy_delete() -> None:
+    """Read-only role with one buggy DELETE allow but >= 2 refused DELETE families still flags write splits."""
+    from falsifyrest.global_oracles.role_lattice import analyze_role_lattice
+    from falsifyrest.substrate.models import Observation, Probe
+
+    actors = {
+        "owner": Actor("owner", role="owner", tenant="t1"),
+        "viewer": Actor("viewer", role="viewer", tenant="t1"),
+    }
+    obs: list[Observation] = []
+    seq = 0
+
+    def add(actor: str, method: str, path: str, op_key: str, status: int) -> None:
+        nonlocal seq
+        seq += 1
+        obs.append(
+            Observation(
+                probe=Probe(f"p{seq}", actor, method, path, tag="grid_mutation"),
+                status_code=status,
+                body_json={"id": "1", "ok": True} if 200 <= status < 300 else {"err": "denied"},
+                content_type="application/json",
+                operation_key=op_key,
+            )
+        )
+
+    for _ in range(2):
+        for fam, path in (("/v1/a/{id}", "/v1/a/1"), ("/v1/b/{id}", "/v1/b/1"), ("/v1/rules/{id}", "/v1/rules/1")):
+            add("owner", "PATCH", path, f"PATCH {fam}", 200)
+            add("owner", "DELETE", path, f"DELETE {fam}", 200)
+        add("owner", "DELETE", "/v1/buggy/{id}", "DELETE /v1/buggy/{id}", 200)
+        # Viewer has 1 buggy DELETE allow, yet is refused DELETE & PATCH across 3 other families!
+        add("viewer", "DELETE", "/v1/buggy/1", "DELETE /v1/buggy/{id}", 200)
+        add("viewer", "DELETE", "/v1/a/1", "DELETE /v1/a/{id}", 403)
+        add("viewer", "DELETE", "/v1/b/1", "DELETE /v1/b/{id}", 403)
+        add("viewer", "DELETE", "/v1/rules/1", "DELETE /v1/rules/{id}", 403)
+        add("viewer", "PATCH", "/v1/a/1", "PATCH /v1/a/{id}", 403)
+        add("viewer", "PATCH", "/v1/b/1", "PATCH /v1/b/{id}", 403)
+        add("viewer", "PATCH", "/v1/rules/1", "PATCH /v1/rules/{id}", 200)
+        add("owner", "POST", "/v1/rules/", "POST /v1/rules/", 201)
+        add("viewer", "POST", "/v1/rules/", "POST /v1/rules/", 201)
+
+    anomalies = analyze_role_lattice(observations=obs, actors=actors, min_refusals=2)
+    splits = [(a.allowed_group, a.operation) for a in anomalies if a.kind == "ROLE_CONCEPT_SPLIT"]
+    assert ("viewer", "PATCH /v1/rules/{id}") in splits
+    assert ("viewer", "POST /v1/rules/") in splits
+
+
+def test_cross_scope_fk_injection_detects_post_patch_put_and_ignores_global_lookup(tmp_path: Path) -> None:
+    """FK injection flags POST/PATCH/PUT binding to a foreign-scoped parent and ignores global lookup FKs."""
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "FKInjectAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {}}}},
+            "/api/projects": {"get": {"responses": {"200": {}}}},
+            "/api/projects/{id}": {"get": {"responses": {"200": {}}}},
+            "/api/categories": {"get": {"responses": {"200": {}}}},
+            "/api/categories/{id}": {"get": {"responses": {"200": {}}}},
+            "/api/entries": {
+                "get": {"responses": {"200": {}}},
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["project", "category_id", "title"],
+                                    "properties": {
+                                        "project": {"type": "integer"},
+                                        "category_id": {"type": "integer"},
+                                        "title": {"type": "string"},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {}},
+                },
+            },
+            "/api/entries/{id}": {
+                "get": {"responses": {"200": {}}},
+                "patch": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "project": {"type": "integer"},
+                                        "category_id": {"type": "integer"},
+                                        "title": {"type": "string"},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {}},
+                },
+                "put": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "project": {"type": "integer"},
+                                        "category_id": {"type": "integer"},
+                                        "title": {"type": "string"},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {}},
+                },
+                "delete": {"responses": {"200": {}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "fk-inject.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    users = {
+        "tok-admin": {"id": "1", "role": "admin"},
+        "tok-a": {"id": "2", "role": "user", "team": "A"},
+        "tok-b": {"id": "3", "role": "user", "team": "B"},
+    }
+    projects = {
+        "10": {"id": 10, "name": "Proj A", "team": "A"},
+        "20": {"id": 20, "name": "Proj B", "team": "B"},
+    }
+    categories = {"1": {"id": 1, "name": "General"}}
+    entries: dict[str, dict[str, Any]] = {
+        "50": {"id": 50, "ownerId": "1", "project": 10, "category_id": 1, "title": "Admin entry"},
+        "100": {"id": 100, "ownerId": "2", "project": 10, "category_id": 1, "title": "A entry"},
+        "200": {"id": 200, "ownerId": "3", "project": 20, "category_id": 1, "title": "B entry"},
+    }
+    seq = 300
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        path = req.url.path
+        method = req.method.upper()
+        if user is None:
+            return httpx.Response(401)
+        if path == "/api/me":
+            return httpx.Response(200, json=user)
+        if path == "/api/categories":
+            return httpx.Response(200, json=list(categories.values())) if user["role"] == "admin" else httpx.Response(403)
+        if path.startswith("/api/categories/"):
+            return httpx.Response(200, json=categories["1"]) if user["role"] == "admin" else httpx.Response(403)
+        if path == "/api/projects":
+            if user["role"] == "admin":
+                return httpx.Response(200, json=list(projects.values()))
+            return httpx.Response(200, json=[p for p in projects.values() if p["team"] == user.get("team")])
+        if path.startswith("/api/projects/"):
+            pid = path.rsplit("/", 1)[-1]
+            proj = projects.get(pid)
+            if not proj:
+                return httpx.Response(404)
+            if user["role"] == "admin" or proj["team"] == user.get("team"):
+                return httpx.Response(200, json=proj)
+            return httpx.Response(403)
+        if path == "/api/entries" and method == "GET":
+            return httpx.Response(200, json=[e for e in entries.values() if e["ownerId"] == user["id"]])
+        if path == "/api/entries" and method == "POST":
+            body = json.loads(req.content.decode("utf-8") or "{}")
+            seq += 1
+            # Vulnerable: accepts ANY project ID without checking team membership!
+            item = {
+                "id": seq,
+                "ownerId": user["id"],
+                "project": int(body.get("project", 10)),
+                "category_id": int(body.get("category_id", 1)),
+                "title": body.get("title", "new"),
+            }
+            entries[str(seq)] = item
+            return httpx.Response(201, json=item)
+        if path.startswith("/api/entries/"):
+            eid = path.rsplit("/", 1)[-1]
+            item = entries.get(eid)
+            if item is None:
+                return httpx.Response(404)
+            # Item endpoints properly enforce owner check (only owner can read/edit/delete own entry!)
+            if item["ownerId"] != user["id"] and user["role"] != "admin":
+                return httpx.Response(403)
+            if method == "GET":
+                return httpx.Response(200, json=item)
+            if method in ("PATCH", "PUT"):
+                body = json.loads(req.content.decode("utf-8") or "{}")
+                # Vulnerable: accepts reparenting own entry to foreign project!
+                if "project" in body:
+                    item["project"] = int(body["project"])
+                if "title" in body:
+                    item["title"] = body["title"]
+                return httpx.Response(200, json=item)
+            if method == "DELETE":
+                del entries[eid]
+                return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://fkinject.local", openapi=spec_path, disposable=True),
+        output_dir=tmp_path / "out-fk",
+        actors=(
+            Actor("admin", role="admin", auth=AuthConfig(type="bearer", static_value="tok-admin")),
+            Actor("user_a", role="user", tenant="team_a", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor("user_b", role="user", tenant="team_b", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ),
+        budget=BudgetConfig(max_requests=600, timeout_seconds=60.0),
+    )
+
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    fk_findings = [c for c in summary.cases if c.reason == "REFUSAL_ANCHORED_CROSS_SCOPE_FK_INJECTION"]
+    fk_ops = {c.operation for c in fk_findings}
+    assert "POST /api/entries" in fk_ops
+    assert "PATCH /api/entries/{id}" in fk_ops
+    assert "PUT /api/entries/{id}" in fk_ops
+    assert all(c.measurements.get("fk_field") == "project" for c in fk_findings)
+    # All temporary fixtures cleaned up
+    assert set(entries.keys()) == {"50", "100", "200"}
+
+
+def test_soft_error_patch_retries_merged_body_and_dual_put_both_flagged(tmp_path: Path) -> None:
+    """When partial PATCH returns HTTP 200 soft-error, merged retry succeeds and dual PUT is also tested."""
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "SoftPatchDualAPI", "version": "1.0"},
+        "security": [{"bearerAuth": []}],
+        "paths": {
+            "/api/me": {"get": {"responses": {"200": {}}}},
+            "/api/tickets": {
+                "get": {"responses": {"200": {}}},
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["title", "category"],
+                                    "properties": {"title": {"type": "string"}, "category": {"type": "string"}},
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {}},
+                },
+            },
+            "/api/tickets/{id}": {
+                "get": {"responses": {"200": {}}},
+                "patch": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {"title": {"type": "string"}, "category": {"type": "string"}},
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {}},
+                },
+                "put": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {"title": {"type": "string"}, "category": {"type": "string"}},
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {}},
+                },
+                "delete": {"responses": {"200": {}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "softpatch.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    users = {"tok-a": {"id": "1", "name": "alice"}, "tok-b": {"id": "2", "name": "bob"}}
+    tickets: dict[str, dict[str, Any]] = {"1": {"id": 1, "ownerId": "1", "title": "t1", "category": "ops"}}
+    seq = 10
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        path = req.url.path
+        method = req.method.upper()
+        if user is None:
+            return httpx.Response(401)
+        if path == "/api/me":
+            return httpx.Response(200, json=user)
+        if path == "/api/tickets" and method == "GET":
+            return httpx.Response(200, json=[t for t in tickets.values() if t["ownerId"] == user["id"]])
+        if path == "/api/tickets" and method == "POST":
+            body = json.loads(req.content.decode("utf-8") or "{}")
+            seq += 1
+            item = {"id": seq, "ownerId": user["id"], "title": body.get("title", "x"), "category": body.get("category", "ops")}
+            tickets[str(seq)] = item
+            return httpx.Response(201, json={"status": "success", "payload": item})
+        if path.startswith("/api/tickets/"):
+            tid = path.rsplit("/", 1)[-1]
+            item = tickets.get(tid)
+            if item is None:
+                return httpx.Response(404)
+            if method == "GET":
+                return httpx.Response(200, json=item)
+            if method in ("PATCH", "PUT"):
+                body = json.loads(req.content.decode("utf-8") or "{}")
+                # Soft 200 error if required companion field 'category' is missing!
+                if "category" not in body:
+                    return httpx.Response(200, json={"status": "error", "messages": {"category": ["required"]}})
+                if "title" in body:
+                    item["title"] = body["title"]
+                return httpx.Response(200, json={"status": "success", "payload": item})
+            if method == "DELETE":
+                del tickets[tid]
+                return httpx.Response(200, json={"status": "success"})
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://softpatch.local", openapi=spec_path, disposable=True),
+        output_dir=tmp_path / "out-softpatch",
+        actors=(
+            Actor("alice", role="member", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor("bob", role="member", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ),
+        budget=BudgetConfig(max_requests=400, timeout_seconds=60.0),
+        grid=GridConfig(max_write_fields=1),
+    )
+
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "PATCH /api/tickets/{id}" in violated_ops
+    assert "PUT /api/tickets/{id}" in violated_ops
+
+
+def test_private_owner_filter_seed_catches_leak_when_snapshot_only_has_public(tmp_path: Path) -> None:
+    """When existing seeds are all PUBLIC, a disposable PRIVATE seed catches OWNER_FILTER leaks and cleans up."""
+    spec: dict[str, Any] = {
+        "openapi": "3.0.3",
+        "info": {"title": "PubSnapAPI", "version": "1.0"},
+        "paths": {
+            "/api/me": {"get": {"security": [{"bearerAuth": []}], "responses": {"200": {}}}},
+            "/api/note": {
+                "get": {
+                    "parameters": [{"name": "creatorId", "in": "query", "schema": {"type": "string"}}],
+                    "responses": {"200": {}},
+                },
+                "post": {
+                    "security": [{"bearerAuth": []}],
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["content", "visibility"],
+                                    "properties": {
+                                        "content": {"type": "string"},
+                                        "visibility": {"type": "string", "enum": ["PRIVATE", "PUBLIC"]},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"201": {}},
+                },
+            },
+            "/api/note/{id}": {
+                "get": {"responses": {"200": {}}},
+                "delete": {"security": [{"bearerAuth": []}], "responses": {"200": {}}},
+            },
+        },
+    }
+    spec_path = tmp_path / "pubsnap.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    users = {"tok-a": {"id": "1", "username": "alice"}, "tok-b": {"id": "2", "username": "bob"}}
+    # Snapshot contains ONLY PUBLIC notes!
+    notes: dict[str, dict[str, Any]] = {
+        "1": {"id": 1, "creatorId": "1", "content": "pub1", "visibility": "PUBLIC"},
+        "2": {"id": 2, "creatorId": "1", "content": "pub2", "visibility": "PUBLIC"},
+        "3": {"id": 3, "creatorId": "1", "content": "pub3", "visibility": "PUBLIC"},
+    }
+    seq = 10
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        auth = req.headers.get("authorization", "")
+        user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
+        path = req.url.path
+        method = req.method.upper()
+        if path == "/api/me":
+            return httpx.Response(200, json={"data": user}) if user else httpx.Response(401)
+        if path == "/api/note" and method == "GET":
+            cid = req.url.params.get("creatorId")
+            if cid is not None:
+                # Buggy OWNER_FILTER leaks PRIVATE notes when creatorId is specified!
+                return httpx.Response(200, json={"data": [n for n in notes.values() if n["creatorId"] == cid]})
+            # Unfiltered listing properly hides PRIVATE notes from non-owners
+            uid = user["id"] if user else None
+            vis = [n for n in notes.values() if n["visibility"] == "PUBLIC" or n["creatorId"] == uid]
+            return httpx.Response(200, json={"data": vis})
+        if path == "/api/note" and method == "POST":
+            if user is None:
+                return httpx.Response(401)
+            body = json.loads(req.content.decode("utf-8") or "{}")
+            seq += 1
+            item = {
+                "id": seq,
+                "creatorId": user["id"],
+                "content": body.get("content", "x"),
+                "visibility": body.get("visibility", "PRIVATE"),
+            }
+            notes[str(seq)] = item
+            return httpx.Response(201, json={"data": item})
+        if path.startswith("/api/note/"):
+            nid = path.rsplit("/", 1)[-1]
+            item = notes.get(nid)
+            if item is None:
+                return httpx.Response(404)
+            if method == "GET":
+                if item["visibility"] == "PUBLIC" or (user and item["creatorId"] == user["id"]):
+                    return httpx.Response(200, json={"data": item})
+                return httpx.Response(403)
+            if method == "DELETE":
+                if user is None or item["creatorId"] != user["id"]:
+                    return httpx.Response(403)
+                del notes[nid]
+                return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404)
+
+    cfg = RunConfig(
+        target=TargetConfig(base_url="http://pubsnap.local", openapi=spec_path, disposable=True),
+        output_dir=tmp_path / "out-pubsnap",
+        actors=(
+            Actor("alice", role="member", auth=AuthConfig(type="bearer", static_value="tok-a")),
+            Actor("bob", role="member", auth=AuthConfig(type="bearer", static_value="tok-b")),
+        ),
+        budget=BudgetConfig(max_requests=400, timeout_seconds=60.0),
+    )
+
+    summary = run_scan(cfg, transport=httpx.MockTransport(handler))
+    violated_ops = {f.operation for f in summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /api/note" in violated_ops
+    # Temporary private seed must be cleaned up!
+    assert set(notes.keys()) == {"1", "2", "3"}
+
+
+
 

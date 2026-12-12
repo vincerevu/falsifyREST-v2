@@ -500,8 +500,20 @@ def _detect_mutation_concept_splits(
     write_methods = ("PATCH", "PUT", "POST")
 
     for role in m.roles:
-        # An empirically read-only role has zero allowed DELETEs anywhere in this tenant.
-        if any(op.startswith("DELETE ") and m.cell.get((role, op)) == "ALLOW" for op in m.ops):
+        # An empirically non-mutating role is refused DELETE on at least 2 families and allowed on at most 1
+        # (tolerating a single buggy DELETE endpoint in the target while excluding editors/admins).
+        refused_delete_fams: set[str] = set()
+        allowed_delete_fams: set[str] = set()
+        for op in m.ops:
+            if not op.startswith("DELETE "):
+                continue
+            d_fam = _operation_family(op)
+            d_state = m.cell.get((role, op))
+            if d_state == "REFUSE" and len(m.role_refusals.get((role, op), ())) >= min_refusals:
+                refused_delete_fams.add(d_fam)
+            elif d_state == "ALLOW":
+                allowed_delete_fams.add(d_fam)
+        if len(allowed_delete_fams) > 1 or len(refused_delete_fams) <= len(allowed_delete_fams):
             continue
 
         refused_write_fams: set[str] = set()

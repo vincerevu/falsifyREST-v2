@@ -21,13 +21,22 @@ import httpx
 
 from falsifyrest.config import RunConfig
 from falsifyrest.engine.experiment import ExperimentRunner
-from falsifyrest.engine.fixtures import FixtureManager
+from falsifyrest.engine.fixtures import FixtureManager, ProvisionedFixture, _coerce_fk_value, _is_fk_field
 from falsifyrest.engine.observer import EffectObserver
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.global_oracles.role_lattice import analyze_role_lattice
 from falsifyrest.global_oracles.subject_exposure import analyze_subject_exposure
-from falsifyrest.grid.axes import Action, DeclaredChannel, LifecycleGrantPair
-from falsifyrest.grid.primitives import CellExecutor
+from falsifyrest.grid.axes import (
+    Action,
+    ActorSlot,
+    Cell,
+    CellOutcome,
+    Channel,
+    DeclaredChannel,
+    LifecycleGrantPair,
+    StateChange,
+)
+from falsifyrest.grid.primitives import CellExecutor, _role_rank
 from falsifyrest.grid.resolver import GridResolver
 from falsifyrest.grounding.acquisition import (
     acquire_from_trace,
@@ -53,6 +62,7 @@ from falsifyrest.substrate.models import (
     Finding,
     Probe,
     Resource,
+    ScopeEvidenceSource,
     Verdict,
     ViolationBasis,
     is_soft_error_obs,
@@ -537,6 +547,7 @@ def _stage_mutation_grid(
                 if write_method and write_mutations and w_key not in tested_mutation_ops:
                     tested_mutation_ops.add(w_key)
                     patch_had_decisive = False
+                    patch_had_violated = False
                     for idx, changes in enumerate(write_mutations):
                         if not budget.can_afford(15):
                             raise BudgetExhaustedError("Budget exhausted before WRITE case")
@@ -555,7 +566,9 @@ def _stage_mutation_grid(
                             cases.append(cr)
                             if cr.verdict in (Verdict.VIOLATED, Verdict.SUPPORTED):
                                 patch_had_decisive = True
-                    if write_method == "PATCH" and not patch_had_decisive:
+                            if cr.verdict == Verdict.VIOLATED:
+                                patch_had_violated = True
+                    if write_method == "PATCH" and (not patch_had_decisive or patch_had_violated):
                         put_method, put_mutations = executor.pick_write_mutations(resource, max_fields=1, methods=("PUT",))
                         if put_method == "PUT" and put_mutations and budget.can_afford(15):
                             put_op = openapi.match_path("PUT", resource.item_path)
@@ -660,6 +673,368 @@ def _stage_mutation_grid(
                 cases.append(adjudicate_grid_evidence(lc_ev))
 
 
+def _seed_private_owner_filter_fixtures(
+    *,
+    client: HTTPClient,
+    openapi: OpenAPISpec,
+    pool: SeedPool,
+    fixtures: FixtureManager,
+    priors: NamePriors,
+    executor: CellExecutor,
+) -> list[ProvisionedFixture]:
+    """Create 1 disposable restricted seed on OWNER_FILTER collections whose current seeds are all public."""
+    created: list[ProvisionedFixture] = []
+    auth_actors = [a for a in client.actors.values() if not a.anonymous]
+    if len(auth_actors) < 2:
+        return created
+
+    for col_op in openapi.operations_by_method("GET"):
+        if col_op.path_params or not any(priors.is_owner_query_param(str(qp.get("name", ""))) for qp in col_op.query_params):
+            continue
+        item_op = find_item_operation(openapi, col_op.path)
+        if item_op is None or openapi.get("POST", col_op.path) is None:
+            continue
+        existing = pool.for_operation(item_op.path)
+        if not existing:
+            continue
+        plan = executor._find_access_field_plan(existing[0])
+        if plan is None:
+            # Also inspect POST request schema for an access-control enum/boolean field.
+            post_op = openapi.get("POST", col_op.path)
+            if post_op and isinstance(post_op.request_schema, dict):
+                props = post_op.request_schema.get("properties")
+                if isinstance(props, dict):
+                    for fname, fschema in props.items():
+                        if not isinstance(fschema, dict) or fschema.get("readOnly"):
+                            continue
+                        ev = fschema.get("enum")
+                        if isinstance(ev, list) and len(ev) >= 2:
+                            opens = [v for v in ev if isinstance(v, str) and priors.classify_access_enum_value(v) == "OPEN"]
+                            rests = [v for v in ev if isinstance(v, str) and priors.classify_access_enum_value(v) == "RESTRICTED"]
+                            if len(opens) == 1 and len(rests) == 1:
+                                plan = (fname, opens[0], rests[0])
+                                break
+        if plan is None:
+            continue
+        fname, _open_val, restricted_val = plan
+        has_restricted = any(
+            isinstance(r.body, dict) and str((unwrap_object(r.body) or {}).get(fname, "")).upper() == str(restricted_val).upper()
+            for r in existing
+        )
+        if has_restricted or not client.budget.can_afford(4):
+            continue
+        owner_name = existing[0].owner
+        fx = fixtures.create_fixture(
+            owner=owner_name,
+            collection_path=col_op.path,
+            overrides={fname: restricted_val},
+        )
+        if fx is not None:
+            created.append(fx)
+            pool.add(fx.resource)
+    return created
+
+
+def _collect_tenant_exclusive_ids(
+    verified_identities: dict[str, Any],
+    pool: SeedPool,
+    actors: dict[str, Any],
+) -> dict[str, str]:
+    """Return ``id_str -> single_tenant`` for IDs observed exclusively under one configured tenant."""
+    id_tenants: dict[str, set[str]] = defaultdict(set)
+    for actor_name, ident in verified_identities.items():
+        actor = actors.get(actor_name)
+        tenant = actor.tenant if actor is not None else None
+        if not tenant:
+            continue
+        raw = getattr(ident, "raw_body", None)
+        body = unwrap_object(raw) if isinstance(raw, dict) else None
+        if isinstance(body, dict):
+            for v in body.values():
+                if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
+                    id_tenants[str(v).strip()].add(tenant)
+                elif isinstance(v, dict):
+                    for pk in ("id", "uuid", "_id"):
+                        sv = v.get(pk)
+                        if isinstance(sv, (str, int)) and not isinstance(sv, bool) and str(sv).strip():
+                            id_tenants[str(sv).strip()].add(tenant)
+    for res in pool.all_resources():
+        if res.tenant:
+            id_tenants[res.resource_id].add(res.tenant)
+    return {rid: next(iter(tenants)) for rid, tenants in id_tenants.items() if len(tenants) == 1}
+
+
+def _resolve_fk_parent_resources(
+    *,
+    col_path: str,
+    op_key: str,
+    fk_field: str,
+    pool: SeedPool,
+    fixtures: FixtureManager,
+    tenant_exclusive: dict[str, str] | None = None,
+) -> list[Resource]:
+    """Resolve up to 3 distinct-owner/tenant parent ``Resource`` seeds referenced by ``fk_field``."""
+    parent_cols: list[str] = []
+    for ppath in fixtures._param_producers.get((op_key, fk_field), ()):
+        norm = ppath.rstrip("/") or "/"
+        if norm not in parent_cols:
+            parent_cols.append(norm)
+    stem = normalize_stem(fk_field)
+    if stem:
+        for ppath in pool.stems().get(stem, ()):
+            norm = ppath.rstrip("/") or "/"
+            if norm not in parent_cols:
+                parent_cols.append(norm)
+    if not parent_cols:
+        # Data-driven fallback: match an observed nested FK value in col_path to an existing harvested resource.
+        sample_fk = pool.nested_field_id(col_path, fk_field)
+        if sample_fk:
+            matched_res = pool.find(sample_fk)
+            if matched_res is not None and matched_res.collection_path:
+                parent_cols.append(matched_res.collection_path.rstrip("/") or "/")
+
+    t_excl = tenant_exclusive or {}
+    matching = [
+        res
+        for res in pool.all_resources()
+        if res.collection_path and (res.collection_path.rstrip("/") or "/") in parent_cols
+    ]
+    selected: list[Resource] = []
+    seen_ids: set[str] = set()
+    seen_buckets: set[tuple[str, str | None]] = set()
+    # Pass 1: one resource per distinct (owner, tenant) bucket first
+    for res in matching:
+        bucket = (res.owner, t_excl.get(res.resource_id) or res.tenant)
+        if bucket in seen_buckets or res.resource_id in seen_ids:
+            continue
+        seen_buckets.add(bucket)
+        seen_ids.add(res.resource_id)
+        selected.append(res)
+        if len(selected) >= 4:
+            return selected
+    # Pass 2: fill remaining slots (up to 4) so admin-harvested multi-tenant parents (e.g. Project A & Project B) are all covered
+    for res in matching:
+        if res.resource_id in seen_ids:
+            continue
+        seen_ids.add(res.resource_id)
+        selected.append(res)
+        if len(selected) >= 4:
+            break
+    return selected
+
+
+def _stage_fk_injection(
+    *,
+    client: HTTPClient,
+    openapi: OpenAPISpec,
+    budget: RequestBudget,
+    deadline: Deadline,
+    pool: SeedPool,
+    fixtures: FixtureManager,
+    runner: ExperimentRunner,
+    executor: CellExecutor,
+    priors: NamePriors,
+    verified_identities: dict[str, Any],
+    cases: list[CaseResult],
+) -> None:
+    """Stage 3 Pass 3: Refusal-anchored Cross-Scope Foreign-Key Injection on POST / PATCH / PUT."""
+    auth_actors = [a for a in client.actors.values() if not a.anonymous]
+    if len(auth_actors) < 2:
+        return
+    tenant_exclusive = _collect_tenant_exclusive_ids(verified_identities, pool, client.actors)
+    known_stems = set(pool.stems().keys())
+    scope_cache: dict[tuple[str, str, str], Anchor | None] = {}
+    violated_ops: set[str] = set()
+
+    def _verify_foreign_parent_anchor(parent: Resource, tester_name: str) -> Anchor | None:
+        key = (parent.operation_path, parent.resource_id, tester_name)
+        if key in scope_cache:
+            return scope_cache[key]
+        tester = client.actors[tester_name]
+        # Path 1: LISTING_EXCLUSION on parent collection (pure behavioral proof parent is scoped away from tester).
+        if parent.collection_path and budget.can_afford(3):
+            list_cell = Cell(ActorSlot.TESTER, Channel.LISTING.value, StateChange.DEFAULT, Action.READ)
+            m_list = executor.execute(list_cell, resource=parent, actor_name=tester_name)
+            if m_list.outcome == CellOutcome.WITHHELD and m_list.anchor is not None:
+                if m_list.anchor.source == ScopeEvidenceSource.LISTING_EXCLUSION:
+                    scope_cache[key] = m_list.anchor
+                    return m_list.anchor
+                # Path 2a: Cross-tenant SERVER_REFUSAL on parent collection for tenant-exclusive parent ID.
+                parent_tenant = tenant_exclusive.get(parent.resource_id) or parent.tenant
+                if (
+                    m_list.anchor.source == ScopeEvidenceSource.SERVER_REFUSAL
+                    and parent_tenant is not None
+                    and tester.tenant != parent_tenant
+                ):
+                    scope_cache[key] = m_list.anchor
+                    return m_list.anchor
+        # Path 2b: Cross-tenant SERVER_REFUSAL on parent BY_ID for tenant-exclusive parent ID.
+        parent_tenant = tenant_exclusive.get(parent.resource_id) or parent.tenant
+        if parent_tenant is not None and tester.tenant != parent_tenant and budget.can_afford(3):
+            by_id_cell = Cell(ActorSlot.TESTER, Channel.BY_ID.value, StateChange.DEFAULT, Action.READ)
+            m_item = executor.execute(by_id_cell, resource=parent, actor_name=tester_name)
+            if (
+                m_item.outcome == CellOutcome.WITHHELD
+                and m_item.anchor is not None
+                and m_item.anchor.source == ScopeEvidenceSource.SERVER_REFUSAL
+            ):
+                scope_cache[key] = m_item.anchor
+                return m_item.anchor
+        scope_cache[key] = None
+        return None
+
+    for post_op in openapi.operations_by_method("POST"):
+        deadline.check()
+        if post_op.path_params or priors.is_self_identity_path(post_op.path) or _AUTH_OR_ADMIN_POST_RE.search(post_op.path):
+            continue
+        if not isinstance(post_op.request_schema, dict):
+            continue
+        props = post_op.request_schema.get("properties")
+        if not isinstance(props, dict) or not props:
+            continue
+        col_norm = post_op.path.rstrip("/") or "/"
+        item_op = find_item_operation(openapi, post_op.path)
+        mut_ops = [
+            (m, openapi.get(m, item_op.path))
+            for m in ("PATCH", "PUT")
+            if item_op is not None and openapi.get(m, item_op.path) is not None
+        ]
+
+        fk_fields = [
+            (fname, fschema if isinstance(fschema, dict) else None)
+            for fname, fschema in props.items()
+            if (
+                (post_op.key, fname) in fixtures._param_producers
+                or _is_fk_field(fname, fschema if isinstance(fschema, dict) else None, known_stems)
+            )
+        ]
+        if not fk_fields:
+            continue
+
+        for fk_field, prop_schema in fk_fields:
+            parents = _resolve_fk_parent_resources(
+                col_path=col_norm,
+                op_key=post_op.key,
+                fk_field=fk_field,
+                pool=pool,
+                fixtures=fixtures,
+                tenant_exclusive=tenant_exclusive,
+            )
+            if not parents:
+                continue
+
+            for parent in parents:
+                parent_tenant = tenant_exclusive.get(parent.resource_id) or parent.tenant
+                # Select up to 3 representative testers: distinct cross-tenant low-role actors + lowest-privilege actor.
+                candidates = [a for a in auth_actors if a.name != parent.owner]
+                candidates.sort(
+                    key=lambda a: (
+                        0 if (parent_tenant is not None and a.tenant is not None and a.tenant != parent_tenant) else 1,
+                        _role_rank(a.role),
+                        a.name,
+                    )
+                )
+                picked: list[Any] = []
+                seen_tenants: set[str | None] = set()
+                for cand in candidates:
+                    if cand.tenant not in seen_tenants:
+                        seen_tenants.add(cand.tenant)
+                        picked.append(cand)
+                        if len(picked) >= 2:
+                            break
+                lowest = min(candidates, key=lambda a: (_role_rank(a.role), a.name), default=None)
+                if lowest is not None and lowest not in picked:
+                    picked.append(lowest)
+
+                coerced_val = _coerce_fk_value(parent.resource_id, prop_schema)
+                for tester in picked:
+                    deadline.check()
+                    if not budget.can_afford(12):
+                        return
+                    parent_anchor = _verify_foreign_parent_anchor(parent, tester.name)
+                    if parent_anchor is None:
+                        continue
+
+                    if post_op.key not in violated_ops and budget.can_afford(8):
+                        create_out = runner.run_fk_create(
+                            tester=tester.name,
+                            parent_owner=parent.owner,
+                            collection_path=post_op.path,
+                            fk_field=fk_field,
+                            foreign_value=coerced_val,
+                            repetitions=2,
+                            disposable=True,
+                        )
+                        if create_out.reproduced_effect:
+                            violated_ops.add(post_op.key)
+                            cases.append(
+                                CaseResult(
+                                    case_id=f"fk:{post_op.key}:{fk_field}:{parent.resource_id}:{tester.name}",
+                                    operation=post_op.key,
+                                    tester=tester.name,
+                                    owner=parent.owner,
+                                    resource_id=parent.resource_id,
+                                    verdict=Verdict.VIOLATED,
+                                    reason="REFUSAL_ANCHORED_CROSS_SCOPE_FK_INJECTION",
+                                    violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+                                    evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+                                    anchors=[parent_anchor],
+                                    measurements={
+                                        "action": "WRITE",
+                                        "fk_field": fk_field,
+                                        "foreign_parent_id": parent.resource_id,
+                                        "primary_statuses": list(create_out.treatment_statuses),
+                                        "evidence": list(create_out.evidence_tags),
+                                    },
+                                )
+                            )
+
+                    for m_name, m_op in mut_ops:
+                        if m_op is None or m_op.key in violated_ops or not budget.can_afford(12):
+                            continue
+                        raw_m_props = (
+                            m_op.request_schema.get("properties")
+                            if isinstance(m_op.request_schema, dict)
+                            else None
+                        )
+                        m_props: dict[str, Any] = raw_m_props if isinstance(raw_m_props, dict) else {}
+                        if fk_field not in m_props:
+                            continue
+                        upd_out = runner.run_fk_update(
+                            tester=tester.name,
+                            parent_owner=parent.owner,
+                            collection_path=post_op.path,
+                            fk_field=fk_field,
+                            foreign_value=coerced_val,
+                            method=m_name,
+                            repetitions=2,
+                            disposable=True,
+                        )
+                        if upd_out.reproduced_effect:
+                            violated_ops.add(m_op.key)
+                            cases.append(
+                                CaseResult(
+                                    case_id=f"fk:{m_op.key}:{fk_field}:{parent.resource_id}:{tester.name}",
+                                    operation=m_op.key,
+                                    tester=tester.name,
+                                    owner=parent.owner,
+                                    resource_id=parent.resource_id,
+                                    verdict=Verdict.VIOLATED,
+                                    reason="REFUSAL_ANCHORED_CROSS_SCOPE_FK_INJECTION",
+                                    violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+                                    evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+                                    anchors=[parent_anchor],
+                                    measurements={
+                                        "action": "WRITE",
+                                        "fk_field": fk_field,
+                                        "foreign_parent_id": parent.resource_id,
+                                        "primary_statuses": list(upd_out.treatment_statuses),
+                                        "evidence": list(upd_out.evidence_tags),
+                                    },
+                                )
+                            )
+
+
 def _stage_global_oracles(
     *,
     config: RunConfig,
@@ -729,6 +1104,7 @@ def run_scan(
         )
         llm = LLMProposer(config.llm, transport=llm_transport)
 
+        temp_seed_fixtures: list[ProvisionedFixture] = []
         try:
             verified_identities, declared_channels, lifecycle_pairs = _stage_grounding(
                 config=config,
@@ -766,6 +1142,15 @@ def run_scan(
                 observer=observer,
                 disposable=config.target.disposable,
             )
+            if config.target.disposable:
+                temp_seed_fixtures = _seed_private_owner_filter_fixtures(
+                    client=client,
+                    openapi=openapi,
+                    pool=pool,
+                    fixtures=fixtures,
+                    priors=priors,
+                    executor=executor,
+                )
             resolver = GridResolver(
                 executor=executor,
                 actors=client.actors,
@@ -778,6 +1163,9 @@ def run_scan(
                 max_per_operation=config.grid.max_seeds_per_operation,
                 priors=priors,
             )
+            for tfx in temp_seed_fixtures:
+                if tfx.resource not in balanced_resources:
+                    balanced_resources.append(tfx.resource)
 
             _stage_read_grid(
                 balanced_resources=balanced_resources,
@@ -808,10 +1196,27 @@ def run_scan(
                     lifecycle_pairs=lifecycle_pairs,
                     cases=cases,
                 )
+                if config.grid.enable_write_delete:
+                    _stage_fk_injection(
+                        client=client,
+                        openapi=openapi,
+                        budget=budget,
+                        deadline=deadline,
+                        pool=pool,
+                        fixtures=fixtures,
+                        runner=runner,
+                        executor=executor,
+                        priors=priors,
+                        verified_identities=verified_identities,
+                        cases=cases,
+                    )
         except BudgetExhaustedError:
             stopped_early = "BUDGET_EXHAUSTED"
         except DeadlineExpiredError:
             stopped_early = "DEADLINE_EXPIRED"
+        finally:
+            for tfx in temp_seed_fixtures:
+                fixtures.cleanup(tfx)
 
         _stage_global_oracles(
             config=config,
