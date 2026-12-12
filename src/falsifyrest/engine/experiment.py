@@ -12,6 +12,7 @@ from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.substrate.budget import BudgetExhaustedError
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import Observation, Probe, Resource, is_soft_error_obs, unwrap_object
+from falsifyrest.substrate.openapi import match_trailing_slash
 
 _OPPOSITE_VALUE_PAIRS: dict[str, str] = {
     "PRIVATE": "PUBLIC",
@@ -173,6 +174,7 @@ class ExperimentRunner:
         query: dict[str, Any] | None = None,
         repetitions: int = 2,
         require_identity: bool = True,
+        collection_mode: bool = False,
         tag: str = "treatment",
     ) -> ExperimentOutcome:
         """Execute a controlled READ experiment: owner positive control + repeated tester reads."""
@@ -211,7 +213,11 @@ class ExperimentRunner:
                 reason=str(exc),
             )
 
-        ctrl_effect = self.observer.observe_read(ctrl_obs, expected_resource=resource)
+        ctrl_effect = self.observer.observe_read(
+            ctrl_obs,
+            expected_resource=resource,
+            collection_mode=collection_mode,
+        )
         if not ctrl_effect.has_effect:
             return ExperimentOutcome(
                 status="CONTROL_FAILED",
@@ -247,7 +253,13 @@ class ExperimentRunner:
                     control_observation=ctrl_obs,
                 )
             t_obs.append(obs)
-            t_effects.append(self.observer.observe_read(obs, expected_resource=resource))
+            t_effects.append(
+                self.observer.observe_read(
+                    obs,
+                    expected_resource=resource,
+                    collection_mode=collection_mode,
+                )
+            )
 
         return _summarize_trials(ctrl_obs, t_obs, t_effects)
 
@@ -707,10 +719,14 @@ class ExperimentRunner:
                 reason="FIXTURE_PROVISION_FAILED",
             )
         item_get_key = f"GET {ctrl_fx.resource.operation_path}"
-        action_key = f"POST {ctrl_fx.resource.operation_path.rstrip('/')}/{suffix}"
+        raw_action_tpl = f"{ctrl_fx.resource.operation_path.rstrip('/')}/{suffix}"
+        action_op = self.client.openapi.get("POST", raw_action_tpl) if self.client.openapi else None
+        action_tpl = action_op.path if action_op is not None else raw_action_tpl
+        action_key = f"POST {action_tpl}"
         owner_item_query = self.queries.queries_for(item_get_key, owner)
         owner_action_query = self.queries.queries_for(action_key, owner)
         tester_action_query = self.queries.queries_for(action_key, tester)
+        ctrl_action_path = match_trailing_slash(f"{ctrl_fx.resource.item_path.rstrip('/')}/{suffix}", action_tpl)
         try:
             before_ctrl = self.client.send(
                 Probe(
@@ -727,7 +743,7 @@ class ExperimentRunner:
                     self._next_id("pa_ctrl"),
                     owner,
                     "POST",
-                    f"{ctrl_fx.resource.item_path.rstrip('/')}/{suffix}",
+                    ctrl_action_path,
                     query=owner_action_query,
                     body=body,
                     tag="control",
@@ -800,7 +816,7 @@ class ExperimentRunner:
                         self._next_id("pa_treat"),
                         tester,
                         "POST",
-                        f"{fx.resource.item_path.rstrip('/')}/{suffix}",
+                        match_trailing_slash(f"{fx.resource.item_path.rstrip('/')}/{suffix}", action_tpl),
                         query=tester_action_query,
                         body=body,
                         tag=tag,

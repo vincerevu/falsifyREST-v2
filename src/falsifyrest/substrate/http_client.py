@@ -49,14 +49,28 @@ class HTTPClient:
         self._is_protected = is_protected
         self.default_timeout = default_timeout
         self.ledger: list[Observation] = []
-        self._client = httpx.Client(
-            base_url=self.base_url,
-            transport=transport,
-            follow_redirects=False,
-        )
+        self._transport = transport
+        self._clients: dict[str, httpx.Client] = {}
+
+    def _client_for(self, actor: Actor) -> httpx.Client:
+        """Return an actor-isolated httpx.Client so cookies never leak across actors."""
+        key = actor.name
+        client = self._clients.get(key)
+        if client is None:
+            client = httpx.Client(
+                base_url=self.base_url,
+                transport=self._transport,
+                follow_redirects=False,
+            )
+            self._clients[key] = client
+        if actor.anonymous:
+            client.cookies.clear()
+        return client
 
     def close(self) -> None:
-        self._client.close()
+        for client in self._clients.values():
+            client.close()
+        self._clients.clear()
 
     def __enter__(self) -> HTTPClient:
         return self
@@ -135,7 +149,10 @@ class HTTPClient:
                     req_kwargs["data"] = probe.body
             elif probe.body is not None:
                 req_kwargs["json"] = probe.body
-            response = self._client.request(**req_kwargs)
+            http_client = self._client_for(actor)
+            response = http_client.request(**req_kwargs)
+            if actor.anonymous:
+                http_client.cookies.clear()
             if response.status_code == 429 and self.budget.can_afford(1):
                 retry_hdr = response.headers.get("retry-after", "")
                 try:
@@ -147,7 +164,9 @@ class HTTPClient:
                     time.sleep(wait_s)
                     self.budget.consume(1, stage=_stage_for_tag(probe.tag))
                     req_kwargs["timeout"] = self.deadline.http_timeout(self.default_timeout)
-                    response = self._client.request(**req_kwargs)
+                    response = http_client.request(**req_kwargs)
+                    if actor.anonymous:
+                        http_client.cookies.clear()
             elapsed_ms = (time.monotonic() - started) * 1000.0
             body_text = response.text
             content_type = response.headers.get("content-type", "")

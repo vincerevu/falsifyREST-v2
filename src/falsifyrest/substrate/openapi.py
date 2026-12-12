@@ -154,6 +154,17 @@ def _extract_2xx_response_schema(doc: dict[str, Any], op_raw: dict[str, Any]) ->
     return None
 
 
+def match_trailing_slash(path: str, template: str | None) -> str:
+    """Align trailing slash of a concrete ``path`` with its OpenAPI ``template``."""
+    if not template or path == "/":
+        return path
+    if template.endswith("/") and not path.endswith("/"):
+        return f"{path}/"
+    if not template.endswith("/") and path.endswith("/"):
+        return path.rstrip("/")
+    return path
+
+
 def _compile_path_regex(template: str) -> tuple[re.Pattern[str], int]:
     """Compile an OpenAPI path template to a regex and specificity score (static segments count)."""
     parts = [p for p in template.strip("/").split("/") if p]

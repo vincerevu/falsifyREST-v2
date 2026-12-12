@@ -18,7 +18,12 @@ from falsifyrest.substrate.models import (
     is_soft_error_obs,
     unwrap_object,
 )
-from falsifyrest.substrate.openapi import OpenAPISpec, generate_multipart, generate_payload
+from falsifyrest.substrate.openapi import (
+    OpenAPISpec,
+    generate_multipart,
+    generate_payload,
+    match_trailing_slash,
+)
 
 _STRIP_CLONE_KEYS = frozenset(
     {"id", "uuid", "_id", "createdat", "created_at", "updatedat", "updated_at", "creatorid", "ownerid"}
@@ -305,7 +310,7 @@ class FixtureManager:
                 continue
             t_stem = normalize_stem(tail)
             if t_stem == col_stem or col_stem.endswith(t_stem):
-                return op, f"{parent_path.rstrip('/')}/{tail}"
+                return op, match_trailing_slash(f"{parent_path.rstrip('/')}/{tail}", op.path)
         return None
 
     def create_fixture(
@@ -351,7 +356,7 @@ class FixtureManager:
         if not rid:
             return None
 
-        item_path = f"{collection_path.rstrip('/')}/{rid}"
+        item_path = match_trailing_slash(f"{collection_path.rstrip('/')}/{rid}", item_op.path)
         owner_actor = self.client.actors.get(owner)
         res = Resource(
             resource_id=rid,
@@ -388,9 +393,10 @@ class FixtureManager:
         if obs is not None and obs.is_2xx and not is_soft_error_obs(obs) and isinstance(obs.body_json, dict):
             rid = extract_resource_id(obs.body_json)
             if rid:
-                del_path = f"{post_op.path.rstrip('/')}/{rid}"
-                del_op = self.openapi.match_path("DELETE", del_path)
+                raw_del_path = f"{post_op.path.rstrip('/')}/{rid}"
+                del_op = self.openapi.match_path("DELETE", raw_del_path)
                 if del_op is not None:
+                    del_path = match_trailing_slash(raw_del_path, del_op.path)
                     for cleaner in [actor, *(cleanup_actors or [])]:
                         if not self.client.budget.can_afford(1):
                             break

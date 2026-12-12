@@ -58,6 +58,7 @@ class IdentityBinder:
         self._cache: dict[str, ActorIdentity] = {}
         self._probe_seq = 0
         self._collision_detected = False
+        self._bootstrapped = False
 
     def _next_id(self, actor: str) -> str:
         self._probe_seq += 1
@@ -137,8 +138,10 @@ class IdentityBinder:
                     unique_values=unique_vals,
                     raw_body=responses[actor_name].body_json,
                 )
+            self._bootstrapped = True
             return dict(self._cache)
 
+        self._bootstrapped = True
         return {}
 
     def _pick_principal_field(self, scalars_by_actor: dict[str, dict[str, str]]) -> str | None:
@@ -191,7 +194,8 @@ class IdentityBinder:
         if not refresh and actor_name in self._cache:
             return self._cache[actor_name]
         if self.endpoint is None:
-            self.bootstrap()
+            if not self._bootstrapped or refresh:
+                self.bootstrap()
             if self._collision_detected:
                 return None
             return self._cache.get(actor_name)
@@ -207,11 +211,40 @@ class IdentityBinder:
             return None
         return cached
 
+    def _has_verified_distinct_credentials(self, owner: str, tester: str) -> bool:
+        """Fallback when the spec has no live /me route: require distinct active credentials observed with 2xx."""
+        if not self._bootstrapped or self.endpoint is not None or self._collision_detected:
+            return False
+        owner_actor = self.client.actors.get(owner)
+        tester_actor = self.client.actors.get(tester)
+        if owner_actor is None or owner_actor.anonymous or owner_actor.auth is None:
+            return False
+        owner_secret = owner_actor.auth.resolve_secret()
+        if not owner_secret:
+            return False
+        owner_2xx = any(
+            obs.probe.actor == owner and obs.is_2xx and not obs.is_html
+            for obs in self.client.ledger
+        )
+        if not owner_2xx:
+            return False
+        if tester_actor is not None and tester_actor.anonymous:
+            return True
+        if tester_actor is None or tester_actor.auth is None:
+            return False
+        tester_secret = tester_actor.auth.resolve_secret()
+        if not tester_secret or tester_secret == owner_secret:
+            return False
+        return any(
+            obs.probe.actor == tester and obs.is_2xx and not obs.is_html
+            for obs in self.client.ledger
+        )
+
     def is_verified_pair(self, owner: str, tester: str) -> bool:
         """Verify both actors have valid, distinct server identities (anonymous tester allowed)."""
         owner_id = self.verify(owner)
         if owner_id is None:
-            return False
+            return self._has_verified_distinct_credentials(owner, tester)
         tester_actor = self.client.actors.get(tester)
         if tester_actor is not None and tester_actor.anonymous:
             return True

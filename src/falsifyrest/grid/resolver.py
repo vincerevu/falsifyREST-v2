@@ -19,7 +19,16 @@ from falsifyrest.grid.predictions import predict, refutes
 from falsifyrest.grid.primitives import CellExecutor, CellMeasurement, resolve_actor_slots
 from falsifyrest.grid.selector import build_candidate_cells, build_discovery_cells, select_next_cell
 from falsifyrest.grounding.seed_pool import normalize_stem
+from falsifyrest.priors.naming import HIGH_PRIVILEGE_ROLE_WORDS
 from falsifyrest.substrate.models import Actor, Anchor, Operation, Resource, ScopeEvidenceSource
+
+
+def _is_admin_actor(actor: Actor, server_role: str | None = None) -> bool:
+    for role in (actor.role, server_role or ""):
+        low = role.lower()
+        if any(w in low for w in HIGH_PRIVILEGE_ROLE_WORDS):
+            return True
+    return False
 
 _OWNER_FIELD_KEYS: frozenset[str] = frozenset(
     {
@@ -556,6 +565,28 @@ class GridResolver:
         evidence.alive_hypotheses = set(scope.alive)
         evidence.refuted_hypotheses = set(scope.refuted)
         evidence.anchors = list(scope.anchors)
+
+        # Privilege-direction guard: within the same instance (not cross-tenant), a strictly
+        # higher-privileged ADMIN accessing a non-admin owner's resource is expected administrative
+        # entitlement (ROLE_ENTITLED) unless the server explicitly refused the ADMIN actor itself.
+        diff_tenant = (
+            owner_actor.tenant is not None
+            and tester_actor.tenant is not None
+            and owner_actor.tenant != tester_actor.tenant
+        )
+        tester_ident = self.executor.identity.verify(tester_name)
+        owner_ident = self.executor.identity.verify(resource.owner)
+        tester_is_admin = _is_admin_actor(tester_actor, tester_ident.server_role if tester_ident else None)
+        owner_is_admin = _is_admin_actor(owner_actor, owner_ident.server_role if owner_ident else None)
+        tester_directly_refused = any(
+            a.source == ScopeEvidenceSource.SERVER_REFUSAL and a.actor == tester_name
+            for a in evidence.anchors
+        )
+        if not diff_tenant and tester_is_admin and not owner_is_admin and not tester_directly_refused:
+            evidence.alive_hypotheses.add(IntentHypothesis.ROLE_ENTITLED)
+            evidence.refuted_hypotheses.discard(IntentHypothesis.ROLE_ENTITLED)
+            return [evidence]
+
         self._attach_owner_field_evidence(
             evidence,
             resource=resource,

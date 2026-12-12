@@ -12,10 +12,12 @@ from typing import Any
 
 from falsifyrest.substrate.models import (
     COLLECTION_ENVELOPE_KEYS,
+    PRIMARY_ID_KEYS,
     Actor,
     Anchor,
     Observation,
     ScopeEvidenceSource,
+    extract_collection_list,
     is_soft_auth_refusal_obs,
     is_soft_error_body,
 )
@@ -25,7 +27,22 @@ _SECRET_VALUE_RE = re.compile(
     r"^(eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}|(sk|pk|tok|key|secret)_[A-Za-z0-9_-]{8,})$"
 )
 _NON_RECORD_SUBPATHS: frozenset[str] = frozenset(
-    {"health", "ping", "status", "version", "info", "me", "self", "schema", "count", "summary", "metrics"}
+    {
+        "health",
+        "ping",
+        "status",
+        "version",
+        "info",
+        "me",
+        "self",
+        "schema",
+        "count",
+        "summary",
+        "metrics",
+        "permissions",
+        "preferences",
+        "settings",
+    }
 )
 _META_ONLY_KEYS: frozenset[str] = frozenset(
     {"total", "count", "page", "limit", "offset", "status", "ok", "success", "message", "messages", "pagination"}
@@ -376,6 +393,76 @@ def _detect_channel_denials(
     return anomalies, emitted
 
 
+def _extract_response_item_ids(obs: Observation) -> set[str]:
+    """Return primary item IDs from a JSON collection/object response, or empty set if none."""
+    if not _is_allow(obs) or not obs.is_json:
+        return set()
+    items = extract_collection_list(obs.body_json)
+    ids: set[str] = set()
+    if items is not None:
+        for item in items:
+            if isinstance(item, dict):
+                for pk in PRIMARY_ID_KEYS:
+                    val = item.get(pk)
+                    if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip():
+                        ids.add(str(val).strip())
+                        break
+        return ids
+    if isinstance(obs.body_json, dict):
+        for pk in PRIMARY_ID_KEYS:
+            val = obs.body_json.get(pk)
+            if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip():
+                ids.add(str(val).strip())
+                break
+    return ids
+
+
+def _looks_self_scoped_static_child(
+    m: _TenantRoleMatrix,
+    *,
+    role: str,
+    r_op: str,
+    a_op: str,
+    a_obs: list[Observation],
+) -> bool:
+    """Return True if a zero-param static child GET looks caller-scoped rather than a shared collection leak."""
+    # Non-list object without any primary record ID (e.g. caller capability/settings map) is not leaked records.
+    if not any(
+        extract_collection_list(o.body_json) is not None or bool(_extract_response_item_ids(o))
+        for o in a_obs
+        if _is_allow(o) and o.is_json
+    ):
+        return True
+
+    # Compare returned item IDs across actors/roles: if a role allowed the parent r_op also called a_op
+    # and observed completely disjoint (or empty) records compared to `role`, a_op is caller-scoped ("my ...").
+    tester_ids: set[str] = set()
+    by_actor: dict[str, set[str]] = defaultdict(set)
+    for o in a_obs:
+        ids = _extract_response_item_ids(o)
+        tester_ids |= ids
+        if ids:
+            by_actor[o.probe.actor] |= ids
+    if not tester_ids:
+        return False
+
+    parent_allowed_roles = [other for other in m.roles if other != role and m.cell.get((other, r_op)) == "ALLOW"]
+    for higher in parent_allowed_roles:
+        h_obs = m.role_allows.get((higher, a_op), [])
+        if not h_obs:
+            continue
+        higher_ids: set[str] = set()
+        for o in h_obs:
+            higher_ids |= _extract_response_item_ids(o)
+        if not (tester_ids & higher_ids):
+            return True
+
+    # Also check distinct non-admin actors sharing `role`: if >=2 actors returned non-empty IDs with zero overlap,
+    # the static sub-route is partitioned per-caller (self-scoped).
+    actor_sets = [s for s in by_actor.values() if s]
+    return len(actor_sets) >= 2 and all(not (actor_sets[0] & s) for s in actor_sets[1:])
+
+
 def _detect_concept_splits(
     m: _TenantRoleMatrix,
     *,
@@ -425,6 +512,10 @@ def _detect_concept_splits(
                         continue
                     a_obs = m.role_allows.get((role, a_op), [])
                     if not any(_has_non_empty_records(o) for o in a_obs):
+                        continue
+                    if len(tail_parts) == 1 and _looks_self_scoped_static_child(
+                        m, role=role, r_op=r_op, a_op=a_op, a_obs=a_obs
+                    ):
                         continue
                     tester_actor = a_obs[0].probe.actor
                     emitted.add((role, a_op))

@@ -486,7 +486,11 @@ def _stage_read_grid(
                 resource_id=resource.resource_id,
                 owner=resource.owner,
                 operation_path=sub_op.path,
-                item_path=f"{resource.item_path.rstrip('/')}/{sub_tail}",
+                item_path=(
+                    f"{resource.item_path.rstrip('/')}/{sub_tail}/"
+                    if sub_op.path.endswith("/")
+                    else f"{resource.item_path.rstrip('/')}/{sub_tail}"
+                ),
                 collection_path=resource.collection_path,
                 parent_id=resource.resource_id,
                 parent_path=resource.item_path,

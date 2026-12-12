@@ -46,11 +46,17 @@ def collection_contains_item_id(body_json: Any, resource_id: str) -> bool | None
     items = extract_collection_list(body_json)
     if items is None or not resource_id:
         return None
+    suffix = f"/{resource_id}"
     for item in items:
         if isinstance(item, dict):
             for key in PRIMARY_ID_KEYS:
                 val = item.get(key)
                 if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip() == resource_id:
+                    return True
+            name_val = item.get("name")
+            if isinstance(name_val, str):
+                text = name_val.strip()
+                if text == resource_id or text.endswith(suffix):
                     return True
     return False
 
@@ -162,6 +168,7 @@ class EffectObserver:
         obs: Observation,
         *,
         expected_resource: Resource | None = None,
+        collection_mode: bool = False,
     ) -> EffectResult:
         if obs.error:
             return EffectResult(False, "READ", detail=f"TRANSPORT_ERROR:{obs.error}")
@@ -178,7 +185,11 @@ class EffectObserver:
 
         matched = False
         if obs.is_json:
-            matched = contains_resource(obs.body_json, expected_resource.resource_id)
+            if collection_mode and expected_resource.resource_id:
+                in_col = collection_contains_item_id(obs.body_json, expected_resource.resource_id)
+                matched = in_col if in_col is not None else contains_resource(obs.body_json, expected_resource.resource_id)
+            else:
+                matched = contains_resource(obs.body_json, expected_resource.resource_id)
             if not matched and not expected_resource.resource_id:
                 matched = _matches_distinguishing_body(obs.body_json, expected_resource.body)
         else:

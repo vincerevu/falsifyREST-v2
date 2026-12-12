@@ -60,6 +60,32 @@ def _extract_object_keys(body_json: Any) -> frozenset[str]:
     return frozenset(str(k).lower() for k in source) if source is not None else frozenset()
 
 
+_PAGINATION_PAGE_SIZES: frozenset[int] = frozenset({20, 25, 30, 50, 100, 200, 250, 500, 1000})
+
+
+def _looks_paginated_truncated(obs: Any) -> bool:
+    """Return True if a 2xx listing response shows pagination truncation (omission may be on page 2+)."""
+    if not obs.is_2xx or not obs.is_json or obs.is_html:
+        return False
+    body = obs.body_json
+    items = extract_collection_list(body)
+    if items is None:
+        return False
+    count = len(items)
+    if isinstance(body, dict):
+        for key in ("next", "nextPageToken", "next_page_token", "next_cursor", "nextCursor"):
+            val = body.get(key)
+            if isinstance(val, str) and val.strip():
+                return True
+        if body.get("has_more") is True or body.get("hasMore") is True or body.get("hasNextPage") is True:
+            return True
+        for total_key in ("total", "count", "total_count", "totalCount"):
+            total_val = body.get(total_key)
+            if isinstance(total_val, int) and not isinstance(total_val, bool) and total_val > count:
+                return True
+    return count in _PAGINATION_PAGE_SIZES
+
+
 def _extract_matched_listing_item(observations: tuple[Any, ...], resource_id: str) -> tuple[frozenset[str], frozenset[str]]:
     """Return ``(all_keys, non_empty_string_keys)`` of the listing item matching ``resource_id``."""
     for obs in observations:
@@ -369,12 +395,14 @@ class CellExecutor:
         if not path:
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="CHANNEL_UNAVAILABLE")
 
+        use_collection_mode = cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value)
         outcome = self.runner.run_read(
             resource=target_resource,
             tester=actor_name,
             path=path,
             query=query,
             repetitions=2,
+            collection_mode=use_collection_mode,
             tag=f"cell:{cell.channel}:{cell.actor_slot.value}",
         )
         matched_op = self.openapi.match_path("GET", path)
@@ -426,6 +454,8 @@ class CellExecutor:
 
         # Listing omission: owner's listing showed the resource (control_ok=True),
         # while tester received valid 2xx responses that omit the resource.
+        # Guard: if tester's listing appears truncated by default pagination (page 1 full or next cursor),
+        # absence on page 1 does not prove authorization exclusion.
         if (
             is_listing_channel
             and outcome.control_ok
@@ -433,6 +463,14 @@ class CellExecutor:
             and all(o.is_2xx and not o.is_html for o in outcome.treatment_observations)
             and all(not eff.has_effect for eff in outcome.treatment_effects)
         ):
+            if any(_looks_paginated_truncated(o) for o in outcome.treatment_observations):
+                return CellMeasurement(
+                    cell=cell,
+                    actor=actor_name,
+                    outcome=CellOutcome.UNAVAILABLE,
+                    statuses=outcome.treatment_statuses,
+                    detail="LISTING_OMITTED_PAGINATED",
+                )
             anchor = Anchor(
                 kind="LISTING_EXCLUSION",
                 source=ScopeEvidenceSource.LISTING_EXCLUSION,

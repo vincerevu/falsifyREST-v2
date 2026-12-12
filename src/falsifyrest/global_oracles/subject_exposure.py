@@ -206,11 +206,13 @@ def analyze_subject_exposure(
         # Administrative RBAC guard: an admin/super/root/host actor reading user/account metadata
         # (or an admin's creator/author email appearing on an authorized resource) without a server
         # refusal is expected RBAC metadata visibility, not a non-refusal privacy leak.
-        tester_role = roles_map.get(tester) or actors[tester].role
-        subj_role = roles_map.get(subj) or (actors[subj].role if subj in actors else "")
-        if not refusal_anchored and _is_admin_role(tester_role):
+        # Check BOTH configured Actor.role and server_role so UUID-encoded server roles cannot mask ADMIN.
+        tester_is_admin = _is_admin_role(actors[tester].role) or _is_admin_role(roles_map.get(tester) or "")
+        subj_cfg_role = actors[subj].role if subj in actors else ""
+        subj_is_admin = _is_admin_role(subj_cfg_role) or _is_admin_role(roles_map.get(subj) or "")
+        if not refusal_anchored and tester_is_admin:
             continue
-        if not refusal_anchored and _is_admin_role(subj_role) and not _TOKEN_RE.match(val):
+        if not refusal_anchored and subj_is_admin and not _TOKEN_RE.match(val):
             continue
 
         # Same-tenant directory guard: teammates sharing an explicit tenant routinely see each other's
