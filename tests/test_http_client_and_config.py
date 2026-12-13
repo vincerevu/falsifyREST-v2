@@ -127,3 +127,39 @@ def test_name_priors_ablation_switch() -> None:
     assert not off.is_self_identity_path("/api/v1/users/me")
     assert off.classify_access_enum_value("PRIVATE") is None
     assert not off.is_membership_path("/api/orgs/{id}/members/{uid}")
+
+
+def test_load_config_rejects_unknown_keys(tmp_path) -> None:
+    import pytest
+
+    from falsifyrest.config import load_config
+
+    spec = tmp_path / "spec.json"
+    spec.write_text("{}", encoding="utf-8")
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text(
+        "target: {base_url: 'http://x', openapi: spec.json}\n"
+        "actors: [{name: alice}]\n"
+        "grid: {max_seeds_per_type: 5}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="max_seeds_per_type"):
+        load_config(cfg)
+
+
+def test_load_config_records_state_reset_and_effective_settings(tmp_path) -> None:
+    from falsifyrest.config import load_config
+
+    spec = tmp_path / "spec.json"
+    spec.write_text("{}", encoding="utf-8")
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text(
+        "target: {base_url: 'http://x', openapi: spec.json}\n"
+        "actors: [{name: alice}]\n"
+        "grid: {max_seeds_per_operation: 5}\n"
+        "state_reset: {status: RESET, method: compose-down-up-seed}\n",
+        encoding="utf-8",
+    )
+    loaded = load_config(cfg)
+    assert loaded.state_reset == {"status": "RESET", "method": "compose-down-up-seed"}
+    assert loaded.effective_settings()["grid"]["max_seeds_per_operation"] == 5

@@ -1669,6 +1669,8 @@ def run_scan(
         "ablation_summary": ablation,
         "budget": budget.summary(),
         "deadline": deadline.summary(),
+        "effective_settings": config.effective_settings(),
+        "state_reset": config.state_reset,
     }
     output_paths = write_run_outputs(
         output_dir=config.output_dir,

@@ -80,6 +80,20 @@ class RunConfig:
     priors: PriorsConfig = field(default_factory=PriorsConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
+    state_reset: dict[str, Any] | str | None = None
+
+    def effective_settings(self) -> dict[str, Any]:
+        """Return the settings the scan actually used (no secrets), for the run manifest."""
+        return {
+            "budget": {"max_requests": self.budget.max_requests, "timeout_seconds": self.budget.timeout_seconds},
+            "grid": dict(vars(self.grid)),
+            "global_oracles": dict(vars(self.global_oracles)),
+            "priors": dict(vars(self.priors)),
+            "llm": {"enabled": self.llm.enabled, "provider": self.llm.provider, "model": self.llm.model,
+                    "max_calls": self.llm.max_calls},
+            "disposable": self.target.disposable,
+            "protected_operations": list(self.safety.protected_operations),
+        }
 
     def collect_secrets(self) -> list[str]:
         """Return every configured actor/LLM secret so Sanitizer can redact them."""
@@ -93,6 +107,42 @@ class RunConfig:
         if api_key:
             secrets.append(api_key)
         return secrets
+
+
+_TOP_KEYS = frozenset(
+    {"target", "output_dir", "actors", "budget", "grid", "global_oracles", "priors", "llm", "safety", "state_reset"}
+)
+_SECTION_KEYS: dict[str, frozenset[str]] = {
+    "target": frozenset({"base_url", "openapi", "disposable", "trace_path"}),
+    "budget": frozenset({"max_requests", "timeout_seconds"}),
+    "grid": frozenset(GridConfig.__dataclass_fields__),
+    "global_oracles": frozenset(GlobalOraclesConfig.__dataclass_fields__),
+    "priors": frozenset(PriorsConfig.__dataclass_fields__),
+    "llm": frozenset({"enabled", "provider", "model", "base_url", "api_key_env", "cache_dir", "max_calls"}),
+    "safety": frozenset(SafetyConfig.__dataclass_fields__),
+}
+_ACTOR_KEYS = frozenset({"name", "auth", "role", "tenant", "anonymous"})
+_AUTH_KEYS = frozenset({"type", "env", "header", "prefix", "cookie", "query", "value"})
+
+
+def _reject_unknown_keys(where: str, raw: dict[str, Any], allowed: frozenset[str]) -> None:
+    """Fail loudly on keys the loader would otherwise ignore, so a typo never changes a run silently."""
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        raise ValueError(f"Unknown config key(s) in '{where}': {', '.join(unknown)}; allowed: {', '.join(sorted(allowed))}")
+
+
+def _validate_keys(raw: dict[str, Any]) -> None:
+    _reject_unknown_keys("<root>", raw, _TOP_KEYS)
+    for section, allowed in _SECTION_KEYS.items():
+        value = raw.get(section)
+        if isinstance(value, dict):
+            _reject_unknown_keys(section, value, allowed)
+    for item in raw.get("actors") or ():
+        if isinstance(item, dict):
+            _reject_unknown_keys(f"actors[{item.get('name', '?')}]", item, _ACTOR_KEYS)
+            if isinstance(item.get("auth"), dict):
+                _reject_unknown_keys(f"actors[{item.get('name', '?')}].auth", item["auth"], _AUTH_KEYS)
 
 
 def _resolve_path(raw: str, base_dir: Path) -> Path:
@@ -139,6 +189,7 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
     raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"Config file must contain a YAML mapping: {cfg_path}")
+    _validate_keys(raw)
 
     base_dir = cfg_path.parent
     target_raw = raw.get("target")
@@ -219,4 +270,5 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
         priors=priors,
         llm=llm,
         safety=safety,
+        state_reset=raw.get("state_reset"),
     )
