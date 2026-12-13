@@ -81,6 +81,11 @@ def find_flat_item_operations(openapi: OpenAPISpec, child_col_path: str) -> list
     return matches
 
 
+# Parents of one operation and owner whose child collections are read. Child objects often exist on only
+# some parents (a comment on one task), so a few more parents find them at a small request cost.
+MAX_PARENTS_PER_OP_OWNER = 6
+
+
 def harvest_nested_children(
     *,
     client: HTTPClient,
@@ -98,7 +103,7 @@ def harvest_nested_children(
     expanded_per_op_owner: dict[tuple[str, str], int] = {}
     for parent in parents:
         key = (parent.operation_path, parent.owner)
-        if expanded_per_op_owner.get(key, 0) >= 3:
+        if expanded_per_op_owner.get(key, 0) >= MAX_PARENTS_PER_OP_OWNER:
             continue
         parent_op = openapi.get("GET", parent.operation_path)
         if parent_op is None or not parent_op.path_params:
