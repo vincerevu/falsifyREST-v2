@@ -1,0 +1,167 @@
+"""Passive refused-object exposure oracle.
+
+The server refuses a tester an object by its own route (twice, while the owner reads it), yet another read
+operation returns that same object to the same tester: same primary id and at least two distinctive values
+of the owner's copy. The refusal is the server's own statement of scope, so the second channel contradicts
+it. Strictly passive: works over recorded observations only (zero HTTP I/O).
+"""
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Any
+
+from falsifyrest.substrate.models import (
+    PRIMARY_ID_KEYS,
+    Actor,
+    Anchor,
+    Observation,
+    Resource,
+    ScopeEvidenceSource,
+    is_soft_error_obs,
+)
+
+MIN_REFUSALS = 2
+MIN_EXPOSURES = 2
+MIN_SHARED_VALUES = 2
+MIN_VALUE_LENGTH = 8
+_ISO_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
+
+
+@dataclass(frozen=True)
+class ObjectExposureEvent:
+    """One object the server refused by id but returned to the same tester through another operation."""
+
+    operation: str
+    tester: str
+    resource: Resource
+    refused_operation: str
+    refusal_statuses: tuple[int, ...]
+    exposure_count: int
+    shared_values: int
+    anchor: Anchor
+
+
+def _distinctive_values(body: Any) -> set[str]:
+    """Top-level string values long enough to identify one object (timestamps excluded)."""
+    if not isinstance(body, dict):
+        return set()
+    out: set[str] = set()
+    for key, val in body.items():
+        if key in PRIMARY_ID_KEYS or not isinstance(val, str):
+            continue
+        text = val.strip()
+        if len(text) >= MIN_VALUE_LENGTH and not _ISO_TS_RE.match(text):
+            out.add(text)
+    return out
+
+
+def _embedded_copies(obj: Any, resource_id: str, *, depth: int = 0) -> list[dict[str, Any]]:
+    """Every dict nested in ``obj`` whose primary id equals ``resource_id``."""
+    if depth > 8:
+        return []
+    found: list[dict[str, Any]] = []
+    if isinstance(obj, dict):
+        for pk in PRIMARY_ID_KEYS:
+            val = obj.get(pk)
+            if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip() == resource_id:
+                found.append(obj)
+                break
+        for val in obj.values():
+            if isinstance(val, (dict, list)):
+                found.extend(_embedded_copies(val, resource_id, depth=depth + 1))
+    elif isinstance(obj, list):
+        for item in obj:
+            found.extend(_embedded_copies(item, resource_id, depth=depth + 1))
+    return found
+
+
+def _string_values(obj: dict[str, Any]) -> set[str]:
+    return {v.strip() for v in obj.values() if isinstance(v, str)}
+
+
+def _is_readable_json(obs: Observation) -> bool:
+    return obs.is_2xx and obs.is_json and not obs.is_html and not is_soft_error_obs(obs)
+
+
+def _refusals_and_owner_bodies(
+    observations: list[Observation],
+    seeds_by_path: dict[str, Resource],
+    actors: dict[str, Actor],
+) -> tuple[dict[tuple[str, str], list[int]], dict[str, Any]]:
+    refusals: dict[tuple[str, str], list[int]] = defaultdict(list)
+    owner_bodies: dict[str, Any] = {}
+    for obs in observations:
+        if obs.probe.method.upper() != "GET":
+            continue
+        res = seeds_by_path.get(obs.probe.path)
+        actor = actors.get(obs.probe.actor)
+        if res is None or actor is None or actor.anonymous:
+            continue
+        if obs.probe.actor == res.owner:
+            if _is_readable_json(obs) and isinstance(obs.body_json, dict):
+                owner_bodies[res.item_path] = obs.body_json
+        elif obs.is_denied and obs.status_code is not None:
+            refusals[(obs.probe.actor, res.item_path)].append(obs.status_code)
+    return refusals, owner_bodies
+
+
+def analyze_object_exposure(
+    *,
+    observations: list[Observation],
+    actors: dict[str, Actor],
+    seeds: list[Resource],
+) -> list[ObjectExposureEvent]:
+    """Find objects refused by id to a tester but returned to that tester by another read operation."""
+    seeds_by_path = {r.item_path: r for r in seeds if r.owner in actors}
+    refusals, owner_bodies = _refusals_and_owner_bodies(observations, seeds_by_path, actors)
+    targets: dict[str, list[tuple[Resource, set[str], tuple[int, ...]]]] = defaultdict(list)
+    for (tester, item_path), statuses in refusals.items():
+        values = _distinctive_values(owner_bodies.get(item_path))
+        if len(statuses) >= MIN_REFUSALS and len(values) >= MIN_SHARED_VALUES:
+            targets[tester].append((seeds_by_path[item_path], values, tuple(statuses[:4])))
+
+    hits: dict[tuple[str, str, str], list[int]] = defaultdict(list)
+    for obs in observations:
+        tester = obs.probe.actor
+        if tester not in targets or obs.probe.method.upper() != "GET" or not _is_readable_json(obs):
+            continue
+        op_key = obs.operation_key or f"GET {obs.probe.path}"
+        for res, values, _ in targets[tester]:
+            if obs.probe.path == res.item_path:
+                continue
+            best = max(
+                (len(values & _string_values(copy)) for copy in _embedded_copies(obs.body_json, res.resource_id)),
+                default=0,
+            )
+            if best >= MIN_SHARED_VALUES:
+                hits[(tester, res.item_path, op_key)].append(best)
+
+    events: list[ObjectExposureEvent] = []
+    for (tester, item_path, op_key), shared in sorted(hits.items()):
+        if len(shared) < MIN_EXPOSURES:
+            continue
+        res = seeds_by_path[item_path]
+        refused = next(s for r, _, s in targets[tester] if r.item_path == item_path)
+        refused_op = f"GET {res.operation_path}"
+        events.append(
+            ObjectExposureEvent(
+                operation=op_key,
+                tester=tester,
+                resource=res,
+                refused_operation=refused_op,
+                refusal_statuses=refused,
+                exposure_count=len(shared),
+                shared_values=min(shared),
+                anchor=Anchor(
+                    kind="SERVER_REFUSAL",
+                    source=ScopeEvidenceSource.CROSS_CHANNEL_DENIAL,
+                    operation=refused_op,
+                    actor=tester,
+                    statuses=refused,
+                    detail=f"Refused {res.item_path} {refused} but {op_key} returned the same object",
+                ),
+            )
+        )
+    return events

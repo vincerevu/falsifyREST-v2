@@ -40,6 +40,7 @@ class GridConfig:
 class GlobalOraclesConfig:
     role_lattice: bool = True
     subject_exposure: bool = True
+    object_exposure: bool = True
 
 
 @dataclass(frozen=True)
@@ -238,6 +239,7 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
     global_oracles = GlobalOraclesConfig(
         role_lattice=bool(go_raw.get("role_lattice", True)),
         subject_exposure=bool(go_raw.get("subject_exposure", True)),
+        object_exposure=bool(go_raw.get("object_exposure", True)),
     )
 
     p_raw = raw.get("priors") or {}

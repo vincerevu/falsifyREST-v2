@@ -4,13 +4,16 @@ from __future__ import annotations
 from typing import Any
 
 from falsifyrest.config import RunConfig
+from falsifyrest.global_oracles.object_exposure import analyze_object_exposure
 from falsifyrest.global_oracles.role_lattice import analyze_role_lattice
 from falsifyrest.global_oracles.subject_exposure import analyze_subject_exposure
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
     CaseResult,
+    Resource,
 )
 from falsifyrest.verdict.adjudicator import (
+    adjudicate_object_exposure,
     adjudicate_role_anomaly,
     adjudicate_subject_exposure,
 )
@@ -22,8 +25,9 @@ def stage_global_oracles(
     client: HTTPClient,
     verified_identities: dict[str, Any],
     cases: list[CaseResult],
+    seeds: list[Resource] | None = None,
 ) -> None:
-    """Stage 4: Passive Role Lattice + Subject Exposure (0 extra HTTP requests)."""
+    """Stage 4: Passive Role Lattice, Subject Exposure and Object Exposure (0 extra HTTP requests)."""
     server_roles = {
         name: ident.server_role for name, ident in verified_identities.items() if ident.server_role
     }
@@ -44,3 +48,7 @@ def stage_global_oracles(
             server_roles=server_roles,
         ):
             cases.append(adjudicate_subject_exposure(event))
+
+    if config.global_oracles.object_exposure and seeds:
+        for obj_event in analyze_object_exposure(observations=client.ledger, actors=client.actors, seeds=seeds):
+            cases.append(adjudicate_object_exposure(obj_event))

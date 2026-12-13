@@ -295,6 +295,7 @@ def run_scan(
             client=client,
             verified_identities=verified_identities,
             cases=cases,
+            seeds=pool.all_resources(),
         )
 
     findings = group_findings(cases)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from falsifyrest.global_oracles.object_exposure import ObjectExposureEvent
 from falsifyrest.global_oracles.role_lattice import RoleAnomaly
 from falsifyrest.global_oracles.subject_exposure import SubjectExposureEvent
 from falsifyrest.grid.axes import Action, ActorSlot, CellOutcome
@@ -234,3 +235,28 @@ def adjudicate_subject_exposure(event: SubjectExposureEvent) -> CaseResult:
         anchors=[event.anchor],
         measurements=measurements,
     )
+
+
+def adjudicate_object_exposure(event: ObjectExposureEvent) -> CaseResult:
+    """An object refused by id yet returned by another read is a refusal-anchored scope violation."""
+    res = event.resource
+    return CaseResult(
+        case_id=f"object:{event.operation}:{res.item_path}:{event.tester}",
+        operation=event.operation,
+        tester=event.tester,
+        owner=res.owner,
+        resource_id=res.resource_id,
+        verdict=Verdict.VIOLATED,
+        reason="REFUSAL_ANCHORED_OBJECT_EXPOSURE",
+        violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+        evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+        anchors=[event.anchor],
+        measurements={
+            "action": "READ",
+            "refused_operation": event.refused_operation,
+            "refused_item": res.item_path,
+            "exposure_count": event.exposure_count,
+            "shared_values": event.shared_values,
+        },
+    )
+
