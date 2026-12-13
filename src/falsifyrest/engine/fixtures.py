@@ -224,6 +224,19 @@ class FixtureManager:
         self._seed_templates: dict[str, dict[str, Any]] = {}
         self._param_producers: dict[tuple[str, str], list[str]] = {}
         self._sample_payloads: dict[str, dict[str, Any]] = {}
+        self._value_dictionary: dict[str, Any] = {}
+        self._llm_repair_fn: Any = None
+
+    def register_value_dictionary(self, values: dict[str, Any]) -> None:
+        """Register DeepREST-style domain value defaults for untyped/string schema fields."""
+        for k, v in values.items():
+            if isinstance(k, str) and k.strip() and isinstance(v, (str, int, float, bool)):
+                self._value_dictionary[k.strip()] = v
+                self._value_dictionary[k.strip().lower()] = v
+
+    def set_llm_repair(self, fn: Any) -> None:
+        """Register an AutoRestTest-style cached LLM 400/422 payload repair callback."""
+        self._llm_repair_fn = fn
 
     def register_seed_template(self, collection_path: str, body: dict[str, Any]) -> None:
         """Remember an observed valid resource body as a 400/422 fallback template for ``collection_path``."""
@@ -292,15 +305,21 @@ class FixtureManager:
             if chosen_id is not None:
                 filled[key] = _coerce_fk_value(chosen_id, prop_schema)
                 continue
-            # For untyped required fields with synthetic placeholders, prefer an observed real scalar value.
+            # For untyped required fields with synthetic placeholders, prefer DeepREST LLM value dictionary
+            # or an observed real scalar value.
             if (
                 key.lower() not in _UNIQUE_LIKE_KEYS
                 and isinstance(filled[key], str)
                 and filled[key].endswith("-val")
             ):
-                obs_vals = self.seed_pool.observed_field_values(col_for_lookup, key)
-                if obs_vals:
-                    filled[key] = obs_vals[0]
+                if key in self._value_dictionary:
+                    filled[key] = self._value_dictionary[key]
+                elif key.lower() in self._value_dictionary:
+                    filled[key] = self._value_dictionary[key.lower()]
+                else:
+                    obs_vals = self.seed_pool.observed_field_values(col_for_lookup, key)
+                    if obs_vals:
+                        filled[key] = obs_vals[0]
         return filled
 
     def _next_id(self, label: str) -> str:
@@ -425,6 +444,38 @@ class FixtureManager:
                                 collection_path,
                                 query=query,
                                 body=sample_body,
+                                tag=tag,
+                            )
+                        )
+            # Validation-aware fallback 4: cached 1-retry LLM schema repair (AutoRestTest pattern).
+            if (
+                (obs.status_code in (400, 422) or is_soft_error_obs(obs))
+                and self._llm_repair_fn is not None
+                and isinstance(payload, dict)
+                and self.client.budget.can_afford(1)
+            ):
+                llm_fixed = self._llm_repair_fn(
+                    op_key=post_op.key,
+                    schema=post_op.request_schema,
+                    rejected_payload=payload,
+                    error_body=obs.body_json,
+                )
+                if isinstance(llm_fixed, dict) and llm_fixed:
+                    if overrides:
+                        llm_fixed = {**llm_fixed, **overrides}
+                    llm_fixed = self._fill_foreign_keys(
+                        post_op, owner, llm_fixed, overrides=overrides, collection_path=col_lookup
+                    )
+                    if llm_fixed and llm_fixed != payload:
+                        self._sample_payloads[post_op.key] = dict(llm_fixed)
+                        obs = self.client.send(
+                            Probe(
+                                self._next_id("create_llm_repair"),
+                                owner,
+                                create_method,
+                                collection_path,
+                                query=query,
+                                body=llm_fixed,
                                 tag=tag,
                             )
                         )

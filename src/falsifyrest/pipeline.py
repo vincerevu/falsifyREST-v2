@@ -432,6 +432,10 @@ def _stage_grounding(
                 )
     for op_key, sample_body in proposals.sample_payloads.items():
         fixtures.register_sample_payload(op_key, sample_body)
+    if proposals.value_dictionary:
+        fixtures.register_value_dictionary(proposals.value_dictionary)
+    if config.llm.enabled:
+        fixtures.set_llm_repair(llm.repair_payload_from_422)
 
     for res in pool.all_resources():
         if res.collection_path and isinstance(res.body, dict):

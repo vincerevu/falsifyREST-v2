@@ -44,6 +44,7 @@ class SpecProposals:
     declared_channels: list[DeclaredChannel] = field(default_factory=list)
     param_producers: list[ParamProducer] = field(default_factory=list)
     sample_payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
+    value_dictionary: dict[str, Any] = field(default_factory=dict)
 
 
 def _strip_json_fences(raw_text: str) -> str:
@@ -233,8 +234,10 @@ class LLMProposer:
         self.config = config
         self._transport = transport
         self.calls_made = 0
+        self.repair_calls_made = 0
         self.cache_hits = 0
         self.last_error: str | None = None
+        self._repair_cache: dict[str, dict[str, Any] | None] = {}
 
     def _cache_path(self, prompt_key: str) -> Path | None:
         if self.config.cache_dir is None:
@@ -244,7 +247,14 @@ class LLMProposer:
         ).hexdigest()[:24]
         return self.config.cache_dir / f"{digest}.json"
 
-    def _invoke_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any] | None:
+    def _invoke_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        is_repair: bool = False,
+        max_repair_calls: int = 6,
+    ) -> dict[str, Any] | None:
         if not self.config.enabled or not self.config.base_url or not self.config.model:
             return None
 
@@ -256,9 +266,14 @@ class LLMProposer:
             except (OSError, ValueError):
                 pass
 
-        if self.calls_made >= self.config.max_calls:
-            return None
-        self.calls_made += 1
+        if is_repair:
+            if self.repair_calls_made >= max_repair_calls:
+                return None
+            self.repair_calls_made += 1
+        else:
+            if self.calls_made >= self.config.max_calls:
+                return None
+            self.calls_made += 1
 
         headers = {"Content-Type": "application/json"}
         api_key = self.config.resolve_api_key()
@@ -344,7 +359,8 @@ class LLMProposer:
             "Return concise strict JSON with keys: "
             "\"channels\": up to 5 alternate/export/secondary GET read channels [{\"name\": \"DECL_...\", \"path_template\": \"...\", \"query\": {}}], "
             "\"param_producers\": [{\"consumer_op\": \"METHOD /path\", \"param_name\": \"...\", \"param_in\": \"query\"|\"body\", \"producer_path\": \"/path\"}], "
-            "\"sample_payloads\": {\"POST /path\": {\"field\": \"value\"}} (valid minimal JSON for POST ops with required/untyped fields). "
+            "\"sample_payloads\": {\"POST /path\": {\"field\": \"value\"}} (valid minimal JSON for POST/PUT ops with required/untyped fields), "
+            "\"value_dictionary\": {\"field_name\": \"realistic_value\"} (valid domain values for string/untyped schema fields such as role, visibility, entryType, timezone, color, url, date). "
             "Only cite operations, paths, query parameter names, and body field names present verbatim in the input graph."
         )
         raw = self._invoke_json(system_prompt, json.dumps(graph, ensure_ascii=False))
@@ -459,11 +475,59 @@ class LLMProposer:
                 if cleaned:
                     sample_payloads[op.key] = cleaned
 
+        # 4. Validate one-shot LLM value dictionary (DeepREST pattern: scalar domain values only)
+        value_dictionary: dict[str, Any] = {}
+        if isinstance(raw.get("value_dictionary"), dict):
+            for k, v in raw["value_dictionary"].items():
+                if isinstance(k, str) and k.strip() and isinstance(v, (str, int, float, bool)):
+                    value_dictionary[k.strip()] = v
+
         return SpecProposals(
             declared_channels=channels,
             param_producers=producers,
             sample_payloads=sample_payloads,
+            value_dictionary=value_dictionary,
         )
+
+    def repair_payload_from_422(
+        self,
+        *,
+        op_key: str,
+        schema: dict[str, Any] | None,
+        rejected_payload: dict[str, Any],
+        error_body: Any,
+    ) -> dict[str, Any] | None:
+        """AutoRestTest-style cached 1-retry LLM schema repair for stubborn 400/422 validation errors."""
+        if not self.config.enabled:
+            return None
+        if op_key in self._repair_cache:
+            return self._repair_cache[op_key]
+        err_str = json.dumps(error_body, ensure_ascii=False)[:600] if error_body is not None else ""
+        schema_props = {}
+        if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+            schema_props = {
+                k: {sk: sv for sk, sv in v.items() if sk in ("type", "format", "enum", "default")}
+                for k, v in list(schema["properties"].items())[:20]
+                if isinstance(v, dict)
+            }
+        system_prompt = (
+            "You fix a rejected REST API JSON request payload using the server's 400/422 validation error and OpenAPI schema. "
+            "Return strict JSON: {\"payload\": {<repaired JSON object>}} with valid minimal values satisfying all validation constraints."
+        )
+        user_prompt = json.dumps(
+            {
+                "operation": op_key,
+                "required": list((schema or {}).get("required") or [])[:15] if isinstance(schema, dict) else [],
+                "properties": schema_props,
+                "rejected_payload": rejected_payload,
+                "validation_error": err_str,
+            },
+            ensure_ascii=False,
+        )
+        raw = self._invoke_json(system_prompt, user_prompt, is_repair=True)
+        repaired = raw.get("payload") if isinstance(raw, dict) and isinstance(raw.get("payload"), dict) else None
+        self._repair_cache[op_key] = repaired
+        return repaired
 
     def propose_declared_channels(self, openapi: OpenAPISpec) -> list[DeclaredChannel]:
         """Ask the LLM to propose alternate GET channels that exist verbatim in ``openapi``."""
