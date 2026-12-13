@@ -1,0 +1,2185 @@
+{
+ "rows": [
+  {
+   "id": "M1",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "GET",
+     "/api/memo"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:94"
+  },
+  {
+   "id": "M2",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/memo/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [
+    "field:content"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:95"
+  },
+  {
+   "id": "M3",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/memo/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [
+    "field:rowStatus"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:96"
+  },
+  {
+   "id": "M4",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/memo/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [
+    "field:visibility"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:97"
+  },
+  {
+   "id": "M5",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/memo/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [
+    "response_leak"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:98"
+  },
+  {
+   "id": "M6",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/memo/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:99"
+  },
+  {
+   "id": "M7",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "POST",
+     "/api/memo/{}/organizer"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:100"
+  },
+  {
+   "id": "M8",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "GET",
+     "/api/shortcut/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:101"
+  },
+  {
+   "id": "M9",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/shortcut/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:102"
+  },
+  {
+   "id": "M10",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/shortcut/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:103"
+  },
+  {
+   "id": "M11",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "GET",
+     "/api/resource/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:104"
+  },
+  {
+   "id": "M12",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/resource/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:105"
+  },
+  {
+   "id": "M13",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/user/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [
+    "field:resetOpenId"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:106"
+  },
+  {
+   "id": "M14",
+   "lab": "memos",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/user/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [
+    "field:email",
+    "field:username",
+    "field:nickname"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:107"
+  },
+  {
+   "id": "L1",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/template_versions/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:125"
+  },
+  {
+   "id": "L2",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "PATCH",
+     "/v1/template_versions/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:126"
+  },
+  {
+   "id": "L4",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "POST",
+     "/v1/templates/{}/versions"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:127"
+  },
+  {
+   "id": "L5",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/template_versions/{}"
+    ]
+   ],
+   "category": "SESSION",
+   "bug_type": "Phiên",
+   "requires_any_evidence": [
+    "revoked_access"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:128"
+  },
+  {
+   "id": "L6",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "POST",
+     "/v1/templates"
+    ]
+   ],
+   "category": "SESSION",
+   "bug_type": "Phiên",
+   "requires_any_evidence": [
+    "revoked_access"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:129"
+  },
+  {
+   "id": "L7",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "PATCH",
+     "/v1/templates/{}"
+    ]
+   ],
+   "category": "SESSION",
+   "bug_type": "Phiên",
+   "requires_any_evidence": [
+    "revoked_access"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:130"
+  },
+  {
+   "id": "L8",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "DELETE",
+     "/v1/templates/{}"
+    ]
+   ],
+   "category": "SESSION",
+   "bug_type": "Phiên",
+   "requires_any_evidence": [
+    "revoked_access"
+   ],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:131"
+  },
+  {
+   "id": "L9",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "DELETE",
+     "/v1/datasets/{}"
+    ]
+   ],
+   "category": "NOAUTH",
+   "bug_type": "NoAuth",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:132"
+  },
+  {
+   "id": "L10",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "DELETE",
+     "/v1/datasets/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:133"
+  },
+  {
+   "id": "L12",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/datasets/{}"
+    ]
+   ],
+   "category": "NOAUTH",
+   "bug_type": "NoAuth",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:134"
+  },
+  {
+   "id": "L13",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/datasets/prompts/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:135"
+  },
+  {
+   "id": "L14",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "PATCH",
+     "/v1/datasets/prompts/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:136"
+  },
+  {
+   "id": "L15",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "DELETE",
+     "/v1/datasets/prompts/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:137"
+  },
+  {
+   "id": "L16",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/datasets/variations/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:138"
+  },
+  {
+   "id": "L17",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "PATCH",
+     "/v1/datasets/variations/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:139"
+  },
+  {
+   "id": "L18",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "DELETE",
+     "/v1/datasets/variations/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:140"
+  },
+  {
+   "id": "L21",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/external-users/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:141"
+  },
+  {
+   "id": "L22",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/projects"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:142"
+  },
+  {
+   "id": "L23",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/runs/{}/related"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:143"
+  },
+  {
+   "id": "L24",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "PATCH",
+     "/v1/checklists/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:144"
+  },
+  {
+   "id": "L25",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "POST",
+     "/v1/checklists"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "paper-benchmark-relabel-proposed-20261122.md:145"
+  },
+  {
+   "id": "FP:GET /v1/radars",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/radars"
+    ]
+   ],
+   "category": "NOT_A_BUG",
+   "testers": null,
+   "status": "not_a_bug",
+   "source": "paper-benchmark.md:220"
+  },
+  {
+   "id": "FP:GET /v1/radars/{}",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/radars/{}"
+    ]
+   ],
+   "category": "NOT_A_BUG",
+   "testers": null,
+   "status": "not_a_bug",
+   "source": "paper-benchmark.md:221"
+  },
+  {
+   "id": "FP:GET /v1/users/{}",
+   "lab": "lunary",
+   "endpoints": [
+    [
+     "GET",
+     "/v1/users/{}"
+    ]
+   ],
+   "category": "NOT_A_BUG",
+   "testers": null,
+   "status": "not_a_bug",
+   "source": "paper-benchmark.md:222"
+  },
+  {
+   "id": "T1",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "GET",
+     "/api/invoices/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:20"
+  },
+  {
+   "id": "T2",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "GET",
+     "/api/timesheets/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:21"
+  },
+  {
+   "id": "T3",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/timesheets/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:22"
+  },
+  {
+   "id": "T4",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/timesheets/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:23"
+  },
+  {
+   "id": "T5",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "GET",
+     "/api/timesheets"
+    ]
+   ],
+   "category": "FIELD_EXPOSURE",
+   "bug_type": "Lộ dữ liệu",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:24"
+  },
+  {
+   "id": "T6",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "GET",
+     "/api/timesheets"
+    ]
+   ],
+   "category": "FIELD_EXPOSURE",
+   "bug_type": "Lộ dữ liệu",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:25"
+  },
+  {
+   "id": "T7",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "POST",
+     "/api/timesheets"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:26"
+  },
+  {
+   "id": "T8",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/timesheets/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:27"
+  },
+  {
+   "id": "T9",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/timesheets/{}/restart"
+    ]
+   ],
+   "category": "SESSION",
+   "bug_type": "Phiên",
+   "requires_any_evidence": [
+    "revoked_access"
+   ],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:28"
+  },
+  {
+   "id": "T10",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/timesheets/{}/duplicate"
+    ]
+   ],
+   "category": "SESSION",
+   "bug_type": "Phiên",
+   "requires_any_evidence": [
+    "revoked_access"
+   ],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:29"
+  },
+  {
+   "id": "T11",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/users/{}/preferences"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:30"
+  },
+  {
+   "id": "T12",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/teams/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:31"
+  },
+  {
+   "id": "T13",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "POST",
+     "/api/teams/{}/members/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:32"
+  },
+  {
+   "id": "T14",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/teams/{}/members/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:33"
+  },
+  {
+   "id": "T15",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "POST",
+     "/api/teams/{}/customers/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:34"
+  },
+  {
+   "id": "T16",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/teams/{}/customers/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:35"
+  },
+  {
+   "id": "T17",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "POST",
+     "/api/teams/{}/projects/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:36"
+  },
+  {
+   "id": "T18",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/teams/{}/projects/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:37"
+  },
+  {
+   "id": "T19",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "POST",
+     "/api/teams/{}/activities/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:38"
+  },
+  {
+   "id": "T20",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/teams/{}/activities/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-250-benchmark.md:39"
+  },
+  {
+   "id": "FP:GET /api/customers/{}",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "GET",
+     "/api/customers/{}"
+    ]
+   ],
+   "category": "NOT_A_BUG",
+   "testers": null,
+   "status": "not_a_bug",
+   "source": "paper-benchmark.md:109"
+  },
+  {
+   "id": "FP:GET /api/projects/{}",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "GET",
+     "/api/projects/{}"
+    ]
+   ],
+   "category": "NOT_A_BUG",
+   "testers": null,
+   "status": "not_a_bug",
+   "source": "paper-benchmark.md:110"
+  },
+  {
+   "id": "FP:GET /api/invoices",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "GET",
+     "/api/invoices"
+    ]
+   ],
+   "category": "NOT_A_BUG",
+   "testers": null,
+   "status": "not_a_bug",
+   "source": "paper-benchmark.md:111"
+  },
+  {
+   "id": "FP:GET /api/users",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "GET",
+     "/api/users"
+    ]
+   ],
+   "category": "NOT_A_BUG",
+   "testers": null,
+   "status": "not_a_bug",
+   "source": "paper-benchmark.md:112"
+  },
+  {
+   "id": "FP:GET /api/users/{}",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "GET",
+     "/api/users/{}"
+    ]
+   ],
+   "category": "NOT_A_BUG",
+   "testers": null,
+   "status": "not_a_bug",
+   "source": "paper-benchmark.md:112"
+  },
+  {
+   "id": "FP:POST /api/activities",
+   "lab": "kimai",
+   "endpoints": [
+    [
+     "POST",
+     "/api/activities"
+    ]
+   ],
+   "category": "NOT_A_BUG",
+   "testers": null,
+   "status": "not_a_bug",
+   "source": "paper-benchmark.md:113"
+  },
+  {
+   "id": "A1",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/maintenances"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:89"
+  },
+  {
+   "id": "A2",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/maintenances/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:90"
+  },
+  {
+   "id": "A3",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/maintenances"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:91"
+  },
+  {
+   "id": "A4",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "PUT",
+     "/api/v1/maintenances/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:92"
+  },
+  {
+   "id": "A5",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/v1/maintenances/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:93"
+  },
+  {
+   "id": "A6",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/v1/maintenances/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:94"
+  },
+  {
+   "id": "A7",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/v1/hardware/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:95"
+  },
+  {
+   "id": "A8",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "PUT",
+     "/api/v1/hardware/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:96"
+  },
+  {
+   "id": "A9",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/hardware"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:97"
+  },
+  {
+   "id": "A10",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/hardware/audit"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:98"
+  },
+  {
+   "id": "A11",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/accessories"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:99"
+  },
+  {
+   "id": "A12",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/v1/accessories/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:100"
+  },
+  {
+   "id": "A13",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "PUT",
+     "/api/v1/accessories/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:101"
+  },
+  {
+   "id": "A14",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/licenses"
+    ]
+   ],
+   "category": "FIELD_EXPOSURE",
+   "bug_type": "Lộ dữ liệu",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:102"
+  },
+  {
+   "id": "A15",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/models/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:103"
+  },
+  {
+   "id": "A16",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/categories/{}/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:104"
+  },
+  {
+   "id": "A17",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/companies/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:105"
+  },
+  {
+   "id": "A18",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/departments/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:106"
+  },
+  {
+   "id": "A19",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/locations/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:107"
+  },
+  {
+   "id": "A20",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/manufacturers/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:108"
+  },
+  {
+   "id": "A21",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/suppliers/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:109"
+  },
+  {
+   "id": "A22",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/users/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:110"
+  },
+  {
+   "id": "A23",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/hardware/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:111"
+  },
+  {
+   "id": "A24",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/accessories/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:112"
+  },
+  {
+   "id": "A25",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/consumables/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:113"
+  },
+  {
+   "id": "A26",
+   "lab": "snipeit",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/licenses/selectlist"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "gt-503-benchmark.md:114"
+  },
+  {
+   "id": "OW-01",
+   "lab": "openwebui",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/tools"
+    ],
+    [
+     "GET",
+     "/api/v1/tools/id/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:27"
+  },
+  {
+   "id": "OW-02",
+   "lab": "openwebui",
+   "endpoints": [
+    [
+     "GET",
+     "/retrieval/api/v1"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA / NoAuth",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:28"
+  },
+  {
+   "id": "OW-03",
+   "lab": "openwebui",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/folders"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write (Mass Assignment)",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:29"
+  },
+  {
+   "id": "OW-04",
+   "lab": "openwebui",
+   "endpoints": [
+    [
+     "POST",
+     "/retrieval/api/v1/process/web"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:30"
+  },
+  {
+   "id": "OW-05",
+   "lab": "openwebui",
+   "endpoints": [
+    [
+     "GET",
+     "/api/tasks"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA Read",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:31"
+  },
+  {
+   "id": "OW-06",
+   "lab": "openwebui",
+   "endpoints": [
+    [
+     "POST",
+     "/api/tasks/stop/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BFLA / BOLA Action",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:32"
+  },
+  {
+   "id": "OW-07",
+   "lab": "openwebui",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/knowledge/{}/file/add"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:33"
+  },
+  {
+   "id": "OW-08",
+   "lab": "openwebui",
+   "endpoints": [
+    [
+     "POST",
+     "/retrieval/api/v1/query/doc"
+    ],
+    [
+     "POST",
+     "/retrieval/api/v1/query/collection"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Read",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:34"
+  },
+  {
+   "id": "NC-01",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/v2/meta/bases/{}/users/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BFLA / BOLA Delete",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:45"
+  },
+  {
+   "id": "NC-02",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v2/meta/connection/test"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:46"
+  },
+  {
+   "id": "NC-03",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v2/meta/bases/{}"
+    ]
+   ],
+   "category": "FIELD_EXPOSURE",
+   "bug_type": "Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:47"
+  },
+  {
+   "id": "NC-04",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v2/jobs/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BFLA / BOLA Read",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:48"
+  },
+  {
+   "id": "NC-05",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v2/meta/plugins"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:49"
+  },
+  {
+   "id": "NC-06",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v2/meta/comments"
+    ],
+    [
+     "PATCH",
+     "/api/v2/meta/comment/{}"
+    ],
+    [
+     "DELETE",
+     "/api/v2/meta/comment/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:50"
+  },
+  {
+   "id": "NC-07",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v2/tables/{}/records"
+    ],
+    [
+     "GET",
+     "/api/v2/tables/{}/records/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Read",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:51"
+  },
+  {
+   "id": "NC-08",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v2/public/shared-view/{}/rows/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Read",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:52"
+  },
+  {
+   "id": "NC-09",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v2/public/shared-view/{}/rows/{}/{}/{}"
+    ],
+    [
+     "GET",
+     "/api/v2/public/shared-view/{}/nested/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:53"
+  },
+  {
+   "id": "NC-10",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v2/meta/bases/{}/users"
+    ],
+    [
+     "POST",
+     "/api/v2/meta/bases/{}/users"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:54"
+  },
+  {
+   "id": "NC-11",
+   "lab": "nocodb",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v2/meta/info"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:55"
+  },
+  {
+   "id": "ML-01",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "GET",
+     "/api/users/{}/ratings"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Read",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:66"
+  },
+  {
+   "id": "ML-02",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "GET",
+     "/api/users/{}/favorites"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Read",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:67"
+  },
+  {
+   "id": "ML-03",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "POST",
+     "/api/comments"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write (FK Injection)",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:68"
+  },
+  {
+   "id": "ML-04",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "POST",
+     "/api/households/shopping/items"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write (FK Injection)",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:69"
+  },
+  {
+   "id": "ML-05",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "POST",
+     "/api/households/mealplans"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / FK Injection",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:70"
+  },
+  {
+   "id": "ML-06",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "PUT",
+     "/api/households/mealplans/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:71"
+  },
+  {
+   "id": "ML-07",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "POST",
+     "/api/recipes/timeline/events"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:72"
+  },
+  {
+   "id": "ML-08",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "PUT",
+     "/api/recipes/timeline/events/{}"
+    ],
+    [
+     "DELETE",
+     "/api/recipes/timeline/events/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write/Delete",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:73"
+  },
+  {
+   "id": "ML-09",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "POST",
+     "/api/households/events/notifications"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:74"
+  },
+  {
+   "id": "ML-10",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "PUT",
+     "/api/groups/preferences"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:75"
+  },
+  {
+   "id": "ML-11",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "POST",
+     "/api/organizers/tools"
+    ],
+    [
+     "PUT",
+     "/api/organizers/tools/{}"
+    ],
+    [
+     "DELETE",
+     "/api/organizers/tools/{}"
+    ],
+    [
+     "POST",
+     "/api/units"
+    ],
+    [
+     "PUT",
+     "/api/units/{}"
+    ],
+    [
+     "DELETE",
+     "/api/units/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:76"
+  },
+  {
+   "id": "ML-12",
+   "lab": "mealie",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/recipes/{}"
+    ],
+    [
+     "POST",
+     "/api/recipes/bulk-actions/tag"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / BFLA Write",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:77"
+  },
+  {
+   "id": "VK-01",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/projects/{}/shares"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:88"
+  },
+  {
+   "id": "VK-02",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/projects/{}/shares/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:89"
+  },
+  {
+   "id": "VK-03",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/v1/projects/{}/shares/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / BFLA Delete",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:90"
+  },
+  {
+   "id": "VK-04",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/tasks/{}/comments/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Read",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:91"
+  },
+  {
+   "id": "VK-05",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/tasks/{}/attachments/{}"
+    ],
+    [
+     "DELETE",
+     "/api/v1/tasks/{}/attachments/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Read/Delete",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:92"
+  },
+  {
+   "id": "VK-06",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/v1/projects/{}/background"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA Delete",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:93"
+  },
+  {
+   "id": "VK-07",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/projects/{}/webhooks"
+    ]
+   ],
+   "category": "BFLA",
+   "bug_type": "BFLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:94"
+  },
+  {
+   "id": "VK-08",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/tasks/{}/assignees"
+    ]
+   ],
+   "category": "FIELD_EXPOSURE",
+   "bug_type": "Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:95"
+  },
+  {
+   "id": "VK-09",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/tasks/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:96"
+  },
+  {
+   "id": "VK-10",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/v1/tasks/{}/relations/{}/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Delete",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:97"
+  },
+  {
+   "id": "VK-11",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/projects/{}/views/{}/buckets/{}/tasks"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write (FK Injection)",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:98"
+  },
+  {
+   "id": "VK-12",
+   "lab": "vikunja",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/labels/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Read",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:99"
+  },
+  {
+   "id": "IM-01",
+   "lab": "immich",
+   "endpoints": [
+    [
+     "PATCH",
+     "/api/albums/{}/user/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BFLA / BOLA Write",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:110"
+  },
+  {
+   "id": "IM-02",
+   "lab": "immich",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/albums/{}/user/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BFLA / BOLA Delete",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:111"
+  },
+  {
+   "id": "IM-03",
+   "lab": "immich",
+   "endpoints": [
+    [
+     "POST",
+     "/api/shared-links"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA Write (FK Injection)",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:112"
+  },
+  {
+   "id": "IM-04",
+   "lab": "immich",
+   "endpoints": [
+    [
+     "GET",
+     "/api/map/markers"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:113"
+  },
+  {
+   "id": "IM-05",
+   "lab": "immich",
+   "endpoints": [
+    [
+     "GET",
+     "/api/timeline/bucket"
+    ],
+    [
+     "GET",
+     "/api/timeline/buckets"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "absent_at_tag",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:114"
+  },
+  {
+   "id": "IM-06",
+   "lab": "immich",
+   "endpoints": [
+    [
+     "POST",
+     "/api/search/metadata"
+    ]
+   ],
+   "category": "BOLA",
+   "bug_type": "BOLA / Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:115"
+  },
+  {
+   "id": "IM-07",
+   "lab": "immich",
+   "endpoints": [
+    [
+     "GET",
+     "/api/shared-links/me"
+    ]
+   ],
+   "category": "FIELD_EXPOSURE",
+   "bug_type": "Exposure",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:116"
+  }
+ ]
+}
