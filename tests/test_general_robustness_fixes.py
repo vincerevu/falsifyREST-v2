@@ -438,11 +438,11 @@ def test_role_concept_split_filters_self_scoped_static_children_but_keeps_real_l
 
 def test_level1_admin_role_words_and_rpc_update_delete(tmp_path: Path, monkeypatch: Any) -> None:
     """Level 1: EDITOR is not treated as ADMIN in privilege-direction guard, and RPC POST /update + DELETE /delete work."""
-    from falsifyrest.grid.resolver import _is_admin_actor
+    from falsifyrest.grid.resolver_support import is_admin_actor
 
-    assert _is_admin_actor(Actor(name="admin", role="ADMIN")) is True
-    assert _is_admin_actor(Actor(name="editor", role="EDITOR")) is False
-    assert _is_admin_actor(Actor(name="viewer", role="VIEWER")) is False
+    assert is_admin_actor(Actor(name="admin", role="ADMIN")) is True
+    assert is_admin_actor(Actor(name="editor", role="EDITOR")) is False
+    assert is_admin_actor(Actor(name="viewer", role="VIEWER")) is False
 
     monkeypatch.setenv("TOK_RPC_OWN", "rpc-own")
     spec = _write_spec(

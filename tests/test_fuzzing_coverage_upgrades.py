@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from falsifyrest.engine.fixtures import _repair_payload_from_error
+from falsifyrest.engine.fixture_payloads import repair_payload_from_error
 from falsifyrest.grounding.harvest_nested import find_flat_item_operations
 from falsifyrest.substrate.openapi import load_openapi
 
@@ -35,7 +35,7 @@ def test_find_flat_item_operations_bridges_nested_collections_to_flat_items(tmp_
 
 def test_repair_payload_from_fastapi_and_nestjs_validation_errors() -> None:
     # FastAPI/Pydantic enum + extra_forbidden
-    repaired = _repair_payload_from_error(
+    repaired = repair_payload_from_error(
         {"entryType": "bad", "extra_field": 1},
         {
             "detail": [
@@ -51,7 +51,7 @@ def test_repair_payload_from_fastapi_and_nestjs_validation_errors() -> None:
     assert repaired == {"entryType": "breakfast"}
 
     # NestJS class-validator
-    repaired2 = _repair_payload_from_error(
+    repaired2 = repair_payload_from_error(
         {"role": "invalid", "bogus": True},
         {
             "message": [

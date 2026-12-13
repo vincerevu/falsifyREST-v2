@@ -1,0 +1,176 @@
+"""Read cells over every channel: item, listing, owner-filtered listing and included relations."""
+from __future__ import annotations
+
+from typing import Any
+
+from falsifyrest.grid.axes import (
+    Cell,
+    CellOutcome,
+    Channel,
+    DeclaredChannel,
+)
+from falsifyrest.grid.cell_base import CellExecutorBase
+from falsifyrest.grid.primitives_support import (
+    CellMeasurement,
+    extract_matched_listing_item,
+    extract_object_keys,
+    looks_paginated_truncated,
+)
+from falsifyrest.substrate.models import (
+    Anchor,
+    Resource,
+    ScopeEvidenceSource,
+)
+
+
+class ReadCells(CellExecutorBase):
+    """Read cells over every channel: item, listing, owner-filtered listing and included relations."""
+
+    def _execute_read_channel(
+        self,
+        cell: Cell,
+        *,
+        resource: Resource,
+        actor_name: str,
+        declared_channels: dict[str, DeclaredChannel],
+    ) -> CellMeasurement:
+        path: str | None = None
+        query: dict[str, Any] | None = None
+        is_listing_channel = False
+        target_resource = resource
+
+        if cell.channel == Channel.BY_ID.value:
+            path = resource.item_path
+        elif cell.channel == Channel.LISTING.value:
+            path, target_resource = self._resolve_listing_target(resource)
+            if path:
+                is_listing_channel = True
+        elif cell.channel == Channel.OWNER_FILTER.value:
+            if resource.collection_path:
+                param = self._find_owner_query_param(resource.collection_path)
+                owner_id = self.identity.verify(resource.owner)
+                if param and owner_id:
+                    path = resource.collection_path
+                    query = {param: owner_id.principal}
+                    is_listing_channel = True
+        elif cell.channel == Channel.PARENT_EMBED.value:
+            path = resource.parent_path
+            is_listing_channel = True
+        elif cell.channel == Channel.INCLUDE.value:
+            if resource.parent_path:
+                inc_param = self._find_include_query_param(resource.parent_path)
+                child_seg = resource.operation_path.strip("/").split("/")[-2] if "/" in resource.operation_path else ""
+                if inc_param and child_seg:
+                    path = resource.parent_path
+                    query = {inc_param: child_seg}
+        elif cell.channel in declared_channels:
+            decl = declared_channels[cell.channel]
+            path = self._fill_declared_path(decl.path_template, resource)
+            query = dict(decl.query) if decl.query else None
+
+        if not path:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="CHANNEL_UNAVAILABLE")
+
+        use_collection_mode = (
+            cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value)
+            or cell.channel in declared_channels
+        )
+        outcome = self.runner.run_read(
+            resource=target_resource,
+            tester=actor_name,
+            path=path,
+            query=query,
+            repetitions=2,
+            collection_mode=use_collection_mode,
+            tag=f"cell:{cell.channel}:{cell.actor_slot.value}",
+        )
+        matched_op = self.openapi.match_path("GET", path)
+        op_key = matched_op.key if matched_op else f"GET {path}"
+
+        control_keys = (
+            extract_object_keys(outcome.control_observation.body_json)
+            if outcome.control_observation is not None and outcome.control_observation.is_json
+            else frozenset()
+        )
+
+        if outcome.reproduced_effect:
+            matched_keys, matched_str_keys = (
+                extract_matched_listing_item(outcome.treatment_observations, target_resource.resource_id)
+                if is_listing_channel
+                else (frozenset(), frozenset())
+            )
+            return CellMeasurement(
+                cell=cell,
+                actor=actor_name,
+                outcome=CellOutcome.SHOWN,
+                statuses=outcome.treatment_statuses,
+                detail=f"SHOWN_VIA_{cell.channel}",
+                query=dict(query) if query else {},
+                control_keys=control_keys,
+                matched_item_keys=matched_keys,
+                matched_item_string_keys=matched_str_keys,
+            )
+
+        if outcome.reproduced_denial:
+            refusal_statuses = tuple(o.status_code for o in outcome.treatment_observations if o.status_code is not None)
+            anchor = Anchor(
+                kind="SERVER_REFUSAL",
+                source=ScopeEvidenceSource.SERVER_REFUSAL,
+                operation=op_key,
+                actor=actor_name,
+                statuses=refusal_statuses,
+                detail=f"Denied repeatedly on {cell.channel}",
+            )
+            return CellMeasurement(
+                cell=cell,
+                actor=actor_name,
+                outcome=CellOutcome.WITHHELD,
+                anchor=anchor,
+                statuses=refusal_statuses,
+                detail="DENIED_REPRODUCED",
+                control_keys=control_keys,
+            )
+
+        # Listing omission: owner's listing showed the resource (control_ok=True),
+        # while tester received valid 2xx responses that omit the resource.
+        # Guard: if tester's listing appears truncated by default pagination (page 1 full or next cursor),
+        # absence on page 1 does not prove authorization exclusion.
+        if (
+            is_listing_channel
+            and outcome.control_ok
+            and outcome.treatment_observations
+            and all(o.is_2xx and not o.is_html for o in outcome.treatment_observations)
+            and all(not eff.has_effect for eff in outcome.treatment_effects)
+        ):
+            if any(looks_paginated_truncated(o) for o in outcome.treatment_observations):
+                return CellMeasurement(
+                    cell=cell,
+                    actor=actor_name,
+                    outcome=CellOutcome.UNAVAILABLE,
+                    statuses=outcome.treatment_statuses,
+                    detail="LISTING_OMITTED_PAGINATED",
+                )
+            anchor = Anchor(
+                kind="LISTING_EXCLUSION",
+                source=ScopeEvidenceSource.LISTING_EXCLUSION,
+                operation=op_key,
+                actor=actor_name,
+                statuses=outcome.treatment_statuses,
+                detail=f"Owner listing includes {target_resource.resource_id}, {actor_name} listing omits it",
+            )
+            return CellMeasurement(
+                cell=cell,
+                actor=actor_name,
+                outcome=CellOutcome.WITHHELD,
+                anchor=anchor,
+                statuses=outcome.treatment_statuses,
+                detail="LISTING_OMITTED",
+            )
+
+        return CellMeasurement(
+            cell=cell,
+            actor=actor_name,
+            outcome=CellOutcome.UNAVAILABLE,
+            statuses=outcome.treatment_statuses,
+            detail=outcome.reason or outcome.status,
+        )

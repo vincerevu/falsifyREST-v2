@@ -19,7 +19,8 @@ import httpx
 
 from falsifyrest.config import RunConfig
 from falsifyrest.engine.experiment import ExperimentRunner
-from falsifyrest.engine.fixtures import FixtureManager, ProvisionedFixture
+from falsifyrest.engine.fixture_payloads import ProvisionedFixture
+from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.engine.observer import EffectObserver
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grid.primitives import CellExecutor

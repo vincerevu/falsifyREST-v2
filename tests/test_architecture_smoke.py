@@ -116,14 +116,7 @@ def test_global_oracles_are_strictly_passive() -> None:
 
 
 MAX_FILE_LINES = 800
-# Files still above the limit; remove an entry as soon as its file is split. The list may only shrink.
-OVERSIZE_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        "grid/resolver.py",
-        "grid/primitives.py",
-        "engine/fixtures.py",
-    }
-)
+OVERSIZE_ALLOWLIST: frozenset[str] = frozenset()
 
 
 def test_src_files_stay_under_line_limit() -> None:

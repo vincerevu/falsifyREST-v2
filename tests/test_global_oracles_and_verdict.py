@@ -10,7 +10,7 @@ from falsifyrest.global_oracles.role_lattice import analyze_role_lattice
 from falsifyrest.global_oracles.subject_exposure import analyze_subject_exposure
 from falsifyrest.grid.axes import Action, CellOutcome
 from falsifyrest.grid.hypotheses import IntentHypothesis
-from falsifyrest.grid.resolver import GridEvidence
+from falsifyrest.grid.resolver_support import GridEvidence
 from falsifyrest.substrate.models import (
     Actor,
     Anchor,

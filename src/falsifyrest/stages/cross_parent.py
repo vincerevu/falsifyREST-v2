@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from falsifyrest.engine.fixtures import _is_fk_field
+from falsifyrest.engine.fixture_payloads import is_fk_field
 from falsifyrest.grid.axes import (
     Action,
     ActorSlot,
@@ -16,7 +16,7 @@ from falsifyrest.grid.axes import (
     StateChange,
 )
 from falsifyrest.grid.primitives import CellExecutor
-from falsifyrest.grid.resolver import _is_admin_actor
+from falsifyrest.grid.resolver_support import is_admin_actor
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.substrate.budget import Deadline, RequestBudget
@@ -140,7 +140,7 @@ def stage_cross_parent_and_fk_read(
             parent_peers = by_col.get(parent_col, [])
             for tester in auth_actors:
                 deadline.check()
-                if tester.name == child.owner or _is_admin_actor(tester):
+                if tester.name == child.owner or is_admin_actor(tester):
                     continue
                 if (op.key, tester.name) in violated_swap or not budget.can_afford(6):
                     continue
@@ -264,7 +264,7 @@ def stage_cross_parent_and_fk_read(
             qp
             for qp in qp_names
             if qp.lower() not in QUERY_FK_SKIP
-            and (qp.lower() in QUERY_FK_EXTRA or _is_fk_field(qp, None, known_stems))
+            and (qp.lower() in QUERY_FK_EXTRA or is_fk_field(qp, None, known_stems))
         ]
         if not fk_qparams:
             continue
@@ -285,7 +285,7 @@ def stage_cross_parent_and_fk_read(
             for parent in cand_parents[:3]:
                 for tester in auth_actors:
                     deadline.check()
-                    if tester.name == parent.owner or _is_admin_actor(tester):
+                    if tester.name == parent.owner or is_admin_actor(tester):
                         continue
                     if (op.key, tester.name) in violated_qfk or not budget.can_afford(6):
                         continue

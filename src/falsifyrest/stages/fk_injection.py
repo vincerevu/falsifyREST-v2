@@ -5,7 +5,8 @@ from collections import defaultdict
 from typing import Any
 
 from falsifyrest.engine.experiment import ExperimentRunner
-from falsifyrest.engine.fixtures import FixtureManager, _coerce_fk_value, _is_fk_field
+from falsifyrest.engine.fixture_payloads import coerce_fk_value, is_fk_field
+from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.grid.axes import (
     Action,
     ActorSlot,
@@ -14,8 +15,9 @@ from falsifyrest.grid.axes import (
     Channel,
     StateChange,
 )
-from falsifyrest.grid.primitives import CellExecutor, _role_rank
-from falsifyrest.grid.resolver import _is_admin_actor
+from falsifyrest.grid.primitives import CellExecutor
+from falsifyrest.grid.primitives_support import role_rank
+from falsifyrest.grid.resolver_support import is_admin_actor
 from falsifyrest.grounding.routes import find_item_operation
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
@@ -174,7 +176,7 @@ def stage_fk_injection(
         parent_tenant = tenant_exclusive.get(parent.resource_id) or parent.tenant
         allow_by_id_check = (
             (parent_tenant is not None and tester.tenant != parent_tenant)
-            or (parent_tenant is None and not _is_admin_actor(tester))
+            or (parent_tenant is None and not is_admin_actor(tester))
         )
         if allow_by_id_check and budget.can_afford(3):
             by_id_cell = Cell(ActorSlot.TESTER, Channel.BY_ID.value, StateChange.DEFAULT, Action.READ)
@@ -216,7 +218,7 @@ def stage_fk_injection(
             for fname, fschema in props.items()
             if (
                 (post_op.key, fname) in fixtures._param_producers
-                or _is_fk_field(fname, fschema if isinstance(fschema, dict) else None, known_stems)
+                or is_fk_field(fname, fschema if isinstance(fschema, dict) else None, known_stems)
             )
         ]
         if not fk_fields:
@@ -241,7 +243,7 @@ def stage_fk_injection(
                 candidates.sort(
                     key=lambda a: (
                         0 if (parent_tenant is not None and a.tenant is not None and a.tenant != parent_tenant) else 1,
-                        _role_rank(a.role),
+                        role_rank(a.role),
                         a.name,
                     )
                 )
@@ -253,15 +255,15 @@ def stage_fk_injection(
                         picked.append(cand)
                         if len(picked) >= 2:
                             break
-                lowest = min(candidates, key=lambda a: (_role_rank(a.role), a.name), default=None)
+                lowest = min(candidates, key=lambda a: (role_rank(a.role), a.name), default=None)
                 if lowest is not None and lowest not in picked:
                     picked.append(lowest)
 
                 if isinstance(prop_schema, dict) and prop_schema.get("type") == "array":
                     item_schema = prop_schema.get("items") if isinstance(prop_schema.get("items"), dict) else None
-                    coerced_val: Any = [_coerce_fk_value(parent.resource_id, item_schema)]
+                    coerced_val: Any = [coerce_fk_value(parent.resource_id, item_schema)]
                 else:
-                    coerced_val = _coerce_fk_value(parent.resource_id, prop_schema)
+                    coerced_val = coerce_fk_value(parent.resource_id, prop_schema)
                 for tester in picked:
                     deadline.check()
                     if not budget.can_afford(12):

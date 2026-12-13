@@ -885,7 +885,7 @@ def test_openapi_get_trailing_slash_exact_only() -> None:
 def test_resolve_actor_slots_picks_lowest_role() -> None:
     """LOWER_ROLE binds to the strictly lowest-ranked same-tenant actor regardless of declaration order."""
     from falsifyrest.grid.axes import ActorSlot
-    from falsifyrest.grid.primitives import resolve_actor_slots
+    from falsifyrest.grid.primitives_support import resolve_actor_slots
 
     owner_a = Actor("owner_a", role="OWNER", tenant="t1")
     owner_b = Actor("owner_b", role="OWNER", tenant="t2")
@@ -983,7 +983,8 @@ def test_embedded_grandchild_inherits_ancestor_collection_isolation(tmp_path: Pa
 
 def test_mutate_fixture_preserves_required_array_object_fields() -> None:
     """mutate_fixture includes OpenAPI-required array/object fields from fixture body on PATCH."""
-    from falsifyrest.engine.fixtures import FixtureManager, ProvisionedFixture
+    from falsifyrest.engine.fixture_payloads import ProvisionedFixture
+    from falsifyrest.engine.fixtures import FixtureManager
     from falsifyrest.substrate.budget import RequestBudget
     from falsifyrest.substrate.http_client import HTTPClient
     from falsifyrest.substrate.models import Resource

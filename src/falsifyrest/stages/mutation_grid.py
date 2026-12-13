@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from falsifyrest.config import RunConfig
-from falsifyrest.engine.fixtures import FixtureManager, ProvisionedFixture
+from falsifyrest.engine.fixture_payloads import ProvisionedFixture
+from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.grid.axes import (
     Action,
     DeclaredChannel,

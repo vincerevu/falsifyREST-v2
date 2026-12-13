@@ -13,7 +13,7 @@ from falsifyrest.global_oracles.role_lattice import RoleAnomaly
 from falsifyrest.global_oracles.subject_exposure import SubjectExposureEvent
 from falsifyrest.grid.axes import Action, ActorSlot, CellOutcome
 from falsifyrest.grid.hypotheses import ALLOWED_HYPOTHESES, IntentHypothesis
-from falsifyrest.grid.resolver import GridEvidence
+from falsifyrest.grid.resolver_support import GridEvidence
 from falsifyrest.substrate.models import (
     CaseResult,
     EvidenceTier,
