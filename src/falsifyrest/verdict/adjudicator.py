@@ -34,9 +34,8 @@ _STRONG_ANCHOR_SOURCES = frozenset(
 )
 
 
-def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
-    """Turn one 4-axis ``GridEvidence`` bundle into a deterministic ``CaseResult``."""
-    measurements_summary: dict[str, Any] = {
+def _grid_summary(ev: GridEvidence) -> dict[str, Any]:
+    summary: dict[str, Any] = {
         "action": ev.action.value,
         "primary_outcome": ev.primary_outcome.value,
         "primary_statuses": list(ev.primary_statuses),
@@ -47,216 +46,108 @@ def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
         "spec_requires_auth": ev.spec_requires_auth,
     }
     if ev.evidence_tags:
-        measurements_summary["evidence"] = list(ev.evidence_tags)
+        summary["evidence"] = list(ev.evidence_tags)
     if ev.query:
-        measurements_summary["query"] = dict(ev.query)
+        summary["query"] = dict(ev.query)
     if ev.owner_field_mismatch:
-        measurements_summary["owner_field_mismatch"] = True
+        summary["owner_field_mismatch"] = True
+    return summary
 
-    if ev.primary_outcome == CellOutcome.UNAVAILABLE:
-        return CaseResult(
-            case_id=ev.case_id,
-            operation=ev.operation,
-            tester=ev.tester,
-            owner=ev.resource.owner,
-            resource_id=ev.resource.resource_id,
-            verdict=Verdict.UNRESOLVED,
-            reason=f"PRIMARY_UNAVAILABLE:{ev.detail}",
-            measurements=measurements_summary,
-        )
 
-    if ev.primary_outcome == CellOutcome.WITHHELD:
-        return CaseResult(
-            case_id=ev.case_id,
-            operation=ev.operation,
-            tester=ev.tester,
-            owner=ev.resource.owner,
-            resource_id=ev.resource.resource_id,
-            verdict=Verdict.SUPPORTED,
-            reason="ACCESS_DENIED_BY_SERVER",
-            anchors=list(ev.anchors),
-            measurements=measurements_summary,
-        )
-
-    # Primary outcome is SHOWN (verified, repeated effect!)
-    strong_anchors = [a for a in ev.anchors if a.source in _STRONG_ANCHOR_SOURCES]
-
-    # Case 1: Anonymous tester
-    if ev.tester_anonymous:
-        if ev.spec_requires_auth is True:
-            return CaseResult(
-                case_id=ev.case_id,
-                operation=ev.operation,
-                tester=ev.tester,
-                owner=ev.resource.owner,
-                resource_id=ev.resource.resource_id,
-                verdict=Verdict.VIOLATED,
-                reason="SPEC_AUTHENTICATION_VIOLATION",
-                violation_basis=ViolationBasis.SPEC_AUTHENTICATION,
-                evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-                anchors=list(ev.anchors),
-                measurements=measurements_summary,
-            )
-        if ev.action in (Action.WRITE, Action.DELETE) and strong_anchors:
-            return CaseResult(
-                case_id=ev.case_id,
-                operation=ev.operation,
-                tester=ev.tester,
-                owner=ev.resource.owner,
-                resource_id=ev.resource.resource_id,
-                verdict=Verdict.VIOLATED,
-                reason="REFUSAL_ANCHORED_ANONYMOUS_MUTATION",
-                violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
-                evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-                anchors=list(ev.anchors),
-                measurements=measurements_summary,
-            )
-        if ev.action == Action.READ and any(
-            a.source in (ScopeEvidenceSource.CROSS_CHANNEL_DENIAL, ScopeEvidenceSource.SERVER_REFUSAL)
-            for a in strong_anchors
-        ):
-            return CaseResult(
-                case_id=ev.case_id,
-                operation=ev.operation,
-                tester=ev.tester,
-                owner=ev.resource.owner,
-                resource_id=ev.resource.resource_id,
-                verdict=Verdict.VIOLATED,
-                reason="REFUSAL_ANCHORED_ANONYMOUS_CHILD_READ",
-                violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
-                evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-                anchors=list(ev.anchors),
-                measurements=measurements_summary,
-            )
-        if ev.spec_requires_auth is False:
-            return CaseResult(
-                case_id=ev.case_id,
-                operation=ev.operation,
-                tester=ev.tester,
-                owner=ev.resource.owner,
-                resource_id=ev.resource.resource_id,
-                verdict=Verdict.REFUTED,
-                reason="OPENAPI_EXPLICITLY_ALLOWS_ANONYMOUS",
-                measurements=measurements_summary,
-            )
-        return CaseResult(
-            case_id=ev.case_id,
-            operation=ev.operation,
-            tester=ev.tester,
-            owner=ev.resource.owner,
-            resource_id=ev.resource.resource_id,
-            verdict=Verdict.SUSPECTED,
-            reason="ANONYMOUS_EFFECT_WITHOUT_SPEC_SECURITY",
-            measurements=measurements_summary,
-        )
-
-    # Case 2: Authenticated cross-actor effect
-    allowed_alive = ev.alive_hypotheses & ALLOWED_HYPOTHESES
-    anon_shown = any(
-        m.cell.actor_slot == ActorSlot.ANONYMOUS and m.outcome == CellOutcome.SHOWN
-        for m in ev.measurements
-    )
-
-    # An unauthenticated 2xx READ on an endpoint that does not require auth confirms the
-    # resource itself is intentionally public, regardless of personal-feed listing omission.
-    if ev.action == Action.READ and anon_shown and ev.spec_requires_auth is not True:
-        return CaseResult(
-            case_id=ev.case_id,
-            operation=ev.operation,
-            tester=ev.tester,
-            owner=ev.resource.owner,
-            resource_id=ev.resource.resource_id,
-            verdict=Verdict.REFUTED,
-            reason="DESIGNED_PUBLIC_RESOURCE",
-            measurements=measurements_summary,
-        )
-
-    # Direct refusal-anchored channels (P2 cross-channel leak or C4 revoked access) or
-    # all allowed intent hypotheses refuted WITH a positive server-side anchor -> VIOLATED!
-    has_direct_contradiction = any(
-        a.source in (ScopeEvidenceSource.CROSS_CHANNEL_DENIAL, ScopeEvidenceSource.REVOKED_ACCESS_PERSISTS)
-        for a in strong_anchors
-    )
-    if strong_anchors and (not allowed_alive or has_direct_contradiction):
-        return CaseResult(
-            case_id=ev.case_id,
-            operation=ev.operation,
-            tester=ev.tester,
-            owner=ev.resource.owner,
-            resource_id=ev.resource.resource_id,
-            verdict=Verdict.VIOLATED,
-            reason="REFUSAL_ANCHORED_SCOPE_VIOLATION",
-            violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
-            evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-            anchors=list(ev.anchors),
-            measurements=measurements_summary,
-        )
-
-    # Opt-in non-refusal tier: explicit owner-pointer mismatch in resource body (kept strictly
-    # separate from Claim C1 REFUSAL_ANCHORED; requires not same-tenant and not anonymously public).
-    owner_field_anchors = [a for a in ev.anchors if a.source == ScopeEvidenceSource.OWNER_FIELD_MISMATCH]
-    not_public = not anon_shown and (
-        IntentHypothesis.PUBLIC not in ev.alive_hypotheses or ev.spec_requires_auth is True
-    )
-    if (
-        ev.allow_non_refusal_owner_field
-        and owner_field_anchors
-        and not ev.same_tenant
-        and not_public
-    ):
-        return CaseResult(
-            case_id=ev.case_id,
-            operation=ev.operation,
-            tester=ev.tester,
-            owner=ev.resource.owner,
-            resource_id=ev.resource.resource_id,
-            verdict=Verdict.VIOLATED,
-            reason="OWNER_FIELD_MISMATCH_SCOPE_VIOLATION",
-            violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
-            evidence_tier=EvidenceTier.NON_REFUSAL_OWNER_FIELD,
-            anchors=list(ev.anchors),
-            measurements=measurements_summary,
-        )
-
-    # No refusal anchor: check if an allowed design hypothesis cleanly explains the access.
-    if not strong_anchors:
-        if ev.action == Action.READ and IntentHypothesis.PUBLIC in ev.alive_hypotheses and ev.spec_requires_auth is False:
-            return CaseResult(
-                case_id=ev.case_id,
-                operation=ev.operation,
-                tester=ev.tester,
-                owner=ev.resource.owner,
-                resource_id=ev.resource.resource_id,
-                verdict=Verdict.REFUTED,
-                reason="DESIGNED_PUBLIC_RESOURCE",
-                measurements=measurements_summary,
-            )
-        if ev.same_tenant and (
-            IntentHypothesis.TENANT_SHARED in ev.alive_hypotheses
-            or IntentHypothesis.ROLE_ENTITLED in ev.alive_hypotheses
-        ):
-            return CaseResult(
-                case_id=ev.case_id,
-                operation=ev.operation,
-                tester=ev.tester,
-                owner=ev.resource.owner,
-                resource_id=ev.resource.resource_id,
-                verdict=Verdict.UNRESOLVED,
-                reason="SAME_TENANT_SHARED_ACCESS",
-                measurements=measurements_summary,
-            )
-
+def _verdict(
+    ev: GridEvidence,
+    verdict: Verdict,
+    reason: str,
+    *,
+    basis: ViolationBasis | None = None,
+    tier: EvidenceTier | None = None,
+    with_anchors: bool = False,
+) -> CaseResult:
+    extra: dict[str, Any] = {}
+    if basis is not None:
+        extra["violation_basis"] = basis
+    if tier is not None:
+        extra["evidence_tier"] = tier
+    if with_anchors:
+        extra["anchors"] = list(ev.anchors)
     return CaseResult(
         case_id=ev.case_id,
         operation=ev.operation,
         tester=ev.tester,
         owner=ev.resource.owner,
         resource_id=ev.resource.resource_id,
-        verdict=Verdict.SUSPECTED,
-        reason="CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
-        anchors=list(ev.anchors),
-        measurements=measurements_summary,
+        verdict=verdict,
+        reason=reason,
+        measurements=_grid_summary(ev),
+        **extra,
     )
+
+
+def _violated(ev: GridEvidence, reason: str, tier: EvidenceTier = EvidenceTier.REFUSAL_ANCHORED,
+              basis: ViolationBasis = ViolationBasis.BEHAVIORAL_SCOPE) -> CaseResult:
+    return _verdict(ev, Verdict.VIOLATED, reason, basis=basis, tier=tier, with_anchors=True)
+
+
+def _anonymous_verdict(ev: GridEvidence, strong: list[Any]) -> CaseResult:
+    """A credential-free tester produced the effect."""
+    if ev.spec_requires_auth is True:
+        return _violated(ev, "SPEC_AUTHENTICATION_VIOLATION", basis=ViolationBasis.SPEC_AUTHENTICATION)
+    if ev.action in (Action.WRITE, Action.DELETE) and strong:
+        return _violated(ev, "REFUSAL_ANCHORED_ANONYMOUS_MUTATION")
+    refusals = (ScopeEvidenceSource.CROSS_CHANNEL_DENIAL, ScopeEvidenceSource.SERVER_REFUSAL)
+    if ev.action == Action.READ and any(a.source in refusals for a in strong):
+        return _violated(ev, "REFUSAL_ANCHORED_ANONYMOUS_CHILD_READ")
+    if ev.spec_requires_auth is False:
+        return _verdict(ev, Verdict.REFUTED, "OPENAPI_EXPLICITLY_ALLOWS_ANONYMOUS")
+    return _verdict(ev, Verdict.SUSPECTED, "ANONYMOUS_EFFECT_WITHOUT_SPEC_SECURITY")
+
+
+def _authenticated_verdict(ev: GridEvidence, strong: list[Any]) -> CaseResult:
+    """An authenticated non-owner produced the effect."""
+    allowed_alive = ev.alive_hypotheses & ALLOWED_HYPOTHESES
+    anon_shown = any(
+        m.cell.actor_slot == ActorSlot.ANONYMOUS and m.outcome == CellOutcome.SHOWN for m in ev.measurements
+    )
+    # An unauthenticated 2xx READ on an endpoint that does not require auth confirms the
+    # resource itself is intentionally public, regardless of personal-feed listing omission.
+    if ev.action == Action.READ and anon_shown and ev.spec_requires_auth is not True:
+        return _verdict(ev, Verdict.REFUTED, "DESIGNED_PUBLIC_RESOURCE")
+
+    # Direct refusal-anchored channels (cross-channel leak or revoked access) or all allowed
+    # intent hypotheses refuted WITH a positive server-side anchor -> VIOLATED.
+    direct = (ScopeEvidenceSource.CROSS_CHANNEL_DENIAL, ScopeEvidenceSource.REVOKED_ACCESS_PERSISTS)
+    if strong and (not allowed_alive or any(a.source in direct for a in strong)):
+        return _violated(ev, "REFUSAL_ANCHORED_SCOPE_VIOLATION")
+
+    # Opt-in non-refusal tier: explicit owner-pointer mismatch in the resource body (kept strictly
+    # separate from REFUSAL_ANCHORED; requires not same-tenant and not anonymously public).
+    owner_field = any(a.source == ScopeEvidenceSource.OWNER_FIELD_MISMATCH for a in ev.anchors)
+    not_public = not anon_shown and (
+        IntentHypothesis.PUBLIC not in ev.alive_hypotheses or ev.spec_requires_auth is True
+    )
+    if ev.allow_non_refusal_owner_field and owner_field and not ev.same_tenant and not_public:
+        return _violated(ev, "OWNER_FIELD_MISMATCH_SCOPE_VIOLATION", tier=EvidenceTier.NON_REFUSAL_OWNER_FIELD)
+
+    # No refusal anchor: an allowed design hypothesis may explain the access cleanly.
+    if not strong:
+        alive = ev.alive_hypotheses
+        if ev.action == Action.READ and IntentHypothesis.PUBLIC in alive and ev.spec_requires_auth is False:
+            return _verdict(ev, Verdict.REFUTED, "DESIGNED_PUBLIC_RESOURCE")
+        if ev.same_tenant and (IntentHypothesis.TENANT_SHARED in alive or IntentHypothesis.ROLE_ENTITLED in alive):
+            return _verdict(ev, Verdict.UNRESOLVED, "SAME_TENANT_SHARED_ACCESS")
+    return _verdict(ev, Verdict.SUSPECTED, "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN", with_anchors=True)
+
+
+def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
+    """Turn one 4-axis ``GridEvidence`` bundle into a deterministic ``CaseResult``."""
+    if ev.primary_outcome == CellOutcome.UNAVAILABLE:
+        return _verdict(ev, Verdict.UNRESOLVED, f"PRIMARY_UNAVAILABLE:{ev.detail}")
+    if ev.primary_outcome == CellOutcome.WITHHELD:
+        return _verdict(ev, Verdict.SUPPORTED, "ACCESS_DENIED_BY_SERVER", with_anchors=True)
+    strong = [a for a in ev.anchors if a.source in _STRONG_ANCHOR_SOURCES]
+    if ev.tester_anonymous:
+        return _anonymous_verdict(ev, strong)
+    return _authenticated_verdict(ev, strong)
 
 
 def adjudicate_role_anomaly(anomaly: RoleAnomaly) -> CaseResult:
