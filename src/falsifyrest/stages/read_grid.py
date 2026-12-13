@@ -8,8 +8,10 @@ from falsifyrest.grid.axes import (
 )
 from falsifyrest.grid.resolver import GridResolver
 from falsifyrest.grounding.routes import find_item_sub_gets
+from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.stages.selection import is_tester_own_identity_record
+from falsifyrest.stages.sub_get_parent import pick_nonempty_parent, sub_path
 from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
@@ -36,6 +38,7 @@ def stage_read_grid(
     cases: list[CaseResult],
     pass1_request_cap: int | None = None,
     pass1_time_cap: float | None = None,
+    pool: SeedPool | None = None,
 ) -> None:
     """Stage 3 Pass 1: READ, NoAuth, P2 Cross-Channel Discovery, and leaf item sub-GETs."""
 
@@ -45,6 +48,8 @@ def stage_read_grid(
         return pass1_time_cap is not None and deadline.elapsed_seconds() >= pass1_time_cap
 
     has_anon = "anonymous" in client.actors
+    sub_parents: dict[tuple[str, str], Resource] = {}
+    sub_done: set[tuple[str, str]] = set()
     for resource in balanced_resources:
         deadline.check()
         if _pass1_cap_reached():
@@ -87,33 +92,42 @@ def stage_read_grid(
             if _pass1_cap_reached():
                 break
             sub_tail = sub_op.path.rstrip("/").split("/")[-1]
-            sub_res = Resource(
-                resource_id=resource.resource_id,
-                owner=resource.owner,
-                operation_path=sub_op.path,
-                item_path=(
-                    f"{resource.item_path.rstrip('/')}/{sub_tail}/"
-                    if sub_op.path.endswith("/")
-                    else f"{resource.item_path.rstrip('/')}/{sub_tail}"
-                ),
-                collection_path=resource.collection_path,
-                parent_id=resource.resource_id,
-                parent_path=resource.item_path,
-                tenant=resource.tenant,
-                body=resource.body,
+            parent = pick_nonempty_parent(
+                client=client,
+                pool=pool,
+                queries=queries,
+                resource=resource,
+                sub_key=sub_op.key,
+                sub_tail=sub_tail,
+                trailing_slash=sub_op.path.endswith("/"),
+                chosen=sub_parents,
             )
-            parent_q = queries.queries_for(f"GET {resource.operation_path}", resource.owner)
+            if (sub_op.key, parent.item_path) in sub_done:
+                continue
+            sub_done.add((sub_op.key, parent.item_path))
+            sub_res = Resource(
+                resource_id=parent.resource_id,
+                owner=parent.owner,
+                operation_path=sub_op.path,
+                item_path=sub_path(parent, sub_tail, sub_op.path.endswith("/")),
+                collection_path=parent.collection_path,
+                parent_id=parent.resource_id,
+                parent_path=parent.item_path,
+                tenant=parent.tenant,
+                body=parent.body,
+            )
+            parent_q = queries.queries_for(f"GET {parent.operation_path}", parent.owner)
             if parent_q:
-                queries.record(sub_op.key, resource.owner, parent_q)
-            for tester in other_actors:
+                queries.record(sub_op.key, parent.owner, parent_q)
+            for tester in [a for a in other_actors if a.name != parent.owner]:
                 deadline.check()
                 if _pass1_cap_reached():
                     break
-                if is_tester_own_identity_record(resource, resolver.executor.identity.verify(tester.name)):
+                if is_tester_own_identity_record(parent, resolver.executor.identity.verify(tester.name)):
                     continue
                 if not budget.can_afford(3):
                     raise BudgetExhaustedError("Budget exhausted before sub-GET READ case")
-                tester_q = queries.queries_for(f"GET {resource.operation_path}", tester.name)
+                tester_q = queries.queries_for(f"GET {parent.operation_path}", tester.name)
                 if tester_q:
                     queries.record(sub_op.key, tester.name, tester_q)
                 for ev in resolver.resolve_case(

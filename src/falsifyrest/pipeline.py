@@ -238,6 +238,7 @@ def run_scan(
                 cases=cases,
                 pass1_request_cap=pass1_req_cap,
                 pass1_time_cap=pass1_time_cap,
+                pool=pool,
             )
             if config.target.disposable:
                 mutation_req_cap = int(budget.limit * 0.78) if config.grid.enable_write_delete else None
