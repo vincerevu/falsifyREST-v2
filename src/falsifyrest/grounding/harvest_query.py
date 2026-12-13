@@ -24,6 +24,12 @@ from falsifyrest.substrate.models import (
 from falsifyrest.substrate.openapi import OpenAPISpec
 
 
+def _schema_type(param: dict[str, Any]) -> str:
+    schema = param.get("schema")
+    source = schema if isinstance(schema, dict) else param
+    return str(source.get("type", "")).lower()
+
+
 def harvest_query_scoped_collections(
     *,
     client: HTTPClient,
@@ -91,7 +97,8 @@ def harvest_query_scoped_collections(
         qp_names: list[str] = []
         for qp in col_op.query_params:
             name = str(qp.get("name", "")).strip()
-            if name and name not in qp_names:
+            # A flag never carries an object id (withSharedAlbums=<uuid> is a 400).
+            if name and name not in qp_names and _schema_type(qp) != "boolean":
                 qp_names.append(name)
         for (cop, pname) in explicit_producers:
             if cop == col_op.key and pname not in qp_names:
