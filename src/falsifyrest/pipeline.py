@@ -72,6 +72,27 @@ class ScanSummary:
     stopped_early: str | None = None
 
 
+def _write_seed_inventory(output_dir: Path, pool: SeedPool) -> Path:
+    """Persist where each seed came from (ids, owners, paths; never bodies) for coverage diagnosis."""
+    import json
+
+    rows = [
+        {
+            "operation_path": r.operation_path,
+            "item_path": r.item_path,
+            "collection_path": r.collection_path,
+            "resource_id": r.resource_id,
+            "owner": r.owner,
+            "parent_id": r.parent_id,
+            "parent_path": r.parent_path,
+        }
+        for r in pool.all_resources()
+    ]
+    path = Path(output_dir) / "seeds.json"
+    path.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    return path
+
+
 def run_scan(
     config: RunConfig,
     *,
@@ -283,6 +304,7 @@ def run_scan(
         sanitizer=sanitizer,
         metadata=metadata,
     )
+    output_paths["seeds.json"] = _write_seed_inventory(config.output_dir, pool)
     return ScanSummary(
         output_paths=output_paths,
         cases=cases,
