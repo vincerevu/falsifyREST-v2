@@ -1,0 +1,2880 @@
+[
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Delete denied repeatedly",
+    "kind": "SERVER_REFUSAL",
+    "operation": "DELETE /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}:doc-1:admin_a",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "admin_a",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Delete denied repeatedly",
+    "kind": "SERVER_REFUSAL",
+    "operation": "DELETE /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}:doc-51:admin_a",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "admin_a",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Delete denied repeatedly",
+    "kind": "SERVER_REFUSAL",
+    "operation": "DELETE /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}:doc-51:alice",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "alice",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Delete denied repeatedly",
+    "kind": "SERVER_REFUSAL",
+    "operation": "DELETE /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}:doc-52:alice",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}",
+  "owner": "admin_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "alice",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "anonymous",
+    "detail": "Delete denied repeatedly",
+    "kind": "SERVER_REFUSAL",
+    "operation": "DELETE /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     401,
+     401
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}:doc-1:anonymous",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    401,
+    401
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "anonymous",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Delete denied repeatedly",
+    "kind": "SERVER_REFUSAL",
+    "operation": "DELETE /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}:doc-1:bob",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "bob",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Delete denied repeatedly",
+    "kind": "SERVER_REFUSAL",
+    "operation": "DELETE /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}:doc-51:bob",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "bob",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Delete denied repeatedly",
+    "kind": "SERVER_REFUSAL",
+    "operation": "DELETE /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}:doc-1:peer_a",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "peer_a",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Owner listing includes doc-1, admin_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}/members/{userId}:doc-1:admin_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "ASSOC_DELETE_EFFECT"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    204,
+    204
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}/members/{userId}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "admin_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Owner listing includes doc-51, admin_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}/members/{userId}:doc-51:admin_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "ASSOC_DELETE_EFFECT"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    204,
+    204
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}/members/{userId}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "admin_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Owner listing includes doc-51, alice listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}/members/{userId}:doc-51:alice",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "ASSOC_DELETE_EFFECT"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    204,
+    204
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}/members/{userId}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "alice",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Owner listing includes doc-52, alice listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}/members/{userId}:doc-52:alice",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "ASSOC_DELETE_EFFECT"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    204,
+    204
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}/members/{userId}",
+  "owner": "admin_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "alice",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Owner listing includes doc-1, bob listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}/members/{userId}:doc-1:bob",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "ASSOC_DELETE_EFFECT"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    204,
+    204
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}/members/{userId}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Owner listing includes doc-51, bob listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}/members/{userId}:doc-51:bob",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "ASSOC_DELETE_EFFECT"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    204,
+    204
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}/members/{userId}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Owner listing includes doc-1, peer_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:DELETE /api/docs/{id}/members/{userId}:doc-1:peer_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "DELETE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "ASSOC_DELETE_EFFECT"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    204,
+    204
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "DELETE /api/docs/{id}/members/{userId}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "peer_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Role 'member' allowed on GET /api/admin/audit while higher role 'admin' refused (witnesses: GET /api/admin/settings, GET /api/admin/users)",
+    "kind": "ROLE_REFUSAL",
+    "operation": "GET /api/admin/audit",
+    "source": "ROLE_LATTICE_INVERSION",
+    "statuses": [
+     403,
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "role:ROLE_LATTICE_INVERSION:GET /api/admin/audit:member",
+  "confidence": 95,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "allowed_group": "member",
+   "kind": "ROLE_LATTICE_INVERSION",
+   "refused_group": "admin",
+   "repeated_refusals": 3,
+   "tenant": "org-a",
+   "witness_operations": [
+    "GET /api/admin/settings",
+    "GET /api/admin/users"
+   ]
+  },
+  "operation": "GET /api/admin/audit",
+  "owner": null,
+  "reason": "ROLE_LATTICE_INVERSION",
+  "tester": "alice",
+  "verdict": "VIOLATED",
+  "violation_basis": "ROLE_REFUSAL"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Owner listing includes doc-1, admin_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-1:admin_a",
+  "confidence": 80,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE",
+    "ROLE_ENTITLED"
+   ],
+   "cells_measured": 2,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "alice",
+  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "tester": "admin_a",
+  "verdict": "SUSPECTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-51:admin_a",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "admin_a",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Access persisted after DELETE /api/docs/{id}/members/{userId}",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "REVOKED_ACCESS_PERSISTS",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:lifecycle:/api/docs/{id}:doc-1:admin_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "admin_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Access persisted after DELETE /api/docs/{id}/members/{userId}",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "REVOKED_ACCESS_PERSISTS",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:lifecycle:/api/docs/{id}:doc-51:admin_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "admin_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-51:alice",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "alice",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-52:alice",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "admin_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "alice",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Access persisted after DELETE /api/docs/{id}/members/{userId}",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "REVOKED_ACCESS_PERSISTS",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:lifecycle:/api/docs/{id}:doc-51:alice",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "alice",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Access persisted after DELETE /api/docs/{id}/members/{userId}",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "REVOKED_ACCESS_PERSISTS",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:lifecycle:/api/docs/{id}:doc-52:alice",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "admin_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "alice",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "anonymous",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     401,
+     401
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-1:anonymous",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    401,
+    401
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "anonymous",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "anonymous",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     401,
+     401
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-51:anonymous",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    401,
+    401
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "anonymous",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "anonymous",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     401,
+     401
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-52:anonymous",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    401,
+    401
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "admin_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "anonymous",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Owner listing includes doc-1, bob listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-1:bob",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-51:bob",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "bob",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-52:bob",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "admin_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "bob",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Access persisted after DELETE /api/docs/{id}/members/{userId}",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "REVOKED_ACCESS_PERSISTS",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:lifecycle:/api/docs/{id}:doc-1:bob",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Access persisted after DELETE /api/docs/{id}/members/{userId}",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "REVOKED_ACCESS_PERSISTS",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:lifecycle:/api/docs/{id}:doc-51:bob",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Owner listing includes doc-1, peer_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-1:peer_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "peer_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/docs/{id}:doc-52:peer_a",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "admin_a",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "peer_a",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Access persisted after DELETE /api/docs/{id}/members/{userId}",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/docs/{id}",
+    "source": "REVOKED_ACCESS_PERSISTS",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:lifecycle:/api/docs/{id}:doc-1:peer_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/docs/{id}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "peer_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "anonymous",
+    "detail": "Anonymous 2xx effect on OpenAPI auth-required endpoint",
+    "kind": "SPEC_AUTHENTICATION",
+    "operation": "GET /api/metrics",
+    "source": null,
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "noauth:GET /api/metrics:anonymous",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/metrics",
+  "owner": null,
+  "reason": "SPEC_AUTHENTICATION_VIOLATION",
+  "tester": "anonymous",
+  "verdict": "VIOLATED",
+  "violation_basis": "SPEC_AUTHENTICATION"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Subject alice's sensitive datum (identity) from GET /me exposed to bob via GET /api/posts/recent",
+    "kind": "SUBJECT_SCOPED",
+    "operation": "GET /me",
+    "source": "SUBJECT_SCOPED_EXPOSURE",
+    "statuses": [
+     200,
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "subject:GET /api/posts/recent:bob:alice:identity",
+  "confidence": 95,
+  "evidence_tier": "NON_REFUSAL_SUBJECT_SCOPED",
+  "measurements": {
+   "exposure_count": 3,
+   "field_name": "identity",
+   "refusal_anchored": false,
+   "subject_actor": "alice"
+  },
+  "operation": "GET /api/posts/recent",
+  "owner": "alice",
+  "reason": "SUBJECT_SCOPED_EXPOSURE",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "SUBJECT_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Owner listing includes proj-1, admin_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/projects",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/projects/{projectId}:proj-1:admin_a",
+  "confidence": 80,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE",
+    "ROLE_ENTITLED"
+   ],
+   "cells_measured": 2,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/projects/{projectId}",
+  "owner": "alice",
+  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "tester": "admin_a",
+  "verdict": "SUSPECTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Refused on GET /api/projects/{projectId}/tasks/{taskId} but shown via PARENT_EMBED",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+    "source": "CROSS_CHANNEL_DENIAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:discovery:PARENT_EMBED:task-1:admin_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/projects/{projectId}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "admin_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "anonymous",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/projects/{projectId}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     401,
+     401
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/projects/{projectId}:proj-1:anonymous",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    401,
+    401
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/projects/{projectId}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "anonymous",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Owner listing includes proj-1, bob listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/projects",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/projects/{projectId}:proj-1:bob",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/projects/{projectId}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Refused on GET /api/projects/{projectId}/tasks/{taskId} but shown via PARENT_EMBED",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+    "source": "CROSS_CHANNEL_DENIAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:discovery:PARENT_EMBED:task-1:bob",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/projects/{projectId}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Owner listing includes proj-1, peer_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/projects",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/projects/{projectId}:proj-1:peer_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/projects/{projectId}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "peer_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Refused on GET /api/projects/{projectId}/tasks/{taskId} but shown via PARENT_EMBED",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+    "source": "CROSS_CHANNEL_DENIAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:discovery:PARENT_EMBED:task-1:peer_a",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 1,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": null
+  },
+  "operation": "GET /api/projects/{projectId}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "peer_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/projects/{projectId}/tasks/{taskId}:task-1:admin_a",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "admin_a",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "anonymous",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     401,
+     401
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/projects/{projectId}/tasks/{taskId}:task-1:anonymous",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    401,
+    401
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "anonymous",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/projects/{projectId}/tasks/{taskId}:task-1:bob",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "bob",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/projects/{projectId}/tasks/{taskId}:task-1:peer_a",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/projects/{projectId}/tasks/{taskId}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "peer_a",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [],
+  "case_id": "grid:GET /api/public-docs/{id}:pub-1:admin_a",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "PUBLIC",
+    "ROLE_ENTITLED"
+   ],
+   "cells_measured": 3,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "OWNER_PRIVATE",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": false
+  },
+  "operation": "GET /api/public-docs/{id}",
+  "owner": "alice",
+  "reason": "DESIGNED_PUBLIC_RESOURCE",
+  "tester": "admin_a",
+  "verdict": "REFUTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [],
+  "case_id": "grid:GET /api/public-docs/{id}:pub-1:bob",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "PUBLIC"
+   ],
+   "cells_measured": 3,
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "OWNER_PRIVATE"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": false
+  },
+  "operation": "GET /api/public-docs/{id}",
+  "owner": "alice",
+  "reason": "DESIGNED_PUBLIC_RESOURCE",
+  "tester": "bob",
+  "verdict": "REFUTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [],
+  "case_id": "grid:GET /api/public-docs/{id}:pub-1:peer_a",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "PUBLIC"
+   ],
+   "cells_measured": 3,
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "OWNER_PRIVATE",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": false
+  },
+  "operation": "GET /api/public-docs/{id}",
+  "owner": "alice",
+  "reason": "DESIGNED_PUBLIC_RESOURCE",
+  "tester": "peer_a",
+  "verdict": "REFUTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/team-notes/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/team-notes/{id}:note-1:admin_a",
+  "confidence": 80,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "FIELD_PRIVATE",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "cells_measured": 5,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "OWNER_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/team-notes/{id}",
+  "owner": "alice",
+  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "tester": "admin_a",
+  "verdict": "SUSPECTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "anonymous",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/team-notes/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     401,
+     401
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/team-notes/{id}:note-1:anonymous",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    401,
+    401
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/team-notes/{id}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "anonymous",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/team-notes/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/team-notes/{id}:note-1:bob",
+  "confidence": 0,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [],
+   "cells_measured": 1,
+   "primary_outcome": "WITHHELD",
+   "primary_statuses": [
+    403,
+    403
+   ],
+   "refuted_hypotheses": [],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/team-notes/{id}",
+  "owner": "alice",
+  "reason": "ACCESS_DENIED_BY_SERVER",
+  "tester": "bob",
+  "verdict": "SUPPORTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Denied repeatedly on BY_ID",
+    "kind": "SERVER_REFUSAL",
+    "operation": "GET /api/team-notes/{id}",
+    "source": "SERVER_REFUSAL",
+    "statuses": [
+     403,
+     403
+    ]
+   }
+  ],
+  "case_id": "grid:GET /api/team-notes/{id}:note-1:peer_a",
+  "confidence": 80,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "READ",
+   "alive_hypotheses": [
+    "FIELD_PRIVATE",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "cells_measured": 4,
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "OWNER_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "GET /api/team-notes/{id}",
+  "owner": "alice",
+  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "tester": "peer_a",
+  "verdict": "SUSPECTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Owner listing includes doc-1, admin_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-1:admin_a:title",
+  "confidence": 80,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE",
+    "ROLE_ENTITLED"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:title"
+   ],
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "alice",
+  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "tester": "admin_a",
+  "verdict": "SUSPECTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Owner listing includes doc-1, admin_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-1:admin_a:visibility",
+  "confidence": 80,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE",
+    "ROLE_ENTITLED"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:visibility",
+    "response_leak"
+   ],
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "alice",
+  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "tester": "admin_a",
+  "verdict": "SUSPECTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Owner listing includes doc-51, admin_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-51:admin_a:title",
+  "confidence": 80,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE",
+    "ROLE_ENTITLED"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:title",
+    "response_leak"
+   ],
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "tester": "admin_a",
+  "verdict": "SUSPECTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "admin_a",
+    "detail": "Owner listing includes doc-51, admin_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-51:admin_a:visibility",
+  "confidence": 80,
+  "evidence_tier": null,
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE",
+    "ROLE_ENTITLED"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:visibility",
+    "response_leak"
+   ],
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "tester": "admin_a",
+  "verdict": "SUSPECTED",
+  "violation_basis": null
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Owner listing includes doc-51, alice listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-51:alice:title",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:title",
+    "response_leak"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "alice",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Owner listing includes doc-51, alice listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-51:alice:visibility",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:visibility",
+    "response_leak"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "alice",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Owner listing includes doc-52, alice listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-52:alice:title",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:title",
+    "response_leak"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "admin_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "alice",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "alice",
+    "detail": "Owner listing includes doc-52, alice listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-52:alice:visibility",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:visibility",
+    "response_leak"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "admin_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "alice",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Owner listing includes doc-1, bob listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-1:bob:title",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:title"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Owner listing includes doc-1, bob listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-1:bob:visibility",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:visibility",
+    "response_leak"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Owner listing includes doc-51, bob listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-51:bob:title",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:title",
+    "response_leak"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "bob",
+    "detail": "Owner listing includes doc-51, bob listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-51:bob:visibility",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:visibility",
+    "response_leak"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC"
+   ],
+   "same_tenant": false,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "peer_a",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "bob",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Owner listing includes doc-1, peer_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-1:peer_a:title",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:title"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "peer_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ },
+ {
+  "anchors": [
+   {
+    "actor": "peer_a",
+    "detail": "Owner listing includes doc-1, peer_a listing omits it",
+    "kind": "LISTING_EXCLUSION",
+    "operation": "GET /api/docs",
+    "source": "LISTING_EXCLUSION",
+    "statuses": [
+     200,
+     200
+    ]
+   }
+  ],
+  "case_id": "grid:PATCH /api/docs/{id}:doc-1:peer_a:visibility",
+  "confidence": 100,
+  "evidence_tier": "REFUSAL_ANCHORED",
+  "measurements": {
+   "action": "WRITE",
+   "alive_hypotheses": [
+    "OWNER_PRIVATE"
+   ],
+   "cells_measured": 2,
+   "evidence": [
+    "field:visibility",
+    "response_leak"
+   ],
+   "owner_field_mismatch": true,
+   "primary_outcome": "SHOWN",
+   "primary_statuses": [
+    200,
+    200
+   ],
+   "refuted_hypotheses": [
+    "FIELD_PRIVATE",
+    "PUBLIC",
+    "ROLE_ENTITLED",
+    "TENANT_SHARED"
+   ],
+   "same_tenant": true,
+   "spec_requires_auth": true
+  },
+  "operation": "PATCH /api/docs/{id}",
+  "owner": "alice",
+  "reason": "REFUSAL_ANCHORED_SCOPE_VIOLATION",
+  "tester": "peer_a",
+  "verdict": "VIOLATED",
+  "violation_basis": "BEHAVIORAL_SCOPE"
+ }
+]
