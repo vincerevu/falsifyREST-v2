@@ -30,7 +30,7 @@ SERVICES = {  # lab name -> (compose services, seed service name, original port)
     "openwebui": (["open-webui"], "open-webui", 3000),
     "nocodb": (["nocodb"], "nocodb", 8082),
     "mealie": (["mealie", "seed-notifications"], "mealie", 9925),
-    "vikunja": (["vikunja", "seed-notifications"], "vikunja", 3456),
+    "vikunja": (["vikunja", "vikunja-storage", "seed-notifications"], "vikunja", 3456),
     "immich": (["immich-server", "immich-db", "immich-redis"], "immich-server", 2283),
 }
 VOLUMES = {"openwebui": ["webui-data"], "nocodb": ["noco-data"], "mealie": ["mealie-data"],
@@ -73,7 +73,7 @@ def down(lab: str) -> None:
 def reset(lab: str) -> None:
     down(lab)
     services, seed_name, _ = SERVICES[lab]
-    _compose("up", "-d", "--no-deps", *services)
+    _compose("up", "-d", services[0])  # its own dependencies only (never immich-machine-learning)
     time.sleep(45)
     for attempt in range(1, 4):
         res = subprocess.run([sys.executable, "seed_q4_2024.py", seed_name], cwd=CLONE, capture_output=True, text=True)
@@ -98,19 +98,7 @@ def tokens(lab: str) -> None:
     people = [admin] + [(n, *account(n, s)) for n in others]
     env, actors = {}, [{"name": "anonymous"}]
     for name, email, pw in people:
-        api = Api(port)
-        if lab == "openwebui":
-            tok = api.post("/api/v1/auths/signin", {"email": email, "password": pw})["token"]
-        elif lab == "nocodb":
-            tok = api.post("/api/v2/auth/user/signin", {"email": email, "password": pw})["token"]
-        elif lab == "mealie":
-            body = urllib.parse.urlencode({"username": email, "password": pw}).encode()
-            tok = api.post("/api/auth/token", body, headers={"Content-Type": "application/x-www-form-urlencoded"})["access_token"]
-        elif lab == "vikunja":
-            uname = "studio-admin" if name == "admin" else name
-            tok = api.post("/api/v1/login", {"username": uname, "password": pw})["token"]
-        else:
-            tok = api.post("/api/auth/login", {"email": email, "password": pw})["accessToken"]
+        tok = _with_rate_limit_retry(_login, lab, Api(port), name, email, pw)
         var = f"FALSIFYREST_Q4_{prefix}_{name.upper()}_TOKEN"
         env[var] = tok
         auth = ({"type": "header", "header": "xc-auth", "prefix": "", "env": var} if lab == "nocodb"
@@ -119,6 +107,32 @@ def tokens(lab: str) -> None:
     (CLONE / f"tokens-{lab}.ps1").write_text("".join(f"$env:{k} = '{v}'\n" for k, v in env.items()), encoding="utf-8")
     (CLONE / f"actors-{lab}.json").write_text(json.dumps(actors, indent=1), encoding="utf-8")
     print(f"{lab}: {len(env)} tokens written")
+
+
+def _with_rate_limit_retry(call, *args, attempts: int = 8):
+    for attempt in range(1, attempts + 1):
+        try:
+            return call(*args)
+        except Exception as exc:  # lab.ApiError carries the status in its message
+            if "429" not in str(exc) or attempt == attempts:
+                raise
+            time.sleep(15)
+    return None
+
+
+def _login(lab: str, api, name: str, email: str, pw: str) -> str:
+    if lab == "openwebui":
+        return api.post("/api/v1/auths/signin", {"email": email, "password": pw})["token"]
+    if lab == "nocodb":
+        return api.post("/api/v2/auth/user/signin", {"email": email, "password": pw})["token"]
+    if lab == "mealie":
+        body = urllib.parse.urlencode({"username": email, "password": pw}).encode()
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        return api.post("/api/auth/token", body, headers=headers)["access_token"]
+    if lab == "vikunja":
+        uname = "studio-admin" if name == "admin" else name
+        return api.post("/api/v1/login", {"username": uname, "password": pw})["token"]
+    return api.post("/api/auth/login", {"email": email, "password": pw})["accessToken"]
 
 
 def main() -> None:

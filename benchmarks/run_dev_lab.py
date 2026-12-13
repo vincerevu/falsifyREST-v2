@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -78,7 +78,7 @@ def main() -> None:
     if a.drop_unknown_keys:
         dropped = _drop_unknown(cfg)
         (out / "dropped-config-keys.json").write_text(json.dumps(dropped, indent=1), encoding="utf-8")
-    cfg["state_reset"] = {"method": a.state_reset, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    cfg["state_reset"] = {"method": a.state_reset, "at": datetime.now(UTC).isoformat(timespec="seconds")}
     cfg_path = out / "config.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
 
