@@ -111,7 +111,7 @@ def _write_request_log(output_dir: Path, ledger: list[Any], sanitizer: Sanitizer
                 "tag": p.tag,
                 "op": obs.operation_key,
                 "status": obs.status_code,
-                "resp": (obs.body_text or "")[:400],
+                "resp": (obs.body_text or "")[:2000],
             }
             fh.write(sanitizer.sanitize_text(json.dumps(row, ensure_ascii=False, default=str)) + "\n")
     return path
