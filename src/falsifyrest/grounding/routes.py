@@ -28,6 +28,12 @@ def extract_resource_id(item: Any) -> str | None:
         val = item.get(key)
         if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip():
             return str(val).strip()
+    # Same names in another letter case (``Id``, ``ID``, ``UUID``), only when no lower-case key exists.
+    folded = {k.lower(): v for k, v in item.items() if isinstance(k, str) and k != k.lower()}
+    for key in ID_FIELD_NAMES:
+        val = folded.get(key)
+        if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip():
+            return str(val).strip()
     for wrap_key in OBJECT_WRAPPER_KEYS:
         nested = item.get(wrap_key)
         if isinstance(nested, dict):
