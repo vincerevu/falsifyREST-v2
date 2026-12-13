@@ -89,7 +89,8 @@ class CellExecutor(MutationCells):
             body=body if isinstance(body, dict) else {},
             repetitions=2,
             disposable=self.disposable,
-            tag=f"cell:POST_ACTION:{suffix}",
+            tag=f"cell:{action_op.method.upper()}_ACTION:{suffix}",
+            method=action_op.method,
         )
         if outcome.reproduced_effect:
             return CellMeasurement(
@@ -107,7 +108,7 @@ class CellExecutor(MutationCells):
                 operation=action_op.key,
                 actor=actor_name,
                 statuses=outcome.treatment_statuses,
-                detail=f"POST sub-action {action_op.key} denied repeatedly",
+                detail=f"sub-action {action_op.key} denied repeatedly",
             )
             return CellMeasurement(
                 cell,

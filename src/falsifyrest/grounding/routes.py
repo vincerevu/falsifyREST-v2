@@ -125,17 +125,19 @@ def find_item_post_actions(
     openapi: OpenAPISpec,
     item_template: str,
     priors: NamePriors | None = None,
+    methods: tuple[str, ...] = ("POST", "DELETE"),
 ) -> list[Operation]:
-    """Find ``POST <item_template>/<subaction>`` operations (excluding membership grant routes)."""
+    """Find ``POST|DELETE <item_template>/<subaction>`` operations (excluding membership grant routes)."""
     name_priors = priors or NamePriors(enabled=True)
     actions: list[Operation] = []
-    for op in openapi.operations_by_method("POST"):
-        tail = match_normalized_prefix(op.path, item_template)
-        if not tail or "/" in tail or tail.startswith("{"):
-            continue
-        if name_priors.is_membership_path(op.path):
-            continue
-        actions.append(op)
+    for method in methods:
+        for op in openapi.operations_by_method(method):
+            tail = match_normalized_prefix(op.path, item_template)
+            if not tail or "/" in tail or tail.startswith("{"):
+                continue
+            if name_priors.is_membership_path(op.path):
+                continue
+            actions.append(op)
     return actions
 
 

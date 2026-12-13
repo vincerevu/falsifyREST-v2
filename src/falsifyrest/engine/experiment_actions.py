@@ -32,8 +32,9 @@ class ActionExperiments(DeleteExperiments):
         tag: str = "treatment_post_action",
         parent_id: str | None = None,
         parent_path: str | None = None,
+        method: str = "POST",
     ) -> ExperimentOutcome:
-        """Controlled POST sub-action experiment (e.g. ``POST /api/items/{id}/archive``) on fresh fixtures."""
+        """Controlled sub-action experiment (``POST /items/{id}/archive``, ``DELETE /projects/{id}/background``)."""
         pre = self._check_mutation_preconditions(
             owner=owner,
             tester=tester,
@@ -63,9 +64,11 @@ class ActionExperiments(DeleteExperiments):
             )
         item_get_key = f"GET {ctrl_fx.resource.operation_path}"
         raw_action_tpl = f"{ctrl_fx.resource.operation_path.rstrip('/')}/{suffix}"
-        action_op = self.client.openapi.get("POST", raw_action_tpl) if self.client.openapi else None
+        verb = method.upper()
+        send_body = body if verb != "DELETE" else None
+        action_op = self.client.openapi.get(verb, raw_action_tpl) if self.client.openapi else None
         action_tpl = action_op.path if action_op is not None else raw_action_tpl
-        action_key = f"POST {action_tpl}"
+        action_key = f"{verb} {action_tpl}"
         owner_item_query = self.queries.queries_for(item_get_key, owner)
         owner_action_query = self.queries.queries_for(action_key, owner)
         tester_action_query = self.queries.queries_for(action_key, tester)
@@ -85,10 +88,10 @@ class ActionExperiments(DeleteExperiments):
                 Probe(
                     self._next_id("pa_ctrl"),
                     owner,
-                    "POST",
+                    verb,
                     ctrl_action_path,
                     query=owner_action_query,
-                    body=body,
+                    body=send_body,
                     tag="control",
                 )
             )
@@ -102,7 +105,7 @@ class ActionExperiments(DeleteExperiments):
                     tag="control",
                 )
             )
-            ctrl_eff = self.observer.observe_post_action(post_ctrl, before_ctrl, after_ctrl, sent_body=body)
+            ctrl_eff = self.observer.observe_post_action(post_ctrl, before_ctrl, after_ctrl, sent_body=send_body)
         except ProtectedOperationError as exc:
             return ExperimentOutcome(
                 status="NOT_APPLICABLE",
@@ -158,10 +161,10 @@ class ActionExperiments(DeleteExperiments):
                     Probe(
                         self._next_id("pa_treat"),
                         tester,
-                        "POST",
+                        verb,
                         match_trailing_slash(f"{fx.resource.item_path.rstrip('/')}/{suffix}", action_tpl),
                         query=tester_action_query,
-                        body=body,
+                        body=send_body,
                         tag=tag,
                     )
                 )
@@ -176,7 +179,7 @@ class ActionExperiments(DeleteExperiments):
                     )
                 )
                 t_obs.append(post_obs)
-                t_effects.append(self.observer.observe_post_action(post_obs, before, after, sent_body=body))
+                t_effects.append(self.observer.observe_post_action(post_obs, before, after, sent_body=send_body))
             except ProtectedOperationError as exc:
                 return ExperimentOutcome(
                     status="NOT_APPLICABLE",
