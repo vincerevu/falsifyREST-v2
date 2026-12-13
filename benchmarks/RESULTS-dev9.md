@@ -78,3 +78,12 @@ Why the five Q4 labs stay at 6/40 (per-row, from requests.jsonl):
 - lab-side: VK-02 share route answers "does not exist" to its owner by id and rejects the hash; VK-08 assignees
   500 for every actor; ML-12 recipe fixture cannot be created.
 - seed coverage: VK-04 swap now runs, but the outside actor owns no seeded task to swap in.
+
+## Round 3 (commit d886294, 2026-12-14): seed reach and DELETE sub-actions
+
+Nine labs rerun (`C:\falsifyREST-runs\v2-dev9-r5`): 65/121 strict, unchanged; outside-GT violated endpoints 21 (23 before).
+Changes: capitalised id keys (NocoDB records), word-named listings paired after read-back (Vikunja /tasks/all, seeds
+96 -> 198), keyed item routes need an identifier word, sub-reads on a non-empty parent, DELETE <item>/<word>.
+Rows moved from never-tested to tested but not violated: VK-05 (attachment DELETE: owner control 404), VK-06
+(project fixture cannot be created), VK-07 (webhooks now read: 5 SUSPECTED, no refusal anchor), one NocoDB row.
+The Q4 labs had the data; what was missing was the tool reaching it.
