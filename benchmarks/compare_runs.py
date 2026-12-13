@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -13,7 +14,16 @@ def _cases(art: Path) -> dict[str, tuple]:
     return {c["case_id"]: (c["verdict"], c.get("reason")) for c in json.loads((art / "results.json").read_text(encoding="utf-8"))}
 
 
+def _profile(art: Path) -> Counter:
+    """Verdicts per (operation, tester, verdict, reason), ignoring resource ids that differ between seedings."""
+    return Counter((c["operation"], c.get("tester"), c["verdict"], c.get("reason"))
+                   for c in json.loads((art / "results.json").read_text(encoding="utf-8")))
+
+
 def main() -> None:
+    pa, pb = (_profile(Path(p)) for p in sys.argv[1:3])
+    print("id-insensitive profile:", "IDENTICAL" if pa == pb else
+          {"only_a": list((pa - pb).items())[:8], "only_b": list((pb - pa).items())[:8]})
     a, b = (_cases(Path(p)) for p in sys.argv[1:3])
     common = set(a) & set(b)
     diff = sorted(k for k in common if a[k] != b[k])
