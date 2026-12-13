@@ -20,11 +20,22 @@ _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F
 _TOKEN_RE = re.compile(r"^(eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}|(sk|pk|tok|key|secret|pat)_[A-Za-z0-9_-]{8,})$")
 _ISO_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?)?$")
 _ADMIN_ROLE_WORDS: frozenset[str] = frozenset({"super", "root", "admin", "host"})
+_DIRECTORY_NOUNS: frozenset[str] = frozenset({
+    "user", "users", "member", "members", "profile", "profiles", "people", "account", "accounts",
+})
 
 
 def _is_admin_role(role: str) -> bool:
     low = role.lower()
     return any(w in low for w in _ADMIN_ROLE_WORDS)
+
+
+def _is_user_directory_op(op_key: str) -> bool:
+    """True when the operation path targets a user/member directory resource."""
+    parts = op_key.split(" ", 1)
+    path = parts[1] if len(parts) == 2 else parts[0]
+    segs = [s.lower() for s in path.split("/") if s and not (s.startswith("{") and s.endswith("}"))]
+    return bool(segs) and segs[-1] in _DIRECTORY_NOUNS
 
 
 @dataclass(frozen=True)
@@ -159,6 +170,9 @@ def analyze_subject_exposure(
     exposures: dict[tuple[str, str, str, str, str], list[Observation]] = defaultdict(list)
     # Track refusals on the source target for optional field-level refusal anchoring
     refusals_on_source: dict[tuple[str, str], list[int]] = defaultdict(list)
+    # Track per-operation authenticated refusals and 2xx actors for empirical RBAC/ACL gating
+    op_auth_refused: dict[str, set[str]] = defaultdict(set)
+    op_auth_2xx: dict[str, set[str]] = defaultdict(set)
 
     for obs in observations:
         actor = obs.probe.actor
@@ -169,10 +183,12 @@ def analyze_subject_exposure(
 
         if obs.is_refusal and obs.status_code is not None:
             refusals_on_source[(actor, f"GET {target}")].append(obs.status_code)
+            op_auth_refused[op_key].add(actor)
             continue
 
         if not obs.is_2xx or not obs.is_json or obs.is_html or obs.probe.tag in ("identity", "cleanup"):
             continue
+        op_auth_2xx[op_key].add(actor)
         dumped = json.dumps(obs.body_json, ensure_ascii=False)
         for val, (subj, fname, source_target) in subject_of.items():
             if actor == subj:
@@ -206,14 +222,65 @@ def analyze_subject_exposure(
         # Administrative RBAC guard: an admin/super/root/host actor reading user/account metadata
         # (or an admin's creator/author email appearing on an authorized resource) without a server
         # refusal is expected RBAC metadata visibility, not a non-refusal privacy leak.
-        # Check BOTH configured Actor.role and server_role so UUID-encoded server roles cannot mask ADMIN.
-        tester_is_admin = _is_admin_role(actors[tester].role) or _is_admin_role(roles_map.get(tester) or "")
+        # Check configured Actor.role, Actor.name, and server_role so UUID/boolean server roles
+        # or minimal configs cannot mask an admin principal.
+        tester_is_admin = (
+            _is_admin_role(actors[tester].role)
+            or _is_admin_role(tester)
+            or _is_admin_role(roles_map.get(tester) or "")
+        )
         subj_cfg_role = actors[subj].role if subj in actors else ""
-        subj_is_admin = _is_admin_role(subj_cfg_role) or _is_admin_role(roles_map.get(subj) or "")
+        subj_is_admin = (
+            _is_admin_role(subj_cfg_role)
+            or _is_admin_role(subj)
+            or _is_admin_role(roles_map.get(subj) or "")
+        )
         if not refusal_anchored and tester_is_admin:
             continue
         if not refusal_anchored and subj_is_admin and not _TOKEN_RE.match(val):
             continue
+
+        # Empirical RBAC/ACL gate guard: if the server actively refused at least one other
+        # authenticated actor on this operation (401/403) while authorizing `tester` (2xx),
+        # treat non-token metadata visibility as role/ACL-authorized rather than a non-refusal leak.
+        if (
+            not refusal_anchored
+            and not _TOKEN_RE.match(val)
+            and bool(op_auth_refused.get(op_key))
+        ):
+            continue
+
+        tester_tenant = actors[tester].tenant
+        subj_tenant = actors[subj].tenant if subj in actors else None
+        # Universal user-directory guard: in a single-instance app (no declared cross-tenant
+        # boundary between tester and subject), a user/member directory endpoint that returns
+        # 2xx to every authenticated actor (zero refusals) is an intentional workspace directory.
+        auth_actor_count = sum(1 for a in actors.values() if not a.anonymous)
+        explicit_cross_tenant = (
+            tester_tenant is not None and subj_tenant is not None and tester_tenant != subj_tenant
+        )
+        if (
+            not refusal_anchored
+            and not _TOKEN_RE.match(val)
+            and not explicit_cross_tenant
+            and _is_user_directory_op(op_key)
+            and auth_actor_count >= 2
+            and len(op_auth_2xx.get(op_key, set())) >= auth_actor_count
+        ):
+            continue
+
+        # Collaboration/sharing filter guard: if on the same target another subject's datum
+        # WAS disclosed to some non-owner reader AND withheld from `tester`, that proves the
+        # server is actively filtering `target` by group/collaboration scope and intentionally
+        # included `subj`'s item for `tester`.
+        if not refusal_anchored and not _TOKEN_RE.match(val):
+            target_filtered_for_tester = any(
+                tester in w_actors and bool(disclosed.get((other_val, t)))
+                for (other_val, t), w_actors in withheld.items()
+                if other_val != val and t in targets_with_val
+            )
+            if target_filtered_for_tester:
+                continue
 
         # Bare UUID foreign keys (e.g. userId/creatorId on shared collections) are routine
         # referential metadata unless backed by a field-channel server refusal; without a
@@ -223,8 +290,6 @@ def analyze_subject_exposure(
 
         # Same-tenant directory guard: teammates sharing an explicit tenant routinely see each other's
         # email/UUID metadata in shared workspaces; without a server refusal, only flag secret tokens.
-        tester_tenant = actors[tester].tenant
-        subj_tenant = actors[subj].tenant if subj in actors else None
         if (
             not refusal_anchored
             and tester_tenant is not None
