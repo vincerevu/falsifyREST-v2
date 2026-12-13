@@ -45,3 +45,36 @@ violated).
   and recorded the dropped list in `dropped-config-keys.json`. The effective settings, and therefore the behaviour,
   are those of the reference runs.
 * The Q4 configs declare no actor roles, while the four older dev labs do.
+
+## Round 2 (commit 65d4fec, 2026-12-14): generic improvements
+
+All nine labs rerun on clones at one commit (`C:\falsifyREST-runs\v2-dev9-r4`, score in `score-strict-rep1.json`).
+
+| Lab | strict before | strict now | endpoints violated outside GT |
+|---|---|---|---|
+| Memos | 11/14 | 11/14 | 2 |
+| Lunary | 13/21 | 15/21 | 1 |
+| Kimai | 16/20 | 16/20 | 5 (not-a-bug 0) |
+| Snipe-IT | 17/26 | 17/26 | 3 |
+| Open WebUI | 0/4 | 0/4 | 1 |
+| NocoDB | 0/9 | 0/9 | 3 |
+| Mealie | 5/12 | 5/12 | 3 |
+| Vikunja | 1/12 | 1/12 | 1 |
+| Immich | 0/3 | 0/3 | 4 |
+| **Total** | **63/121** | **65/121** | 23 |
+
+Changes: Q4 actor roles declared; state_reset recorded; seeds.json and requests.jsonl per run; FK parent links
+for seeds without a listing route (Lunary L1/L2); object exposure oracle (object-scoped refusals only, no admin
+testers; a first version gave 27 false Mealie findings from admin-only routes); caller-relative owner field;
+large listing page; nested harvest on 6 parents; path-named parents and route-based swap peers; alternate
+identifier retry; keyed item routes (/tools/id/{id}); no ids in boolean query flags.
+
+Why the five Q4 labs stay at 6/40 (per-row, from requests.jsonl):
+- endpoint never exercised (~14): POST actions or bodies the grid does not build (retrieval, connection/test,
+  jobs, comment PATCH/DELETE, shared-view, bulk-actions, attachment/background DELETE, relations, buckets,
+  search/metadata). Each shape appears in one lab only.
+- no server refusal to anchor (~10): every group member may write (ML-11, ML-09), cross-household inside one group
+  (ML-06, ML-08), config readable by every role (OW-02, NC-03), plugins already 403 in this version (NC-05).
+- lab-side: VK-02 share route answers "does not exist" to its owner by id and rejects the hash; VK-08 assignees
+  500 for every actor; ML-12 recipe fixture cannot be created.
+- seed coverage: VK-04 swap now runs, but the outside actor owns no seeded task to swap in.
