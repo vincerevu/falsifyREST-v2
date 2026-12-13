@@ -48,7 +48,23 @@ def find_item_operation(openapi: OpenAPISpec, collection_path: str) -> Operation
             remainder = op_path[len(base) + 1 :]
             if remainder.startswith("{") and remainder.endswith("}") and "/" not in remainder:
                 return op
-    return None
+    return _find_keyed_item_operation(openapi, base)
+
+
+def _find_keyed_item_operation(openapi: OpenAPISpec, base: str) -> Operation | None:
+    """``GET <base>/<word>/{param}`` as the item route when no ``<base>/{param}`` exists (``/tools/id/{id}``).
+
+    Taken when it is the only such route, or the one whose word is ``id`` among several."""
+    keyed: list[tuple[str, Operation]] = []
+    for op in openapi.operations_by_method("GET"):
+        parts = op.path.rstrip("/")[len(base) + 1 :].split("/") if op.path.startswith(base + "/") else []
+        is_keyed = len(parts) == 2 and not parts[0].startswith("{") and parts[1].startswith("{") and parts[1].endswith("}")
+        if is_keyed and len(op.path_params) == base.count("{") + 1:
+            keyed.append((parts[0].lower(), op))
+    if len(keyed) == 1:
+        return keyed[0][1]
+    by_id = [op for word, op in keyed if word == "id"]
+    return by_id[0] if len(by_id) == 1 else None
 
 
 def normalize_template_params(template: str) -> str:
