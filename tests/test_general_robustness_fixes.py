@@ -530,8 +530,8 @@ def test_level1_admin_role_words_and_rpc_update_delete(tmp_path: Path, monkeypat
 def test_level1_cross_parent_swap_and_query_fk_read(tmp_path: Path, monkeypatch: Any) -> None:
     """Level 1 Pass 4: Refusal-anchored 2-ID cross-parent swap and query-param FK read detect BOLA cleanly."""
     from falsifyrest.grounding.seed_pool import SeedPool
-    from falsifyrest.pipeline import _stage_cross_parent_and_fk_read
     from falsifyrest.priors.naming import NamePriors
+    from falsifyrest.stages.cross_parent import stage_cross_parent_and_fk_read
     from falsifyrest.substrate.models import CaseResult
 
     monkeypatch.setenv("TOK_ADM2", "tok-adm2")
@@ -646,7 +646,7 @@ def test_level1_cross_parent_swap_and_query_fk_read(tmp_path: Path, monkeypatch:
             )
         )
         cases: list[CaseResult] = []
-        _stage_cross_parent_and_fk_read(
+        stage_cross_parent_and_fk_read(
             client=client,
             openapi=spec,
             budget=budget,
@@ -761,15 +761,15 @@ def test_generate_multipart_omits_optional_fields_by_default() -> None:
 
 
 def test_mutation_grid_respects_mutation_request_cap(tmp_path: Path, monkeypatch: Any) -> None:
-    """_stage_mutation_grid stops cleanly when budget.used reaches mutation_request_cap."""
+    """stage_mutation_grid stops cleanly when budget.used reaches mutation_request_cap."""
     from falsifyrest.config import RunConfig, TargetConfig
     from falsifyrest.engine.experiment import ExperimentRunner
     from falsifyrest.grid.primitives import CellExecutor
     from falsifyrest.grid.resolver import GridResolver
     from falsifyrest.grounding.identity import IdentityBinder
     from falsifyrest.grounding.seed_pool import SeedPool
-    from falsifyrest.pipeline import _stage_mutation_grid
     from falsifyrest.priors.naming import NamePriors
+    from falsifyrest.stages.mutation_grid import stage_mutation_grid
     from falsifyrest.substrate.budget import Deadline
     from falsifyrest.substrate.models import CaseResult
 
@@ -824,7 +824,7 @@ def test_mutation_grid_respects_mutation_request_cap(tmp_path: Path, monkeypatch
             actors=tuple(actors),
         )
         cases: list[CaseResult] = []
-        _stage_mutation_grid(
+        stage_mutation_grid(
             config=cfg,
             balanced_resources=[
                 Resource(

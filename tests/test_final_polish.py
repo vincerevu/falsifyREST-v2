@@ -1690,7 +1690,7 @@ def test_subject_exposure_ignores_admin_creator_email_but_keeps_tokens() -> None
 def test_self_identity_record_guard_skips_own_profile_keeps_other_resource() -> None:
     """Self-record guard skips reading tester's own user profile without skipping unrelated resources sharing an integer ID."""
     from falsifyrest.grounding.identity import ActorIdentity
-    from falsifyrest.pipeline import _is_tester_own_identity_record
+    from falsifyrest.stages.selection import is_tester_own_identity_record
     from falsifyrest.substrate.models import Resource
 
     admin_ident = ActorIdentity(
@@ -1713,8 +1713,8 @@ def test_self_identity_record_guard_skips_own_profile_keeps_other_resource() -> 
         item_path="/api/memo/2",
         body={"id": 2, "creatorId": 1, "content": "Alice private note"},
     )
-    assert _is_tester_own_identity_record(own_user, admin_ident) is True
-    assert _is_tester_own_identity_record(other_memo, admin_ident) is False
+    assert is_tester_own_identity_record(own_user, admin_ident) is True
+    assert is_tester_own_identity_record(other_memo, admin_ident) is False
 
 
 def test_protected_delete_operation_is_skipped_without_crashing(tmp_path: Path) -> None:

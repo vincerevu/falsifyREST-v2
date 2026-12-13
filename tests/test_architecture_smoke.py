@@ -119,7 +119,6 @@ MAX_FILE_LINES = 800
 # Files still above the limit; remove an entry as soon as its file is split. The list may only shrink.
 OVERSIZE_ALLOWLIST: frozenset[str] = frozenset(
     {
-        "pipeline.py",
         "grounding/acquisition.py",
         "engine/experiment.py",
         "grid/resolver.py",

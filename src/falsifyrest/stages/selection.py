@@ -1,0 +1,135 @@
+"""Seed selection and small scheduling helpers shared by the scan stages."""
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any
+
+from falsifyrest.grounding.identity import IdentityBinder
+from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
+from falsifyrest.priors.naming import NamePriors
+from falsifyrest.priors.vocabulary import (
+    PRINCIPAL_PARAM_STEMS,
+    PRINCIPAL_PATH_STEMS,
+)
+from falsifyrest.substrate.budget import Deadline
+from falsifyrest.substrate.models import (
+    Resource,
+    unwrap_object,
+)
+
+
+def resource_access_priority(res: Resource, priors: NamePriors | None) -> int:
+    """Rank resources for seed selection: RESTRICTED/private (0) < neutral (1) < OPEN/public (2)."""
+    if priors is None or not priors.enabled:
+        return 1
+    body = unwrap_object(res.body)
+    if body is None:
+        return 1
+    for k, v in body.items():
+        if not priors.is_access_control_field(k):
+            continue
+        if isinstance(v, str):
+            cls = priors.classify_access_enum_value(v)
+            if cls == "RESTRICTED":
+                return 0
+            if cls == "OPEN":
+                return 2
+        elif isinstance(v, bool):
+            is_priv_key = "private" in k.lower()
+            return 0 if (is_priv_key and v) or (not is_priv_key and not v) else 2
+    return 1
+
+
+def select_balanced_resources(
+    pool: SeedPool,
+    *,
+    max_per_operation: int,
+    priors: NamePriors | None = None,
+) -> list[Resource]:
+    """Select up to ``max_per_operation`` seeds per operation (preferring restricted & diverse owners) and interleave."""
+    cap = max(1, max_per_operation)
+    by_op: dict[str, list[Resource]] = defaultdict(list)
+    for res in pool.all_resources():
+        by_op[res.operation_path].append(res)
+
+    selected_by_op: list[list[Resource]] = []
+    for op_path in sorted(by_op):
+        group = sorted(by_op[op_path], key=lambda r: resource_access_priority(r, priors))
+        chosen: list[Resource] = []
+        seen_owners: set[str] = set()
+        for res in group:
+            if len(chosen) >= cap:
+                break
+            if res.owner not in seen_owners:
+                seen_owners.add(res.owner)
+                chosen.append(res)
+        if len(chosen) < cap:
+            chosen_ids = {r.resource_id for r in chosen}
+            for res in group:
+                if len(chosen) >= cap:
+                    break
+                if res.resource_id not in chosen_ids:
+                    chosen_ids.add(res.resource_id)
+                    chosen.append(res)
+        selected_by_op.append(chosen)
+
+    interleaved: list[Resource] = []
+    max_len = max((len(g) for g in selected_by_op), default=0)
+    for idx in range(max_len):
+        for group in selected_by_op:
+            if idx < len(group):
+                interleaved.append(group[idx])
+    return interleaved
+
+
+def resolve_assoc_child_ids(
+    rel_seg: str,
+    param_name: str,
+    *,
+    pool: SeedPool,
+    identity: IdentityBinder,
+    actors: dict[str, Any],
+    owner: str,
+    limit: int = 2,
+) -> list[str]:
+    """Return up to ``limit`` candidate child IDs for a 2-param association route."""
+    out: list[str] = []
+    for rid in pool.ids_for_stem(param_name) or pool.ids_for_stem(rel_seg):
+        if rid not in out:
+            out.append(rid)
+            if len(out) >= limit:
+                return out
+    if normalize_stem(param_name) in PRINCIPAL_PARAM_STEMS or normalize_stem(rel_seg) in PRINCIPAL_PATH_STEMS:
+        for name, act in actors.items():
+            if act.anonymous or name == owner:
+                continue
+            ident = identity.verify(name)
+            if ident is not None and ident.principal and ident.principal not in out:
+                out.append(ident.principal)
+                if len(out) >= limit:
+                    break
+    return out
+
+
+def is_soft_capped(deadline: Deadline, *, fraction: float) -> bool:
+    if deadline.timeout_seconds is None or deadline.timeout_seconds <= 0:
+        return False
+    return deadline.elapsed_seconds() >= deadline.timeout_seconds * fraction
+
+
+def is_tester_own_identity_record(resource: Resource, tester_ident: Any) -> bool:
+    """Return True iff ``resource`` is demonstrably ``tester``'s own user/account record."""
+    if tester_ident is None or resource.resource_id != tester_ident.principal:
+        return False
+    if not isinstance(resource.body, dict):
+        return False
+    secondary_unique = {v for v in getattr(tester_ident, "unique_values", ()) if v and v != tester_ident.principal}
+    if not secondary_unique:
+        return False
+    body = unwrap_object(resource.body) or {}
+    body_vals = {
+        str(v).strip()
+        for v in body.values()
+        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip()
+    }
+    return bool(body_vals & secondary_unique)

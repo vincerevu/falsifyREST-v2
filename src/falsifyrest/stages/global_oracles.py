@@ -1,0 +1,46 @@
+"""Stage 4: the passive role-lattice and subject-exposure oracles over all observations."""
+from __future__ import annotations
+
+from typing import Any
+
+from falsifyrest.config import RunConfig
+from falsifyrest.global_oracles.role_lattice import analyze_role_lattice
+from falsifyrest.global_oracles.subject_exposure import analyze_subject_exposure
+from falsifyrest.substrate.http_client import HTTPClient
+from falsifyrest.substrate.models import (
+    CaseResult,
+)
+from falsifyrest.verdict.adjudicator import (
+    adjudicate_role_anomaly,
+    adjudicate_subject_exposure,
+)
+
+
+def stage_global_oracles(
+    *,
+    config: RunConfig,
+    client: HTTPClient,
+    verified_identities: dict[str, Any],
+    cases: list[CaseResult],
+) -> None:
+    """Stage 4: Passive Role Lattice + Subject Exposure (0 extra HTTP requests)."""
+    server_roles = {
+        name: ident.server_role for name, ident in verified_identities.items() if ident.server_role
+    }
+    if config.global_oracles.role_lattice:
+        for anomaly in analyze_role_lattice(
+            observations=client.ledger,
+            actors=client.actors,
+            server_roles=server_roles,
+        ):
+            cases.append(adjudicate_role_anomaly(anomaly))
+
+    if config.global_oracles.subject_exposure:
+        id_values = {name: ident.unique_values for name, ident in verified_identities.items()}
+        for event in analyze_subject_exposure(
+            observations=client.ledger,
+            actors=client.actors,
+            identity_values=id_values,
+            server_roles=server_roles,
+        ):
+            cases.append(adjudicate_subject_exposure(event))
