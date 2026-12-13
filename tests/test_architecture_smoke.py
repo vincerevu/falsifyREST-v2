@@ -140,3 +140,60 @@ def test_zero_lab_hardcoding_in_src() -> None:
             if forbidden_re.search(line):
                 hits.append(f"{py_file.relative_to(SRC_ROOT)}:{lineno}: {line.strip()}")
     assert not hits, "Found forbidden benchmark/lab hardcoding in src/:\n" + "\n".join(hits)
+
+
+MAX_FUNCTION_LINES = 80
+# Functions still above the limit; remove an entry when its function is split. The list may only shrink.
+LONG_FUNCTION_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "config.py::load_config",
+        "engine/experiment_actions.py::run_post_action",
+        "engine/experiment_actions.py::run_association",
+        "engine/experiment_core.py::run_read",
+        "engine/experiment_core.py::run_write",
+        "engine/experiment_delete.py::run_delete",
+        "engine/experiment_fk.py::run_fk_create",
+        "engine/experiment_fk.py::run_fk_update",
+        "engine/fixture_payloads.py::repair_payload_from_error",
+        "engine/fixtures.py::_send_create",
+        "engine/fixtures.py::mutate_fixture",
+        "global_oracles/role_lattice.py::_build_tenant_matrices",
+        "global_oracles/role_lattice.py::_detect_concept_splits",
+        "global_oracles/role_lattice.py::_detect_mutation_concept_splits",
+        "global_oracles/subject_exposure.py::analyze_subject_exposure",
+        "grid/cell_read.py::_execute_read_channel",
+        "grid/resolver.py::resolve_association_case",
+        "grid/resolver_cases.py::resolve_case",
+        "grid/resolver_scope.py::_resolve_scope",
+        "grounding/acquisition.py::acquire_live_seeds",
+        "grounding/harvest_dictionary.py::harvest_layered_response_dict",
+        "grounding/harvest_embedded.py::harvest_embedded_children",
+        "grounding/harvest_nested.py::harvest_nested_children",
+        "grounding/harvest_query.py::harvest_query_scoped_collections",
+        "grounding/llm_proposer.py::build_structural_graph",
+        "grounding/llm_proposer.py::_invoke_json",
+        "grounding/llm_proposer.py::propose_from_structural_graph",
+        "pipeline.py::run_scan",
+        "stages/cross_parent.py::stage_cross_parent_and_fk_read",
+        "stages/fk_injection.py::stage_fk_injection",
+        "stages/grounding.py::stage_grounding",
+        "stages/mutation_grid.py::stage_mutation_grid",
+        "stages/read_grid.py::stage_read_grid",
+        "stages/zero_param.py::probe_zero_param_functions",
+        "substrate/http_client.py::send",
+        "substrate/openapi.py::generate_payload",
+        "verdict/reporter.py::render_markdown_report",
+    }
+)
+
+
+def test_functions_stay_under_line_limit() -> None:
+    too_long = []
+    for py_file in SRC_ROOT.rglob("*.py"):
+        rel = py_file.relative_to(SRC_ROOT).as_posix()
+        for node in ast.walk(ast.parse(py_file.read_text(encoding="utf-8"))):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                n = node.end_lineno - node.lineno + 1
+                if n > MAX_FUNCTION_LINES and f"{rel}::{node.name}" not in LONG_FUNCTION_ALLOWLIST:
+                    too_long.append(f"{rel}::{node.name}: {n} lines")
+    assert not too_long, "Functions over the line limit: " + ", ".join(too_long)
