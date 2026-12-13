@@ -56,3 +56,30 @@ def link_foreign_key_parents(pool: SeedPool, openapi: OpenAPISpec) -> int:
         pool.add(replace(res, parent_id=parent.resource_id, parent_path=parent.item_path))
         linked += 1
     return linked
+
+
+def link_path_parents(pool: SeedPool, openapi: OpenAPISpec) -> int:
+    """Give a parent to each nested seed whose own item path already names it.
+
+    ``/tasks/2/comments/1`` of ``/tasks/{taskID}/comments/{commentID}`` is a child of ``/tasks/2`` whenever
+    the spec has ``GET /tasks/{id}``-shaped route for that prefix. Nested harvesting records this link; seeds
+    found by other passes did not. Returns the number of links made.
+    """
+    linked = 0
+    for res in pool.all_resources():
+        op_parts = [p for p in res.operation_path.strip("/").split("/") if p]
+        item_parts = [p for p in res.item_path.strip("/").split("/") if p]
+        if res.parent_id or len(op_parts) != len(item_parts) or len(op_parts) < 3:
+            continue
+        params = [i for i, seg in enumerate(op_parts) if seg.startswith("{") and seg.endswith("}")]
+        if len(params) < 2 or params[-1] != len(op_parts) - 1:
+            continue
+        cut = params[-2] + 1
+        parent_template = "/" + "/".join(op_parts[:cut])
+        if openapi.match_path("GET", "/" + "/".join(item_parts[:cut])) is None and openapi.get("GET", parent_template) is None:
+            continue
+        parent_path = "/" + "/".join(item_parts[:cut])
+        pool.add(replace(res, parent_id=item_parts[params[-2]], parent_path=parent_path))
+        linked += 1
+    return linked
+

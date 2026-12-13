@@ -52,3 +52,23 @@ def test_no_link_when_ambiguous_or_listed_or_owner_key() -> None:
     # The template has its own listing route, so it keeps no parent even with a resolvable FK.
     pool.add(Resource("80", "alice", "/templates/{id}", "/templates/80", "/templates", body={"projectId": 7}))
     assert link_foreign_key_parents(pool, SPEC) == 0
+
+
+def test_nested_seed_takes_the_parent_named_in_its_path() -> None:
+    from falsifyrest.grounding.parent_links import link_path_parents
+
+    spec = OpenAPISpec(
+        {
+            "openapi": "3.0.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {
+                "/tasks/{id}": {"get": {"responses": _OK}},
+                "/tasks/{taskID}/comments/{commentID}": {"get": {"responses": _OK}},
+            },
+        }
+    )
+    pool = SeedPool()
+    pool.add(Resource("1", "bob", "/tasks/{taskID}/comments/{commentID}", "/tasks/2/comments/1", "/tasks/2/comments"))
+    assert link_path_parents(pool, spec) == 1
+    linked = pool.find("1", operation_path="/tasks/{taskID}/comments/{commentID}")
+    assert linked is not None and (linked.parent_id, linked.parent_path) == ("2", "/tasks/2")

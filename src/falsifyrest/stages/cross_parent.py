@@ -138,6 +138,9 @@ def stage_cross_parent_and_fk_read(
             if not parent_col:
                 continue
             parent_peers = by_col.get(parent_col, [])
+            if parent_res is not None and not any(pr.resource_id != child.parent_id for pr in parent_peers):
+                # Parents seeded under another listing route still share the parent's item route.
+                parent_peers = [r for r in all_seeds if r.operation_path == parent_res.operation_path]
             for tester in auth_actors:
                 deadline.check()
                 if tester.name == child.owner or is_admin_actor(tester):
