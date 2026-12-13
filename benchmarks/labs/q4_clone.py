@@ -85,6 +85,21 @@ def reset(lab: str) -> None:
     raise SystemExit(f"{lab}: seeding failed")
 
 
+# Actor roles and tenants as the seed scripts create them (the same kind of setup the older dev-lab configs
+# declare). Roles are the account's studio role; a tenant is set only where the application has tenants
+# (Mealie groups: "other" is seeded into the second group "Workshop Kitchens").
+ROLES = {
+    "openwebui": {"admin": "ADMIN", "editor": "USER", "viewer": "USER", "other": "USER", "auditor": "USER"},
+    "nocodb": {"admin": "SUPER_ADMIN", "maintainer": "CREATOR", "editor": "EDITOR", "importer": "COMMENTER",
+               "viewer": "VIEWER"},
+    "mealie": {"admin": "ADMIN", "editor": "ORGANIZER", "viewer": "VIEWER", "member": "ORGANIZER", "other": "MANAGER"},
+    "vikunja": {"admin": "OWNER", "editor": "WRITER", "viewer": "READER", "operator": "WRITER", "other": "OWNER"},
+    "immich": {"admin": "ADMIN", "editor": "OWNER", "operator": "ALBUM_EDITOR", "viewer": "ALBUM_VIEWER",
+               "other": "USER"},
+}
+TENANTS = {"mealie": {"admin": "home", "editor": "home", "viewer": "home", "member": "home", "other": "workshop"}}
+
+
 def tokens(lab: str) -> None:
     sys.path.insert(0, str(CLONE))
     from lab import Api, account, read_settings  # the clone's copy: ports already shifted
@@ -103,7 +118,10 @@ def tokens(lab: str) -> None:
         env[var] = tok
         auth = ({"type": "header", "header": "xc-auth", "prefix": "", "env": var} if lab == "nocodb"
                 else {"type": "bearer", "env": var})
-        actors.append({"name": name, "auth": auth})
+        actor = {"name": name, "role": ROLES[lab][name], "auth": auth}
+        if name in TENANTS.get(lab, {}):
+            actor["tenant"] = TENANTS[lab][name]
+        actors.append(actor)
     (CLONE / f"tokens-{lab}.ps1").write_text("".join(f"$env:{k} = '{v}'\n" for k, v in env.items()), encoding="utf-8")
     (CLONE / f"actors-{lab}.json").write_text(json.dumps(actors, indent=1), encoding="utf-8")
     print(f"{lab}: {len(env)} tokens written")

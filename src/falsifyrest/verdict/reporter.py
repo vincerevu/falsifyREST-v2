@@ -105,7 +105,10 @@ def _normalize_state_reset(raw: Any) -> dict[str, Any]:
             "detail": cleaned if is_recorded else _DEFAULT_STATE_RESET_DETAIL,
         }
     if isinstance(raw, dict):
-        status = str(raw.get("status") or NOT_RECORDED).strip() or NOT_RECORDED
+        # A dict that describes the reset (any key besides status/recorded/detail) records it.
+        described = any(k not in ("status", "recorded", "detail") and raw[k] not in (None, "") for k in raw)
+        default_status = "RECORDED" if described else NOT_RECORDED
+        status = str(raw.get("status") or default_status).strip() or default_status
         recorded = bool(raw["recorded"]) if "recorded" in raw else (status.upper() != NOT_RECORDED)
         normalized = dict(raw)
         normalized["status"] = status
