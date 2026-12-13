@@ -12,6 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
+from falsifyrest.priors.vocabulary import ADMIN_ROLE_WORDS
 from falsifyrest.substrate.models import (
     PRIMARY_ID_KEYS,
     Actor,
@@ -85,6 +86,16 @@ def _is_readable_json(obs: Observation) -> bool:
     return obs.is_2xx and obs.is_json and not obs.is_html and not is_soft_error_obs(obs)
 
 
+def _is_admin(actor: Actor) -> bool:
+    return any(w in actor.role.lower() for w in ADMIN_ROLE_WORDS)
+
+
+def _opened_elsewhere(open_paths: dict[tuple[str, str], set[str]], obs: Observation) -> bool:
+    """True when the refused actor read another object through the same operation."""
+    paths = open_paths.get((obs.probe.actor, obs.operation_key or ""), set())
+    return bool(paths - {obs.probe.path})
+
+
 def _refusals_and_owner_bodies(
     observations: list[Observation],
     seeds_by_path: dict[str, Resource],
@@ -92,6 +103,12 @@ def _refusals_and_owner_bodies(
 ) -> tuple[dict[tuple[str, str], list[int]], dict[str, Any]]:
     refusals: dict[tuple[str, str], list[int]] = defaultdict(list)
     owner_bodies: dict[str, Any] = {}
+    # (actor, operation) pairs the actor read successfully on some object: the route is open to that actor,
+    # so a refusal on one object there is about the object, not about a function the actor lacks.
+    open_paths: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for o in observations:
+        if o.operation_key and o.probe.method.upper() == "GET" and _is_readable_json(o):
+            open_paths[(o.probe.actor, o.operation_key)].add(o.probe.path)
     for obs in observations:
         if obs.probe.method.upper() != "GET":
             continue
@@ -102,7 +119,12 @@ def _refusals_and_owner_bodies(
         if obs.probe.actor == res.owner:
             if _is_readable_json(obs) and isinstance(obs.body_json, dict):
                 owner_bodies[res.item_path] = obs.body_json
-        elif obs.is_denied and obs.status_code is not None:
+        elif (
+            obs.is_denied
+            and obs.status_code is not None
+            and not _is_admin(actor)
+            and _opened_elsewhere(open_paths, obs)
+        ):
             refusals[(obs.probe.actor, res.item_path)].append(obs.status_code)
     return refusals, owner_bodies
 
