@@ -35,6 +35,8 @@ NESTED_OWNER_KEYS: tuple[str, ...] = ("owner", "creator", "author")
 
 # Parameter and field names that carry a user or member identity.
 DIRECT_USER_PARAM_WORDS: tuple[str, ...] = ("creator", "owner", "user", "author")
+# Values of a caller-relative role field (the caller's own role on the object) that make the caller its owner.
+CALLER_OWNER_ROLE_VALUES: frozenset[str] = frozenset({"owner", "creator"})
 PRINCIPAL_PARAM_STEMS: tuple[str, ...] = ("user", "member", "account", "principal")
 PRINCIPAL_PATH_STEMS: tuple[str, ...] = ("user", "member")
 MEMBER_FIELD_WORDS: tuple[str, ...] = ("user", "member", "principal", "email", "account")
