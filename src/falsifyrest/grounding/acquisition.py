@@ -288,6 +288,26 @@ def _propagate_scope_query(
             queries.record(sib.key, actor, query)
 
 
+def _find_flat_item_operations(openapi: OpenAPISpec, child_col_path: str) -> list[Operation]:
+    """Find flat 1-param ``GET .../<stem>/{id}`` routes matching a nested child collection's resource stem."""
+    segs = [s for s in child_col_path.strip("/").split("/") if s and not (s.startswith("{") and s.endswith("}"))]
+    if not segs:
+        return []
+    target_stem = normalize_stem(segs[-1])
+    if not target_stem:
+        return []
+    matches: list[Operation] = []
+    for op in openapi.operations_by_method("GET"):
+        if len(op.path_params) != 1:
+            continue
+        parts = [p for p in op.path.strip("/").split("/") if p]
+        if len(parts) < 2 or not (parts[-1].startswith("{") and parts[-1].endswith("}")):
+            continue
+        if normalize_stem(parts[-2]) == target_stem:
+            matches.append(op)
+    return matches
+
+
 def _harvest_nested_children(
     *,
     client: HTTPClient,
@@ -297,8 +317,10 @@ def _harvest_nested_children(
     parents: list[Resource],
     next_probe_id: Any,
     max_children_per_parent: int = 4,
+    seen_child_cols: set[tuple[str, str]] | None = None,
 ) -> list[Resource]:
     added: list[Resource] = []
+    visited_cols = seen_child_cols if seen_child_cols is not None else set()
     # Bound per-(operation_path, owner) parent expansion so huge seed sets don't exhaust budget
     expanded_per_op_owner: dict[tuple[str, str], int] = {}
     for parent in parents:
@@ -317,7 +339,8 @@ def _harvest_nested_children(
         expanded_per_op_owner[key] = expanded_per_op_owner.get(key, 0) + 1
         for child_col_op in child_cols:
             child_item_op = find_item_operation(openapi, child_col_op.path)
-            if child_item_op is None or not client.budget.can_afford(1):
+            flat_item_ops = [] if child_item_op is not None else _find_flat_item_operations(openapi, child_col_op.path)
+            if (child_item_op is None and not flat_item_ops) or not client.budget.can_afford(1):
                 continue
             # Match parent param names (including aliases like project_id vs pk)
             col_fill: dict[str, str] = {}
@@ -330,8 +353,9 @@ def _harvest_nested_children(
                 else:
                     col_fill[pname] = parent.resource_id
             concrete_col = _fill_path(child_col_op.path, col_fill)
-            if "{" in concrete_col:
+            if "{" in concrete_col or (parent.owner, concrete_col) in visited_cols:
                 continue
+            visited_cols.add((parent.owner, concrete_col))
             child_query = queries.queries_for(child_col_op.key, parent.owner)
             try:
                 obs = client.send(
@@ -354,27 +378,121 @@ def _harvest_nested_children(
                 if not cid:
                     continue
                 pool.record_container_id(concrete_col, parent.owner, cid)
-                child_param_name = child_item_op.path_params[-1]
-                item_fill = {**col_fill, child_param_name: cid}
-                concrete_item = _fill_path(child_item_op.path, item_fill)
-                if "{" in concrete_item:
-                    continue
-                child_res = Resource(
-                    resource_id=cid,
-                    owner=parent.owner,
-                    operation_path=child_item_op.path,
-                    item_path=concrete_item,
-                    collection_path=concrete_col,
-                    parent_id=parent.resource_id,
-                    parent_path=parent.item_path,
-                    tenant=parent.tenant,
-                    body=item,
-                )
-                pool.add(child_res)
-                added.append(child_res)
+                pool.record_container_id(child_col_op.path, parent.owner, cid)
+                if child_item_op is not None:
+                    child_param_name = child_item_op.path_params[-1]
+                    item_fill = {**col_fill, child_param_name: cid}
+                    concrete_item = _fill_path(child_item_op.path, item_fill)
+                    if "{" not in concrete_item:
+                        child_res = Resource(
+                            resource_id=cid,
+                            owner=parent.owner,
+                            operation_path=child_item_op.path,
+                            item_path=concrete_item,
+                            collection_path=concrete_col,
+                            parent_id=parent.resource_id,
+                            parent_path=parent.item_path,
+                            tenant=parent.tenant,
+                            body=item,
+                        )
+                        pool.add(child_res)
+                        added.append(child_res)
+                else:
+                    for flat_op in flat_item_ops[:2]:
+                        flat_col = "/" + "/".join(flat_op.path.strip("/").split("/")[:-1])
+                        concrete_item = _fill_path(flat_op.path, {flat_op.path_params[-1]: cid})
+                        if "{" in concrete_item:
+                            continue
+                        pool.record_container_id(flat_col, parent.owner, cid)
+                        child_res = Resource(
+                            resource_id=cid,
+                            owner=parent.owner,
+                            operation_path=flat_op.path,
+                            item_path=concrete_item,
+                            collection_path=flat_col,
+                            parent_id=parent.resource_id,
+                            parent_path=parent.item_path,
+                            tenant=parent.tenant,
+                            body=item,
+                        )
+                        pool.add(child_res)
+                        added.append(child_res)
                 count_here += 1
                 if count_here >= max_children_per_parent:
                     break
+    return added
+
+
+def _harvest_param_collections_by_stem(
+    *,
+    client: HTTPClient,
+    openapi: OpenAPISpec,
+    pool: SeedPool,
+    queries: QueryCarrier,
+    next_probe_id: Any,
+    max_items_per_col: int = 4,
+) -> list[Resource]:
+    """Harvest 1-param GET collections (e.g. /tables/{tableId}/records) whose param stem is in ``seed_pool``."""
+    added: list[Resource] = []
+    auth_actors = [a for a in client.actors.values() if not a.anonymous]
+    for col_op in openapi.operations_by_method("GET"):
+        if len(col_op.path_params) != 1:
+            continue
+        parts = [p for p in col_op.path.strip("/").split("/") if p]
+        if not parts or (parts[-1].startswith("{") and parts[-1].endswith("}")):
+            continue
+        child_item_op = find_item_operation(openapi, col_op.path)
+        if child_item_op is None or pool.for_operation(child_item_op.path):
+            continue
+        pname = col_op.path_params[0]
+        if not pname:
+            continue
+        for actor in auth_actors:
+            cids = pool.ids_for_stem(pname, actor=actor.name)
+            if not cids:
+                continue
+            for cid in cids[:2]:
+                if not client.budget.can_afford(1):
+                    return added
+                concrete_col = _fill_path(col_op.path, {pname: cid})
+                if "{" in concrete_col:
+                    continue
+                q = queries.queries_for(col_op.key, actor.name)
+                try:
+                    obs = client.send(
+                        Probe(next_probe_id("stem_col"), actor.name, "GET", concrete_col, query=q, tag="acquisition")
+                    )
+                except ProtectedOperationError:
+                    continue
+                if not obs.is_2xx or not obs.is_json or obs.is_html:
+                    continue
+                count_here = 0
+                for item in extract_items(obs.body_json):
+                    rid = extract_resource_id(item)
+                    if not rid:
+                        continue
+                    pool.record_container_id(concrete_col, actor.name, rid)
+                    concrete_item = _fill_path(
+                        child_item_op.path,
+                        {pname: cid, child_item_op.path_params[-1]: rid},
+                    )
+                    if "{" in concrete_item:
+                        continue
+                    res = Resource(
+                        resource_id=rid,
+                        owner=actor.name,
+                        operation_path=child_item_op.path,
+                        item_path=concrete_item,
+                        collection_path=concrete_col,
+                        parent_id=cid,
+                        tenant=actor.tenant,
+                        body=item,
+                    )
+                    pool.add(res)
+                    added.append(res)
+                    count_here += 1
+                    if count_here >= max_items_per_col:
+                        break
     return added
 
 
@@ -738,24 +856,39 @@ def acquire_live_seeds(
     if unmatched_col_items:
         _seed_composite_from_items(openapi=openapi, pool=pool, raw_items=unmatched_col_items)
 
-    # 2. Harvest up to two levels of nested child collections under discovered parent resources
-    depth1_children = _harvest_nested_children(
-        client=client,
-        openapi=openapi,
-        pool=pool,
-        queries=q_carrier,
-        parents=list(pool.all_resources()),
-        next_probe_id=next_probe_id,
-    )
-    if depth1_children:
-        _harvest_nested_children(
+    # 2. Multi-level BFS nested child harvesting (up to 3 hops) + stem-based 1-param collections
+    seen_child_cols: set[tuple[str, str]] = set()
+    frontier = list(pool.all_resources())
+    for _depth in range(3):
+        if not frontier or not client.budget.can_afford(2):
+            break
+        frontier = _harvest_nested_children(
             client=client,
             openapi=openapi,
             pool=pool,
             queries=q_carrier,
-            parents=depth1_children,
+            parents=frontier,
+            next_probe_id=next_probe_id,
+            seen_child_cols=seen_child_cols,
+        )
+    if pool.stems() and client.budget.can_afford(2):
+        stem_added = _harvest_param_collections_by_stem(
+            client=client,
+            openapi=openapi,
+            pool=pool,
+            queries=q_carrier,
             next_probe_id=next_probe_id,
         )
+        if stem_added and client.budget.can_afford(2):
+            _harvest_nested_children(
+                client=client,
+                openapi=openapi,
+                pool=pool,
+                queries=q_carrier,
+                parents=stem_added,
+                next_probe_id=next_probe_id,
+                seen_child_cols=seen_child_cols,
+            )
 
     # 3. Deterministic query-scoped collection harvesting using observed container IDs
     if query_scoped_candidates and pool.stems():
@@ -936,9 +1069,10 @@ def _try_create_seed(
     next_id: Any,
     query: dict[str, Any] | None = None,
 ) -> Resource | None:
-    post_op = openapi.get("POST", collection_path)
+    post_op = openapi.get("POST", collection_path) or openapi.get("PUT", collection_path)
     if post_op is None or not client.budget.can_afford(1):
         return None
+    create_method = post_op.method.upper()
     seed = f"seed_{owner}"
     try:
         if "multipart/form-data" in post_op.request_media_type.lower():
@@ -947,7 +1081,7 @@ def _try_create_seed(
                 Probe(
                     next_id("create"),
                     owner,
-                    "POST",
+                    create_method,
                     collection_path,
                     query=dict(query or {}),
                     body=form_data or None,
@@ -961,7 +1095,7 @@ def _try_create_seed(
                 Probe(
                     next_id("create"),
                     owner,
-                    "POST",
+                    create_method,
                     collection_path,
                     query=dict(query or {}),
                     body=payload,

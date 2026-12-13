@@ -1,6 +1,8 @@
 """Fresh fixture provisioning, state/membership mutations, and guaranteed cleanup."""
 from __future__ import annotations
 
+import re
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -72,6 +74,7 @@ def _clone_seed_body_for_create(
     seed_body: dict[str, Any],
     *,
     overrides: dict[str, Any] | None = None,
+    seed: str = "",
 ) -> dict[str, Any]:
     """Build a sanitized payload from an observed valid resource body (strips read-only IDs)."""
     source = unwrap_object(seed_body) or {}
@@ -80,10 +83,126 @@ def _clone_seed_body_for_create(
         if k.lower() in _STRIP_CLONE_KEYS or v is None:
             continue
         if isinstance(v, (str, int, float, bool)):
-            cloned[k] = v
+            if seed and isinstance(v, str) and k.lower() in (_UNIQUE_LIKE_KEYS | {"name", "title"}):
+                cloned[k] = f"{v[:32]}-{seed}" if k.lower() != "email" else f"{seed}@example.test"
+            else:
+                cloned[k] = v
+        elif isinstance(v, list) and v and all(isinstance(x, (str, int, float, bool)) for x in v):
+            cloned[k] = list(v[:3])
     if overrides:
         cloned.update(overrides)
     return cloned
+
+
+_QUOTED_CHOICE_RE = re.compile(r"'([^']{1,40})'")
+_NESTJS_FIELD_RE = re.compile(r"^(?:property\s+)?([A-Za-z0-9_.\-]+)\s+(must|should)\s+(.+)$", re.I)
+
+
+def _repair_payload_from_error(
+    payload: Any,
+    error_body: Any,
+    schema: dict[str, Any] | None,
+    seed_pool: SeedPool | None,
+    owner: str,
+    seed: str,
+) -> dict[str, Any] | None:
+    """Repair a rejected 400/422 JSON payload using structured FastAPI/NestJS/DRF validation errors."""
+    if not isinstance(payload, dict) or not isinstance(error_body, dict):
+        return None
+    repaired = dict(payload)
+    changed = False
+    props = (
+        schema.get("properties", {})
+        if isinstance(schema, dict) and isinstance(schema.get("properties"), dict)
+        else {}
+    )
+
+    def _guess_value(fname: str, msg: str) -> Any:
+        low_msg = msg.lower()
+        choices = _QUOTED_CHOICE_RE.findall(msg)
+        if choices and ("should be" in low_msg or "one of" in low_msg or "enum" in low_msg or "valid" in low_msg):
+            return choices[0]
+        if "uuid" in low_msg:
+            if seed_pool is not None:
+                ids = seed_pool.ids_for_stem(fname, actor=owner) or seed_pool.ids_for_stem(fname)
+                if ids:
+                    return ids[0]
+            return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{fname}:{seed}"))
+        if "date" in low_msg and "time" not in low_msg:
+            return "2025-01-15"
+        if "datetime" in low_msg or "iso" in low_msg:
+            return "2025-01-15T12:00:00Z"
+        if "email" in low_msg:
+            return f"{seed}@example.test"
+        if "url" in low_msg or "uri" in low_msg:
+            return f"https://example.test/{seed}"
+        if "int" in low_msg or "number" in low_msg:
+            return 1
+        if "bool" in low_msg:
+            return False
+        if "list" in low_msg or "array" in low_msg:
+            return []
+        prop_schema = props.get(fname) if isinstance(props.get(fname), dict) else None
+        if prop_schema is not None:
+            return generate_payload(prop_schema, seed=seed, required_only=True)
+        return f"{fname}_{seed}"
+
+    # 1. FastAPI / Pydantic: {"detail": [{"loc": ["body", "field"], "msg": "...", "type": "..."}]}
+    detail = error_body.get("detail")
+    if isinstance(detail, list):
+        for err in detail:
+            if not isinstance(err, dict):
+                continue
+            loc = err.get("loc")
+            msg = str(err.get("msg", ""))
+            etype = str(err.get("type", "")).lower()
+            if not isinstance(loc, list) or not loc:
+                continue
+            fname = str(loc[-1])
+            if fname in ("body", "query", "path"):
+                continue
+            if "extra_forbidden" in etype or "extra inputs are not permitted" in msg.lower():
+                if fname in repaired:
+                    repaired.pop(fname, None)
+                    changed = True
+            else:
+                new_val = _guess_value(fname, msg)
+                if repaired.get(fname) != new_val:
+                    repaired[fname] = new_val
+                    changed = True
+
+    # 2. NestJS / class-validator: {"message": ["field must be ...", "property x should not exist"]}
+    messages = error_body.get("message")
+    if isinstance(messages, list):
+        for raw_m in messages:
+            if not isinstance(raw_m, str):
+                continue
+            m = _NESTJS_FIELD_RE.match(raw_m.strip())
+            if not m:
+                continue
+            fname, _, rest = m.group(1), m.group(2), m.group(3)
+            if "not exist" in rest.lower():
+                if fname in repaired:
+                    repaired.pop(fname, None)
+                    changed = True
+            else:
+                new_val = _guess_value(fname, rest)
+                if repaired.get(fname) != new_val:
+                    repaired[fname] = new_val
+                    changed = True
+
+    # 3. DRF / field-map: {"field_name": ["This field is required."]}
+    if not changed:
+        for k, v in error_body.items():
+            if k in ("detail", "message", "error", "statusCode", "code") or not isinstance(v, list) or not v:
+                continue
+            if isinstance(v[0], str):
+                new_val = _guess_value(k, v[0])
+                if repaired.get(k) != new_val:
+                    repaired[k] = new_val
+                    changed = True
+
+    return repaired if changed else None
 
 
 class FixtureManager:
@@ -200,6 +319,7 @@ class FixtureManager:
         lookup_collection: str | None = None,
     ) -> Observation | None:
         is_multipart = "multipart/form-data" in post_op.request_media_type.lower()
+        create_method = post_op.method.upper()
         query = self.queries.queries_for(post_op.key, owner) if self.queries is not None else {}
         col_lookup = lookup_collection or collection_path
         try:
@@ -212,7 +332,7 @@ class FixtureManager:
                     Probe(
                         self._next_id("create"),
                         owner,
-                        "POST",
+                        create_method,
                         collection_path,
                         query=query,
                         body=form_data or None,
@@ -233,18 +353,39 @@ class FixtureManager:
                 Probe(
                     self._next_id("create"),
                     owner,
-                    "POST",
+                    create_method,
                     collection_path,
                     query=query,
                     body=payload,
                     tag=tag,
                 )
             )
-            # Validation-aware fallback 1: retry once using sanitized clone of observed seed + FK resolution.
+            # Validation-aware fallback 1: repair payload directly from 400/422 server validation error.
+            if (obs.status_code in (400, 422) or is_soft_error_obs(obs)) and self.client.budget.can_afford(1):
+                repaired = _repair_payload_from_error(
+                    payload, obs.body_json, post_op.request_schema, self.seed_pool, owner, seed
+                )
+                if repaired:
+                    repaired = self._fill_foreign_keys(
+                        post_op, owner, repaired, overrides=overrides, collection_path=col_lookup
+                    )
+                    if repaired and repaired != payload:
+                        obs = self.client.send(
+                            Probe(
+                                self._next_id("create_repair"),
+                                owner,
+                                create_method,
+                                collection_path,
+                                query=query,
+                                body=repaired,
+                                tag=tag,
+                            )
+                        )
+            # Validation-aware fallback 2: retry once using sanitized clone of observed seed + FK resolution.
             if (obs.status_code in (400, 422) or is_soft_error_obs(obs)) and self.client.budget.can_afford(1):
                 template = self._seed_templates.get(col_lookup.rstrip("/"))
                 if template:
-                    cloned = _clone_seed_body_for_create(template, overrides=overrides)
+                    cloned = _clone_seed_body_for_create(template, overrides=overrides, seed=seed)
                     base_dict = base_payload if isinstance(base_payload, dict) else {}
                     fallback_body = self._fill_foreign_keys(
                         post_op,
@@ -258,14 +399,14 @@ class FixtureManager:
                             Probe(
                                 self._next_id("create_retry"),
                                 owner,
-                                "POST",
+                                create_method,
                                 collection_path,
                                 query=query,
                                 body=fallback_body,
                                 tag=tag,
                             )
                         )
-            # Validation-aware fallback 2: retry once using spec-validated sample payload + FK resolution.
+            # Validation-aware fallback 3: retry once using spec-validated sample payload + FK resolution.
             if (obs.status_code in (400, 422) or is_soft_error_obs(obs)) and self.client.budget.can_afford(1):
                 sample = self._sample_payloads.get(post_op.key)
                 if sample:
@@ -280,7 +421,7 @@ class FixtureManager:
                             Probe(
                                 self._next_id("create_sample"),
                                 owner,
-                                "POST",
+                                create_method,
                                 collection_path,
                                 query=query,
                                 body=sample_body,
@@ -302,15 +443,16 @@ class FixtureManager:
         if parent_op is None:
             return None
         prefix = parent_op.path.rstrip("/") + "/"
-        for op in self.openapi.operations_by_method("POST"):
-            if not op.path.startswith(prefix):
-                continue
-            tail = op.path[len(prefix) :].strip("/")
-            if not tail or "/" in tail or tail.startswith("{"):
-                continue
-            t_stem = normalize_stem(tail)
-            if t_stem == col_stem or col_stem.endswith(t_stem):
-                return op, match_trailing_slash(f"{parent_path.rstrip('/')}/{tail}", op.path)
+        for method in ("POST", "PUT"):
+            for op in self.openapi.operations_by_method(method):
+                if not op.path.startswith(prefix):
+                    continue
+                tail = op.path[len(prefix) :].strip("/")
+                if not tail or "/" in tail or tail.startswith("{"):
+                    continue
+                t_stem = normalize_stem(tail)
+                if t_stem == col_stem or col_stem.endswith(t_stem):
+                    return op, match_trailing_slash(f"{parent_path.rstrip('/')}/{tail}", op.path)
         return None
 
     def create_fixture(
@@ -322,7 +464,7 @@ class FixtureManager:
         parent_id: str | None = None,
         parent_path: str | None = None,
     ) -> ProvisionedFixture | None:
-        """Create one fresh resource as ``owner`` via ``POST <collection_path>`` (or ``/create`` / nested create)."""
+        """Create one fresh resource as ``owner`` via ``POST``/``PUT <collection_path>`` (or ``/create`` / nested)."""
         post_op = self.openapi.match_path("POST", collection_path)
         post_target_path = collection_path
         if post_op is None:
@@ -331,6 +473,14 @@ class FixtureManager:
             if create_op is not None:
                 post_op = create_op
                 post_target_path = match_trailing_slash(create_candidate, create_op.path)
+        if post_op is None:
+            put_op = self.openapi.match_path("PUT", collection_path)
+            if put_op is not None:
+                # Only treat PUT as a collection creator when its template does not end with a path parameter
+                put_last = [s for s in put_op.path.strip("/").split("/") if s]
+                if put_last and not (put_last[-1].startswith("{") and put_last[-1].endswith("}")):
+                    post_op = put_op
+                    post_target_path = match_trailing_slash(collection_path, put_op.path)
         item_base = post_op.path if post_op else collection_path
         if item_base.rstrip("/").endswith("/create"):
             item_base = item_base.rstrip("/")[: -len("/create")] or "/"
