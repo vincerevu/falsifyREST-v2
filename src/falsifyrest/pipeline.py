@@ -93,6 +93,30 @@ def _write_seed_inventory(output_dir: Path, pool: SeedPool) -> Path:
     return path
 
 
+def _write_request_log(output_dir: Path, ledger: list[Any], sanitizer: Sanitizer) -> Path:
+    """Persist one line per request (actor, method, path, status, tag, body head); never headers or tokens."""
+    import json
+
+    path = Path(output_dir) / "requests.jsonl"
+    with path.open("w", encoding="utf-8") as fh:
+        for obs in ledger:
+            p = obs.probe
+            row = {
+                "id": p.probe_id,
+                "actor": p.actor,
+                "method": p.method,
+                "path": p.path,
+                "query": p.query or None,
+                "body": p.body if p.body is not None else None,
+                "tag": p.tag,
+                "op": obs.operation_key,
+                "status": obs.status_code,
+                "resp": (obs.body_text or "")[:400],
+            }
+            fh.write(sanitizer.sanitize_text(json.dumps(row, ensure_ascii=False, default=str)) + "\n")
+    return path
+
+
 def run_scan(
     config: RunConfig,
     *,
@@ -305,6 +329,7 @@ def run_scan(
         metadata=metadata,
     )
     output_paths["seeds.json"] = _write_seed_inventory(config.output_dir, pool)
+    output_paths["requests.jsonl"] = _write_request_log(config.output_dir, client.ledger, sanitizer)
     return ScanSummary(
         output_paths=output_paths,
         cases=cases,
