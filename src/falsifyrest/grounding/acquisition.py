@@ -21,6 +21,7 @@ from falsifyrest.grounding.routes import (
     extract_resource_id,
     fill_path,
     find_item_operation,
+    find_listing_alias_item_operation,
 )
 from falsifyrest.grounding.seed_create import pick_best_owner_entry, try_create_seed
 from falsifyrest.grounding.seed_pool import SeedPool
@@ -32,6 +33,21 @@ from falsifyrest.substrate.models import (
     Resource,
 )
 from falsifyrest.substrate.openapi import OpenAPISpec
+
+
+def _alias_reads_back(
+    client: HTTPClient, item_op: Operation, items: list[dict[str, Any]], actor: str, next_probe_id: Any
+) -> bool:
+    rid = next((r for r in (extract_resource_id(i) for i in items) if r), None)
+    if rid is None or not client.budget.can_afford(1):
+        return False
+    try:
+        obs = client.send(
+            Probe(next_probe_id("alias_check"), actor, "GET", fill_path(item_op.path, {item_op.path_params[-1]: rid}), tag="acquisition")
+        )
+    except ProtectedOperationError:
+        return False
+    return bool(obs.is_2xx and obs.is_json and isinstance(obs.body_json, dict) and extract_resource_id(obs.body_json) == rid)
 
 
 def acquire_live_seeds(
@@ -77,6 +93,10 @@ def acquire_live_seeds(
 
     for col_op in collection_ops:
         item_op = find_item_operation(openapi, col_op.path)
+        alias_unverified = False
+        if item_op is None:
+            item_op = find_listing_alias_item_operation(openapi, col_op.path)
+            alias_unverified = item_op is not None
         col_norm = col_op.path.rstrip("/")
         # Skip sub-endpoints under an existing 0-param collection when they have no item route (e.g. /items/export)
         if item_op is None and any(
@@ -99,6 +119,11 @@ def acquire_live_seeds(
             if not obs.is_2xx or not obs.is_json or obs.is_html:
                 continue
             items = extract_items(obs.body_json)
+            if alias_unverified and item_op is not None and items:
+                # A word-named listing pairs with <base>/{id} only once one listed id reads back there.
+                if not _alias_reads_back(client, item_op, items, actor.name, next_probe_id):
+                    item_op = None
+                alias_unverified = False
             if not items and disposable and item_op is not None and not col_op.query_params:
                 created = try_create_seed(client, openapi, col_op.path, item_op, actor.name, actor.tenant, next_probe_id)
                 if created is not None:

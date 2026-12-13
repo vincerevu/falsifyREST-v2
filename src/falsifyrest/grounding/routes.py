@@ -57,20 +57,36 @@ def find_item_operation(openapi: OpenAPISpec, collection_path: str) -> Operation
     return _find_keyed_item_operation(openapi, base)
 
 
+def find_listing_alias_item_operation(openapi: OpenAPISpec, collection_path: str) -> Operation | None:
+    """``GET <base>/{id}`` for a listing named ``<base>/<word>`` (``/tasks/all``) when ``<base>`` lists nothing itself.
+
+    A word route under a real ``GET <base>`` listing is a sub-endpoint (``/items/export``) and is not paired."""
+    parts = collection_path.rstrip("/").rsplit("/", 1)
+    if len(parts) != 2 or not parts[0] or parts[1].startswith("{"):
+        return None
+    base = parts[0]
+    if openapi.get("GET", base) is not None or openapi.get("GET", base + "/") is not None:
+        return None
+    for op in openapi.operations_by_method("GET"):
+        tail = op.path.rstrip("/")[len(base) + 1 :] if op.path.startswith(base + "/") else ""
+        if tail.startswith("{") and tail.endswith("}") and "/" not in tail and len(op.path_params) == base.count("{") + 1:
+            return op
+    return None
+
+
 def _find_keyed_item_operation(openapi: OpenAPISpec, base: str) -> Operation | None:
     """``GET <base>/<word>/{param}`` as the item route when no ``<base>/{param}`` exists (``/tools/id/{id}``).
 
-    Taken when it is the only such route, or the one whose word is ``id`` among several."""
+    Taken when exactly one such route has an identifier word (``id``, ``uuid``, ``key``, ``slug``)."""
     keyed: list[tuple[str, Operation]] = []
     for op in openapi.operations_by_method("GET"):
         parts = op.path.rstrip("/")[len(base) + 1 :].split("/") if op.path.startswith(base + "/") else []
         is_keyed = len(parts) == 2 and not parts[0].startswith("{") and parts[1].startswith("{") and parts[1].endswith("}")
         if is_keyed and len(op.path_params) == base.count("{") + 1:
             keyed.append((parts[0].lower(), op))
-    if len(keyed) == 1:
-        return keyed[0][1]
-    by_id = [op for word, op in keyed if word == "id"]
-    return by_id[0] if len(by_id) == 1 else None
+    # Only an identifier word keys an item route; /evaluations/feedback/{id} is another collection's item.
+    by_key = [op for word, op in keyed if word in ID_FIELD_NAMES]
+    return by_key[0] if len(by_key) == 1 else None
 
 
 def normalize_template_params(template: str) -> str:
