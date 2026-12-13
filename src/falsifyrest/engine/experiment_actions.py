@@ -1,0 +1,307 @@
+"""Item action (POST on an item) and association experiments."""
+from __future__ import annotations
+
+from contextlib import suppress
+from typing import Any
+
+from falsifyrest.engine.experiment_delete import DeleteExperiments
+from falsifyrest.engine.experiment_support import (
+    ExperimentOutcome,
+    summarize_trials,
+)
+from falsifyrest.engine.observer import EffectResult
+from falsifyrest.substrate.http_client import ProtectedOperationError
+from falsifyrest.substrate.models import Observation, Probe, is_soft_error_obs
+from falsifyrest.substrate.openapi import match_trailing_slash
+
+
+class ActionExperiments(DeleteExperiments):
+    """Item action (POST on an item) and association experiments."""
+
+    def run_post_action(
+        self,
+        *,
+        owner: str,
+        tester: str,
+        collection_path: str,
+        action_suffix: str,
+        body: dict[str, Any] | None = None,
+        repetitions: int = 2,
+        disposable: bool = True,
+        require_identity: bool = True,
+        tag: str = "treatment_post_action",
+        parent_id: str | None = None,
+        parent_path: str | None = None,
+    ) -> ExperimentOutcome:
+        """Controlled POST sub-action experiment (e.g. ``POST /api/items/{id}/archive``) on fresh fixtures."""
+        pre = self._check_mutation_preconditions(
+            owner=owner,
+            tester=tester,
+            disposable=disposable,
+            require_identity=require_identity,
+            needed_budget=5 * (1 + repetitions),
+            budget_reason="INSUFFICIENT_BUDGET_FOR_POST_ACTION",
+        )
+        if pre is not None:
+            return pre
+
+        suffix = action_suffix.strip("/")
+
+        # 1. Owner positive control on a fresh fixture
+        ctrl_fx = self.fixtures.create_fixture(
+            owner=owner,
+            collection_path=collection_path,
+            parent_id=parent_id,
+            parent_path=parent_path,
+        )
+        if ctrl_fx is None:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason="FIXTURE_PROVISION_FAILED",
+            )
+        item_get_key = f"GET {ctrl_fx.resource.operation_path}"
+        raw_action_tpl = f"{ctrl_fx.resource.operation_path.rstrip('/')}/{suffix}"
+        action_op = self.client.openapi.get("POST", raw_action_tpl) if self.client.openapi else None
+        action_tpl = action_op.path if action_op is not None else raw_action_tpl
+        action_key = f"POST {action_tpl}"
+        owner_item_query = self.queries.queries_for(item_get_key, owner)
+        owner_action_query = self.queries.queries_for(action_key, owner)
+        tester_action_query = self.queries.queries_for(action_key, tester)
+        ctrl_action_path = match_trailing_slash(f"{ctrl_fx.resource.item_path.rstrip('/')}/{suffix}", action_tpl)
+        try:
+            before_ctrl = self.client.send(
+                Probe(
+                    self._next_id("pa_ctrl_before"),
+                    owner,
+                    "GET",
+                    ctrl_fx.resource.item_path,
+                    query=owner_item_query,
+                    tag="control",
+                )
+            )
+            post_ctrl = self.client.send(
+                Probe(
+                    self._next_id("pa_ctrl"),
+                    owner,
+                    "POST",
+                    ctrl_action_path,
+                    query=owner_action_query,
+                    body=body,
+                    tag="control",
+                )
+            )
+            after_ctrl = self.client.send(
+                Probe(
+                    self._next_id("pa_ctrl_after"),
+                    owner,
+                    "GET",
+                    ctrl_fx.resource.item_path,
+                    query=owner_item_query,
+                    tag="control",
+                )
+            )
+            ctrl_eff = self.observer.observe_post_action(post_ctrl, before_ctrl, after_ctrl, sent_body=body)
+        except ProtectedOperationError as exc:
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason=str(exc),
+            )
+        finally:
+            self.fixtures.cleanup(ctrl_fx)
+
+        if not ctrl_eff.has_effect:
+            return ExperimentOutcome(
+                status="CONTROL_FAILED",
+                control_ok=False,
+                identity_verified=True,
+                reason=f"OWNER_POST_ACTION_CONTROL_FAILED:{ctrl_eff.detail}",
+                control_observation=post_ctrl,
+            )
+
+        # 2. Repeated independent tester trials on separate fresh fixtures
+        t_obs: list[Observation] = []
+        t_effects: list[EffectResult] = []
+        all_clean = True
+        for _ in range(repetitions):
+            fx = self.fixtures.create_fixture(
+                owner=owner,
+                collection_path=collection_path,
+                parent_id=parent_id,
+                parent_path=parent_path,
+            )
+            if fx is None:
+                return ExperimentOutcome(
+                    status="INCONSISTENT",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason="TRIAL_FIXTURE_PROVISION_FAILED",
+                    control_observation=post_ctrl,
+                    treatment_observations=tuple(t_obs),
+                    treatment_effects=tuple(t_effects),
+                )
+            try:
+                before = self.client.send(
+                    Probe(
+                        self._next_id("pa_before"),
+                        owner,
+                        "GET",
+                        fx.resource.item_path,
+                        query=owner_item_query,
+                        tag="observe",
+                    )
+                )
+                post_obs = self.client.send(
+                    Probe(
+                        self._next_id("pa_treat"),
+                        tester,
+                        "POST",
+                        match_trailing_slash(f"{fx.resource.item_path.rstrip('/')}/{suffix}", action_tpl),
+                        query=tester_action_query,
+                        body=body,
+                        tag=tag,
+                    )
+                )
+                after = self.client.send(
+                    Probe(
+                        self._next_id("pa_after"),
+                        owner,
+                        "GET",
+                        fx.resource.item_path,
+                        query=owner_item_query,
+                        tag="observe",
+                    )
+                )
+                t_obs.append(post_obs)
+                t_effects.append(self.observer.observe_post_action(post_obs, before, after, sent_body=body))
+            except ProtectedOperationError as exc:
+                return ExperimentOutcome(
+                    status="NOT_APPLICABLE",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason=str(exc),
+                    control_observation=post_ctrl,
+                )
+            finally:
+                if self.fixtures.has_delete_operation(fx.resource.item_path):
+                    all_clean = self.fixtures.cleanup(fx) and all_clean
+
+        if not all_clean:
+            return ExperimentOutcome(
+                status="CLEANUP_FAILED",
+                control_ok=True,
+                identity_verified=True,
+                cleanup_ok=False,
+                reason="TRIAL_CLEANUP_FAILED",
+                control_observation=post_ctrl,
+                treatment_observations=tuple(t_obs),
+                treatment_effects=tuple(t_effects),
+            )
+        return summarize_trials(post_ctrl, t_obs, t_effects)
+
+    def run_association(
+        self,
+        *,
+        owner: str,
+        tester: str,
+        method: str,
+        assoc_path: str,
+        fallback_paths: tuple[str, ...] = (),
+        inverse_method: str | None = None,
+        body: dict[str, Any] | None = None,
+        repetitions: int = 2,
+        disposable: bool = True,
+        require_identity: bool = True,
+        tag: str = "treatment_assoc",
+    ) -> ExperimentOutcome:
+        """Controlled idempotent experiment for 2-param association routes (POST/DELETE /parent/{id}/rel/{childId})."""
+        pre = self._check_mutation_preconditions(
+            owner=owner,
+            tester=tester,
+            disposable=disposable,
+            require_identity=require_identity,
+            needed_budget=4 * (1 + repetitions),
+            budget_reason="INSUFFICIENT_BUDGET_FOR_ASSOCIATION",
+        )
+        if pre is not None:
+            return pre
+
+        m = method.upper()
+        inv = inverse_method.upper() if inverse_method else ("DELETE" if m == "POST" else "POST")
+
+        def _is_clean_2xx(obs: Observation) -> bool:
+            return obs.is_2xx and not obs.is_html and not is_soft_error_obs(obs)
+
+        def _send_safe(actor_name: str, http_method: str, target_path: str, label: str, req_tag: str) -> Observation:
+            req_body = body if http_method == "POST" else None
+            return self.client.send(
+                Probe(self._next_id(label), actor_name, http_method, target_path, body=req_body, tag=req_tag)
+            )
+
+        # 1. Owner positive control across primary + optional fallback child IDs
+        active_path = assoc_path
+        ctrl_obs: Observation | None = None
+        for cand_path in (assoc_path, *fallback_paths):
+            try:
+                if m == "DELETE":
+                    _send_safe(owner, "POST", cand_path, "assoc_prep", "control")
+                ctrl_obs = _send_safe(owner, m, cand_path, "assoc_ctrl", "control")
+                if not _is_clean_2xx(ctrl_obs) and m == "POST":
+                    _send_safe(owner, "DELETE", cand_path, "assoc_detach", "control")
+                    ctrl_obs = _send_safe(owner, m, cand_path, "assoc_ctrl_retry", "control")
+                if _is_clean_2xx(ctrl_obs):
+                    active_path = cand_path
+                    if m == "POST":
+                        _send_safe(owner, inv, cand_path, "assoc_ctrl_clean", "cleanup")
+                    break
+            except ProtectedOperationError as exc:
+                return ExperimentOutcome(
+                    status="NOT_APPLICABLE",
+                    control_ok=False,
+                    identity_verified=True,
+                    reason=str(exc),
+                )
+
+        if ctrl_obs is None or not _is_clean_2xx(ctrl_obs):
+            return ExperimentOutcome(
+                status="CONTROL_FAILED",
+                control_ok=False,
+                identity_verified=True,
+                reason=f"OWNER_ASSOC_CONTROL_FAILED:{ctrl_obs.status_code if ctrl_obs else 'NONE'}",
+                control_observation=ctrl_obs,
+            )
+
+        # 2. Repeated tester trials with guaranteed owner state restoration
+        t_obs: list[Observation] = []
+        t_effects: list[EffectResult] = []
+        for _ in range(repetitions):
+            try:
+                if m == "DELETE":
+                    _send_safe(owner, "POST", active_path, "assoc_tprep", "control")
+                obs = _send_safe(tester, m, active_path, "assoc_treat", tag)
+                ok = _is_clean_2xx(obs)
+                t_obs.append(obs)
+                t_effects.append(
+                    EffectResult(
+                        has_effect=ok,
+                        kind="POST_ACTION" if m == "POST" else "DELETE",
+                        detail=f"ASSOC_{m}_{'OK' if ok else obs.status_code}",
+                        evidence_tags=(f"ASSOC_{m}_EFFECT",) if ok else (),
+                    )
+                )
+            except ProtectedOperationError as exc:
+                return ExperimentOutcome(
+                    status="NOT_APPLICABLE",
+                    control_ok=True,
+                    identity_verified=True,
+                    reason=str(exc),
+                    control_observation=ctrl_obs,
+                )
+            finally:
+                with suppress(ProtectedOperationError):
+                    _send_safe(owner, "DELETE", active_path, "assoc_clean", "cleanup")
+
+        return summarize_trials(ctrl_obs, t_obs, t_effects)
