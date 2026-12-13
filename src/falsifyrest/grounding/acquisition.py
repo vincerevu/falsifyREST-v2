@@ -13,6 +13,7 @@ from falsifyrest.grounding.harvest_nested import (
     harvest_nested_children,
 )
 from falsifyrest.grounding.harvest_query import harvest_query_scoped_collections
+from falsifyrest.grounding.id_repair import repair_alternate_identifiers
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.parent_links import link_foreign_key_parents, link_path_parents
 from falsifyrest.grounding.routes import (
@@ -197,6 +198,7 @@ def acquire_live_seeds(
             priors=name_priors,
         )
 
+    repair_alternate_identifiers(client=client, pool=pool, queries=q_carrier, next_probe_id=next_probe_id)
     link_path_parents(pool, openapi)
     link_foreign_key_parents(pool, openapi)
     return pool

@@ -96,6 +96,16 @@ class SeedPool:
             self.record_container_id(resource.collection_path, resource.owner, resource.resource_id)
             self._index_body_fields(resource.collection_path, resource.body)
 
+    def replace(self, old: Resource, new: Resource) -> None:
+        """Put ``new`` in the place of ``old`` (a re-addressed seed keeps its order)."""
+        old_key = (old.operation_path, old.resource_id)
+        new_key = (new.operation_path, new.resource_id)
+        if old_key in self._by_key and new_key not in self._by_key:
+            self._order[self._order.index(old_key)] = new_key
+            del self._by_key[old_key]
+            self._by_key[new_key] = new
+        self.add(new)
+
     def __len__(self) -> int:
         return len(self._order)
 
