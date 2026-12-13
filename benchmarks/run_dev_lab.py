@@ -34,6 +34,21 @@ def _ps1_env(path: Path) -> dict[str, str]:
     return {i["k"]: i["v"] for i in items}
 
 
+def _drop_unknown(cfg: dict) -> list[str]:
+    sys.path.insert(0, str(REPO / "src"))
+    from falsifyrest import config as c
+
+    dropped = [k for k in list(cfg) if k not in c._TOP_KEYS]
+    for k in dropped:
+        del cfg[k]
+    for section, allowed in c._SECTION_KEYS.items():
+        sec = cfg.get(section)
+        if isinstance(sec, dict):
+            for k in [k for k in sec if k not in allowed]:
+                dropped.append(f"{section}.{k}={sec.pop(k)!r}")
+    return dropped
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref-config", required=True, type=Path)
@@ -42,6 +57,9 @@ def main() -> None:
     ap.add_argument("--env-ps1", type=Path, action="append", default=[])
     ap.add_argument("--llm-cache-from", type=Path)
     ap.add_argument("--state-reset", required=True)
+    ap.add_argument("--actors-json", type=Path, help="replace the config's actors (e.g. a clone's fresh tokens)")
+    ap.add_argument("--drop-unknown-keys", action="store_true",
+                    help="drop keys the scanner never read (older configs), so the run keeps their effective settings")
     a = ap.parse_args()
 
     out = a.out
@@ -55,6 +73,11 @@ def main() -> None:
     cfg["target"]["base_url"] = a.base_url
     cfg["output_dir"] = (out / "artifacts").as_posix()
     cfg.setdefault("llm", {})["cache_dir"] = cache.as_posix()
+    if a.actors_json:
+        cfg["actors"] = json.loads(a.actors_json.read_text(encoding="utf-8"))
+    if a.drop_unknown_keys:
+        dropped = _drop_unknown(cfg)
+        (out / "dropped-config-keys.json").write_text(json.dumps(dropped, indent=1), encoding="utf-8")
     cfg["state_reset"] = {"method": a.state_reset, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     cfg_path = out / "config.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
