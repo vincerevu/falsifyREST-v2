@@ -14,6 +14,7 @@ from falsifyrest.grounding.harvest_nested import (
 )
 from falsifyrest.grounding.harvest_query import harvest_query_scoped_collections
 from falsifyrest.grounding.identity import IdentityBinder
+from falsifyrest.grounding.parent_links import link_foreign_key_parents
 from falsifyrest.grounding.routes import (
     extract_items,
     extract_resource_id,
@@ -196,4 +197,5 @@ def acquire_live_seeds(
             priors=name_priors,
         )
 
+    link_foreign_key_parents(pool, openapi)
     return pool

@@ -116,6 +116,12 @@ class SeedPool:
                 return self._by_key[k]
         return None
 
+    def find_by_item_path(self, item_path: str) -> Resource | None:
+        for k in self._order:
+            if self._by_key[k].item_path == item_path:
+                return self._by_key[k]
+        return None
+
     def stems(self) -> dict[str, list[str]]:
         """Return mapping ``normalized_stem -> [collection_paths]`` for all harvested collections."""
         return {stem: list(paths) for stem, paths in self._stem_to_paths.items()}

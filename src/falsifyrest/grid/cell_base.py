@@ -59,7 +59,10 @@ class CellExecutorBase:
             if not cur.parent_id or cur.parent_id in seen:
                 break
             seen.add(cur.parent_id)
-            anc = pool.find(cur.parent_id) if pool is not None else None
+            anc = None
+            if pool is not None:
+                # The parent path names the exact parent; an id alone can match objects of other kinds.
+                anc = (pool.find_by_item_path(cur.parent_path) if cur.parent_path else None) or pool.find(cur.parent_id)
             if anc is None:
                 break
             if anc.collection_path and self.openapi.get("GET", anc.collection_path) is not None:
