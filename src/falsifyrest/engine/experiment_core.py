@@ -84,8 +84,12 @@ class ExperimentCore:
         require_identity: bool = True,
         collection_mode: bool = False,
         tag: str = "treatment",
+        extra_query: dict[str, Any] | None = None,
     ) -> ExperimentOutcome:
-        """Execute a controlled READ experiment: owner positive control + repeated tester reads."""
+        """Execute a controlled READ experiment: owner positive control + repeated tester reads.
+
+        ``extra_query`` is laid over whichever query applies (explicit or carried), for both actors.
+        """
         target_path = path or resource.item_path
         op_key = f"GET {resource.operation_path}"
 
@@ -108,6 +112,9 @@ class ExperimentCore:
 
         owner_query = dict(query) if query is not None else self.queries.queries_for(op_key, resource.owner)
         tester_query = dict(query) if query is not None else self.queries.queries_for(op_key, tester)
+        if extra_query:
+            owner_query = {**owner_query, **extra_query}
+            tester_query = {**tester_query, **extra_query}
 
         try:
             ctrl_obs = self.client.send(

@@ -17,6 +17,12 @@ from falsifyrest.substrate.models import (
 )
 from falsifyrest.substrate.openapi import OpenAPISpec
 
+# Query parameters that set a listing's page size, and the size asked for on listing channels.
+PAGE_SIZE_PARAMS: frozenset[str] = frozenset(
+    {"limit", "per_page", "perpage", "page_size", "pagesize", "size", "max_results", "maxresults"}
+)
+LARGE_PAGE_SIZE = 100
+
 
 class CellExecutorBase:
     """State of a cell executor and the path, query and mutation choices its experiments share."""
@@ -75,6 +81,17 @@ class CellExecutorBase:
                 return parent_col, resource
             return resource.parent_path, resource
         return resource.collection_path, resource
+
+    def _large_page_query(self, path: str, query: dict[str, Any] | None) -> dict[str, Any] | None:
+        """A page-size parameter asking a paginated listing for one large page (older objects are not cut off)."""
+        op = self.openapi.match_path("GET", path)
+        if op is None:
+            return None
+        for qp in op.query_params:
+            name = str(qp.get("name", ""))
+            if name.lower() in PAGE_SIZE_PARAMS and name not in (query or {}):
+                return {name: LARGE_PAGE_SIZE}
+        return None
 
     def _find_owner_query_param(self, collection_path: str) -> str | None:
         op = self.openapi.match_path("GET", collection_path)

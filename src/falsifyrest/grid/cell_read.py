@@ -75,6 +75,7 @@ class ReadCells(CellExecutorBase):
             cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value)
             or cell.channel in declared_channels
         )
+        page = self._large_page_query(path, query) if is_listing_channel else None
         outcome = self.runner.run_read(
             resource=target_resource,
             tester=actor_name,
@@ -83,7 +84,20 @@ class ReadCells(CellExecutorBase):
             repetitions=2,
             collection_mode=use_collection_mode,
             tag=f"cell:{cell.channel}:{cell.actor_slot.value}",
+            extra_query=page,
         )
+        ctrl = outcome.control_observation
+        if page and ctrl is not None and ctrl.status_code in (400, 422):
+            # The server rejected the page size: measure the default page instead.
+            outcome = self.runner.run_read(
+                resource=target_resource,
+                tester=actor_name,
+                path=path,
+                query=query,
+                repetitions=2,
+                collection_mode=use_collection_mode,
+                tag=f"cell:{cell.channel}:{cell.actor_slot.value}",
+            )
         matched_op = self.openapi.match_path("GET", path)
         op_key = matched_op.key if matched_op else f"GET {path}"
 
