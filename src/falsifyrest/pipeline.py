@@ -54,6 +54,12 @@ from falsifyrest.grounding.llm_proposer import LLMProposer, discover_lifecycle_p
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.safety import is_protected_operation
+from falsifyrest.priors.vocabulary import (
+    AUTH_FLOW_PATH_RE,
+    PRINCIPAL_PARAM_STEMS,
+    PRINCIPAL_PATH_STEMS,
+    PUBLIC_META_PATH_RE,
+)
 from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, DeadlineExpiredError, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import (
@@ -79,10 +85,6 @@ from falsifyrest.verdict.adjudicator import (
 )
 from falsifyrest.verdict.reporter import write_run_outputs
 from falsifyrest.verdict.scorer import ablation_summary, group_findings
-
-_AUTH_OR_ADMIN_POST_RE = re.compile(
-    r"(?i)/(login|logout|auth|signin|signup|register|token|refresh|password|reset|verify|me|self|oauth)(/|$)"
-)
 
 
 @dataclass
@@ -179,10 +181,7 @@ def _resolve_assoc_child_ids(
             out.append(rid)
             if len(out) >= limit:
                 return out
-    if normalize_stem(param_name) in ("user", "member", "account", "principal") or normalize_stem(rel_seg) in (
-        "user",
-        "member",
-    ):
+    if normalize_stem(param_name) in PRINCIPAL_PARAM_STEMS or normalize_stem(rel_seg) in PRINCIPAL_PATH_STEMS:
         for name, act in actors.items():
             if act.anonymous or name == owner:
                 continue
@@ -194,10 +193,6 @@ def _resolve_assoc_child_ids(
     return out
 
 
-_PUBLIC_META_PATH_RE = re.compile(
-    r"(?:^|/)(?:version|info|healthz?|ping|status|licenses?|templates?|search|settings/(?:ui|api|attachment|repository))(?:/|$)",
-    re.IGNORECASE,
-)
 
 
 def _is_soft_capped(deadline: Deadline, *, fraction: float) -> bool:
@@ -279,7 +274,7 @@ def _probe_zero_param_functions(
             except (ProtectedOperationError, BudgetExhaustedError):
                 break
         explicit_sec = isinstance(op.raw, dict) and "security" in op.raw
-        is_inherited_public_meta = (not explicit_sec) and bool(_PUBLIC_META_PATH_RE.search(op.path))
+        is_inherited_public_meta = (not explicit_sec) and bool(PUBLIC_META_PATH_RE.search(op.path))
         if (
             len(anon_obs) == 2
             and all(observer.observe_read(o).has_effect for o in anon_obs)
@@ -317,7 +312,7 @@ def _probe_zero_param_functions(
             for op in openapi.operations_by_method("POST")
             if not op.path_params
             and not priors.is_self_identity_path(op.path)
-            and not _AUTH_OR_ADMIN_POST_RE.search(op.path)
+            and not AUTH_FLOW_PATH_RE.search(op.path)
         ]
         for post_op in zero_posts:
             if _is_soft_capped(client.deadline, fraction=0.32):
@@ -986,7 +981,7 @@ def _stage_fk_injection(
 
     for post_op in openapi.operations_by_method("POST"):
         deadline.check()
-        if post_op.path_params or priors.is_self_identity_path(post_op.path) or _AUTH_OR_ADMIN_POST_RE.search(post_op.path):
+        if post_op.path_params or priors.is_self_identity_path(post_op.path) or AUTH_FLOW_PATH_RE.search(post_op.path):
             continue
         if not isinstance(post_op.request_schema, dict):
             continue

@@ -9,6 +9,7 @@ from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import ID_FIELD_NAMES, NamePriors
+from falsifyrest.priors.vocabulary import DIRECT_USER_PARAM_WORDS, NESTED_OWNER_KEYS, OWNER_ENTRY_KEYS
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import (
     OBJECT_WRAPPER_KEYS,
@@ -18,8 +19,6 @@ from falsifyrest.substrate.models import (
     extract_collection_list,
 )
 from falsifyrest.substrate.openapi import OpenAPISpec, generate_multipart, generate_payload
-
-_DIRECT_USER_PARAM_WORDS: tuple[str, ...] = ("creator", "owner", "user", "author")
 
 
 def extract_items(body_json: Any) -> list[dict[str, Any]]:
@@ -164,13 +163,12 @@ def _pick_best_owner_entry(
     if len(entries) == 1 or identity_binder is None:
         return entries[0][1]
 
-    owner_keys = ("creatorid", "ownerid", "userid", "authorid", "createdby", "creator", "owner")
     for actor_name, res in entries:
         ident = identity_binder.verify(actor_name)
         if ident is None or not isinstance(res.body, dict):
             continue
         for k, v in res.body.items():
-            if k.lower() in owner_keys and str(v).strip() == ident.principal:
+            if k.lower() in OWNER_ENTRY_KEYS and str(v).strip() == ident.principal:
                 return res
     return entries[0][1]
 
@@ -251,7 +249,7 @@ def acquire_from_trace(
 
 def _is_direct_user_filter_param(param_name: str) -> bool:
     low = param_name.lower()
-    return any(word in low for word in _DIRECT_USER_PARAM_WORDS)
+    return any(word in low for word in DIRECT_USER_PARAM_WORDS)
 
 
 def _extract_producer_field(item: Any, field: str) -> str:
@@ -675,7 +673,7 @@ def _extract_named_param_value(item: dict[str, Any], param_name: str) -> str | N
     """Resolve a named OpenAPI path parameter (e.g. owner, repo, org, username) from a JSON item."""
     low = param_name.lower()
     direct_keys: tuple[str, ...] = (param_name, low)
-    if low in ("owner", "creator", "author"):
+    if low in NESTED_OWNER_KEYS:
         nested = item.get("owner") or item.get("creator") or item.get("author")
         if isinstance(nested, dict):
             for nk in ("login", "username", "name", "slug", "id"):

@@ -19,6 +19,7 @@ from falsifyrest.grid.axes import (
 )
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.priors.naming import HIGH_PRIVILEGE_ROLE_WORDS, LOW_PRIVILEGE_ROLE_WORDS, NamePriors
+from falsifyrest.priors.vocabulary import READONLY_ROLE_WORDS
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import (
     PRIMARY_ID_KEYS,
@@ -108,14 +109,11 @@ def _extract_matched_listing_item(observations: tuple[Any, ...], resource_id: st
     return frozenset(), frozenset()
 
 
-_READONLY_ROLE_WORDS: tuple[str, ...] = ("guest", "viewer", "reader", "readonly", "read_only", "observer", "auditor")
-
-
 def _role_rank(role: str) -> int:
     low = role.lower()
     if any(w in low for w in HIGH_PRIVILEGE_ROLE_WORDS):
         return 3
-    if any(w in low for w in _READONLY_ROLE_WORDS):
+    if any(w in low for w in READONLY_ROLE_WORDS):
         return 0
     if any(w in low for w in LOW_PRIVILEGE_ROLE_WORDS):
         return 1

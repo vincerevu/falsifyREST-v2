@@ -10,6 +10,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
+from falsifyrest.priors.vocabulary import SELF_OR_AUTH_PATH_RE
 from falsifyrest.substrate.models import (
     COLLECTION_ENVELOPE_KEYS,
     PRIMARY_ID_KEYS,
@@ -22,7 +23,6 @@ from falsifyrest.substrate.models import (
     is_soft_error_body,
 )
 
-_SELF_OR_AUTH_RE = re.compile(r"(?i)/(me|self|whoami|profile|userinfo|login|logout|auth|token|refresh)(/|$)")
 _SECRET_VALUE_RE = re.compile(
     r"^(eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}|(sk|pk|tok|key|secret)_[A-Za-z0-9_-]{8,})$"
 )
@@ -91,7 +91,7 @@ def _operation_family(operation_key: str) -> str:
 
 def _is_self_or_auth(operation_key: str) -> bool:
     path = operation_key.split(" ", 1)[1] if " " in operation_key else operation_key
-    return bool(_SELF_OR_AUTH_RE.search(path))
+    return bool(SELF_OR_AUTH_PATH_RE.search(path))
 
 
 def _is_allow(obs: Observation) -> bool:

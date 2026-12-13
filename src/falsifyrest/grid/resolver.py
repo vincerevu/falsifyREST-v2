@@ -19,35 +19,17 @@ from falsifyrest.grid.predictions import predict, refutes
 from falsifyrest.grid.primitives import CellExecutor, CellMeasurement, resolve_actor_slots
 from falsifyrest.grid.selector import build_candidate_cells, build_discovery_cells, select_next_cell
 from falsifyrest.grounding.seed_pool import normalize_stem
+from falsifyrest.priors.vocabulary import ADMIN_ROLE_WORDS, OWNER_FIELD_KEYS
 from falsifyrest.substrate.models import Actor, Anchor, Operation, Resource, ScopeEvidenceSource
-
-_ADMIN_ROLE_WORDS: tuple[str, ...] = ("admin", "super", "root", "host")
 
 
 def _is_admin_actor(actor: Actor, server_role: str | None = None) -> bool:
     for role in (actor.role, server_role or ""):
         low = role.lower()
-        if any(w in low for w in _ADMIN_ROLE_WORDS):
+        if any(w in low for w in ADMIN_ROLE_WORDS):
             return True
     return False
 
-_OWNER_FIELD_KEYS: frozenset[str] = frozenset(
-    {
-        "ownerid",
-        "owner_id",
-        "creatorid",
-        "creator_id",
-        "userid",
-        "user_id",
-        "authorid",
-        "author_id",
-        "createdby",
-        "created_by",
-        "owner",
-        "creator",
-        "author",
-    }
-)
 _SUMMARY_STUB_KEYS: frozenset[str] = frozenset(
     {
         "id",
@@ -176,7 +158,7 @@ class GridResolver:
             return False
 
         for key, val in resource.body.items():
-            if key.lower() in _OWNER_FIELD_KEYS and _matches_owner_only(val):
+            if key.lower() in OWNER_FIELD_KEYS and _matches_owner_only(val):
                 return True
         return False
 

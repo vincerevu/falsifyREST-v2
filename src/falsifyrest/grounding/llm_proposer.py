@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,9 +20,9 @@ from falsifyrest.config import LLMConfig
 from falsifyrest.grid.axes import DECLARED_CHANNEL_PREFIX, DeclaredChannel, LifecycleGrantPair
 from falsifyrest.grounding.seed_pool import normalize_stem
 from falsifyrest.priors.naming import NamePriors
+from falsifyrest.priors.vocabulary import MEMBER_FIELD_WORDS, NON_CHANNEL_PATH_RE
 from falsifyrest.substrate.openapi import OpenAPISpec
 
-_NON_CHANNEL_PATH_RE = re.compile(r"(?i)/(health|healthz|ping|status|version|me|self|whoami|login|logout|auth|org)(/|$)")
 MAX_DECLARED_CHANNELS = 5
 
 
@@ -104,7 +103,7 @@ def build_structural_graph(
         # Keep read_ops compact: include alternate/sub-resource GETs (exclude /health|/me and basic 0-param roots)
         if (
             len(read_ops) < 35
-            and not _NON_CHANNEL_PATH_RE.search(op.path)
+            and not NON_CHANNEL_PATH_RE.search(op.path)
             and (op.path_params or not has_item)
         ):
             read_ops.append({"path": op.path, "summary": op.summary[:60]})
@@ -208,7 +207,7 @@ def discover_lifecycle_pairs_from_spec(
             props = post_op.request_schema.get("properties")
             if isinstance(props, dict):
                 for fname in props:
-                    if any(k in fname.lower() for k in ("user", "member", "principal", "email", "account")):
+                    if any(k in fname.lower() for k in MEMBER_FIELD_WORDS):
                         member_field = fname
                         break
 
@@ -396,7 +395,7 @@ class LLMProposer:
                 path_tpl = str(item.get("path_template", "")).strip()
                 if path_tpl not in valid_get_paths or path_tpl in seen_ch:
                     continue
-                if _NON_CHANNEL_PATH_RE.search(path_tpl):
+                if NON_CHANNEL_PATH_RE.search(path_tpl):
                     continue
                 norm_tpl = path_tpl.rstrip("/") or "/"
                 raw_query = item.get("query")

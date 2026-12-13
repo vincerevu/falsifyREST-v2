@@ -10,6 +10,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
+from falsifyrest.priors.vocabulary import ADMIN_ROLE_WORDS, USER_DIRECTORY_NOUNS
 from falsifyrest.substrate.models import Actor, Anchor, Observation, ScopeEvidenceSource
 
 MIN_VALUE_LENGTH = 6
@@ -19,15 +20,11 @@ _PHONE_RE = re.compile(r"^\+?[0-9][0-9\s\-().]{7,18}[0-9]$")
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _TOKEN_RE = re.compile(r"^(eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}|(sk|pk|tok|key|secret|pat)_[A-Za-z0-9_-]{8,})$")
 _ISO_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?)?$")
-_ADMIN_ROLE_WORDS: frozenset[str] = frozenset({"super", "root", "admin", "host"})
-_DIRECTORY_NOUNS: frozenset[str] = frozenset({
-    "user", "users", "member", "members", "profile", "profiles", "people", "account", "accounts",
-})
 
 
 def _is_admin_role(role: str) -> bool:
     low = role.lower()
-    return any(w in low for w in _ADMIN_ROLE_WORDS)
+    return any(w in low for w in ADMIN_ROLE_WORDS)
 
 
 def _is_user_directory_op(op_key: str) -> bool:
@@ -35,7 +32,7 @@ def _is_user_directory_op(op_key: str) -> bool:
     parts = op_key.split(" ", 1)
     path = parts[1] if len(parts) == 2 else parts[0]
     segs = [s.lower() for s in path.split("/") if s and not (s.startswith("{") and s.endswith("}"))]
-    return bool(segs) and segs[-1] in _DIRECTORY_NOUNS
+    return bool(segs) and segs[-1] in USER_DIRECTORY_NOUNS
 
 
 @dataclass(frozen=True)

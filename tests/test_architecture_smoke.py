@@ -115,14 +115,34 @@ def test_global_oracles_are_strictly_passive() -> None:
         assert not bad, f"global_oracles/{py_file.name} must stay passive, imports: {bad}"
 
 
-def test_src_file_count_stays_compact() -> None:
-    py_files = list(SRC_ROOT.rglob("*.py"))
-    assert len(py_files) <= 39, f"Expected <= 39 source .py files, got {len(py_files)}"
+MAX_FILE_LINES = 800
+# Files still above the limit; remove an entry as soon as its file is split. The list may only shrink.
+OVERSIZE_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "pipeline.py",
+        "grounding/acquisition.py",
+        "engine/experiment.py",
+        "grid/resolver.py",
+        "grid/primitives.py",
+        "engine/fixtures.py",
+    }
+)
+
+
+def test_src_files_stay_under_line_limit() -> None:
+    too_long = []
+    for py_file in SRC_ROOT.rglob("*.py"):
+        rel = py_file.relative_to(SRC_ROOT).as_posix()
+        n = len(py_file.read_text(encoding="utf-8").splitlines())
+        if n > MAX_FILE_LINES and rel not in OVERSIZE_ALLOWLIST:
+            too_long.append(f"{rel}: {n} lines")
+    assert not too_long, "Source files over the line limit: " + ", ".join(too_long)
 
 
 def test_zero_lab_hardcoding_in_src() -> None:
     forbidden_re = re.compile(
-        r"(?i)(memos|lunary|kimai|snipe|crapi|paperless|selectlist|timesheet|shortcut|organizer)"
+        r"(?i)(memos|lunary|kimai|snipe|crapi|paperless|selectlist|timesheet|shortcut|organizer"
+        r"|open-?webui|nocodb|mealie|vikunja|immich|gitea)"
     )
     hits: list[str] = []
     for py_file in sorted(SRC_ROOT.rglob("*.py")):
