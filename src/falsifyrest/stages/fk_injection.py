@@ -16,9 +16,7 @@ from falsifyrest.grid.axes import (
 )
 from falsifyrest.grid.primitives import CellExecutor, _role_rank
 from falsifyrest.grid.resolver import _is_admin_actor
-from falsifyrest.grounding.acquisition import (
-    find_item_operation,
-)
+from falsifyrest.grounding.routes import find_item_operation
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.vocabulary import (

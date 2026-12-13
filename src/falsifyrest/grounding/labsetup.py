@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from falsifyrest.grounding.acquisition import extract_resource_id
+from falsifyrest.grounding.routes import extract_resource_id
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import Probe

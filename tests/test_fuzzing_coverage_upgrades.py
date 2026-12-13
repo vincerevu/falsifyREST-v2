@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from falsifyrest.engine.fixtures import _repair_payload_from_error
-from falsifyrest.grounding.acquisition import _find_flat_item_operations
+from falsifyrest.grounding.harvest_nested import find_flat_item_operations
 from falsifyrest.substrate.openapi import load_openapi
 
 
@@ -27,9 +27,9 @@ def test_find_flat_item_operations_bridges_nested_collections_to_flat_items(tmp_
         encoding="utf-8",
     )
     spec = load_openapi(p)
-    table_ops = _find_flat_item_operations(spec, "/api/v2/meta/bases/{baseId}/tables")
+    table_ops = find_flat_item_operations(spec, "/api/v2/meta/bases/{baseId}/tables")
     assert [op.path for op in table_ops] == ["/api/v2/meta/tables/{tableId}"]
-    task_ops = _find_flat_item_operations(spec, "/api/v1/projects/{id}/tasks")
+    task_ops = find_flat_item_operations(spec, "/api/v1/projects/{id}/tasks")
     assert [op.path for op in task_ops] == ["/api/v1/tasks/{id}"]
 
 

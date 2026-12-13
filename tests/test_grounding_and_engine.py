@@ -11,9 +11,10 @@ from falsifyrest.engine.experiment import ExperimentRunner
 from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.engine.observer import EffectObserver
 from falsifyrest.engine.queries import QueryCarrier
-from falsifyrest.grounding.acquisition import acquire_from_trace, acquire_live_seeds
+from falsifyrest.grounding.acquisition import acquire_live_seeds
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.seed_pool import SeedPool
+from falsifyrest.grounding.trace import acquire_from_trace
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.substrate.budget import RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient

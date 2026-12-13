@@ -7,9 +7,7 @@ from falsifyrest.grid.axes import (
     DeclaredChannel,
 )
 from falsifyrest.grid.resolver import GridResolver
-from falsifyrest.grounding.acquisition import (
-    find_item_sub_gets,
-)
+from falsifyrest.grounding.routes import find_item_sub_gets
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.stages.selection import is_tester_own_identity_record
 from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, RequestBudget

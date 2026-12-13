@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from falsifyrest.engine.queries import QueryCarrier
-from falsifyrest.grounding.acquisition import extract_resource_id, find_item_operation
+from falsifyrest.grounding.routes import extract_resource_id, find_item_operation
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import (

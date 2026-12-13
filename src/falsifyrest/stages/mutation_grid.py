@@ -10,12 +10,8 @@ from falsifyrest.grid.axes import (
 )
 from falsifyrest.grid.primitives import CellExecutor
 from falsifyrest.grid.resolver import GridResolver
-from falsifyrest.grounding.acquisition import (
-    find_association_pairs,
-    find_item_operation,
-    find_item_post_actions,
-)
 from falsifyrest.grounding.identity import IdentityBinder
+from falsifyrest.grounding.routes import find_association_pairs, find_item_operation, find_item_post_actions
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.safety import is_protected_operation
