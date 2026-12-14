@@ -193,3 +193,31 @@ Cause: the refused higher role (`member`) is in another household of the same gr
 the tester's write scope. The probe's premise (read access establishes standing for the write) fails whenever
 write scope is narrower than read scope. Pending: the second labeler (Gemini) on the same rows; no source change
 while the 6-lab run is in progress.
+
+### Claude labels on all 161 sheet rows (provisional, before the second labeler)
+
+Sheet rows are tester-endpoint pairs outside GT; Mealie, NocoDB, Lunary verdicts filtered to r8, the other six
+labs are r6 verdicts (old rule, no recorded cells).
+
+**Reported (VIOLATED) endpoints outside GT, 28:** 10 bug, 13 not a bug, 5 unclear.
+
+| Lab | bug | not a bug | unclear |
+|---|---|---|---|
+| Kimai | 3 | 3 | 1 |
+| Mealie | 3 | 3 | 0 |
+| Snipe-IT | 2 | 1 | 0 |
+| Memos | 1 | 1 | 0 |
+| Lunary | 1 | 0 | 0 |
+| Immich | 0 | 3 | 1 |
+| NocoDB | 0 | 0 | 3 |
+| Open WebUI | 0 | 1 | 0 |
+| Vikunja | 0 | 1 | 0 |
+
+With about 61 in-GT reported endpoints counted as right, endpoint precision is about (61+10)/(61+28) = 0.80
+(0.85 if unclear rows are left out): **below the 0.90 gate**. "0 labelled FP" in earlier sections only meant
+"none of the GT `not_a_bug` rows".
+
+**Exonerations (r8 rule, 3 labs), per tester-endpoint:** 80 labelled not a bug, 1 bug (Lunary viewer
+GET /v1/templates/{id}, also GT). 18 more exonerated pairs fall on GT endpoints; all but the Lunary templates ones
+are admin pairs in the owner's organisation while the same endpoint is VIOLATED for the GT attacker. N3 on 3 labs
+is about 0.98 on labelled pairs, provisional until the second labeler.
