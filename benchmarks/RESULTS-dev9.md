@@ -278,3 +278,13 @@ Consensus metrics on the latest run per lab (r9 for Mealie and Memos, r8 for the
 - **Reported endpoints, 83:** 61 GT, 10 bug, 7 not-a-bug, 5 disagreement.
   Precision on decided endpoints is 71/78 = **0.910**, meeting the gate; it is 71/83 = 0.855 if every disagreement counts as FP.
 - **Exonerated pairs:** unchanged.
+
+### The 21 exonerated pairs on uncaught GT endpoints are all right
+
+- 9 Lunary pairs are on GET /v1/radars, a GT `FP:` row, so not a bug.
+- 6 Lunary pairs are admin on PATCH/DELETE /v1/templates/{id}; the GT attacker for L7/L8 is a lower role.
+- 6 NocoDB pairs are the super admin on NC-03/NC-07/NC-10, where the GT attacker is viewer/editor.
+
+None is the GT attacker's pair, so **N3 = (137 + 21) / (137 + 21 + 5) = 0.969** on labelled pairs (9 unlabelled).
+The 5 wrong exonerations: Lunary 3, Memos 2. The miss is that the GT attacker's own pair is never exonerated
+but is also never measured or not VIOLATED: a recall gap, not an exoneration error.
