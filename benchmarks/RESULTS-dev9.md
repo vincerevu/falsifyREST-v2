@@ -249,3 +249,20 @@ NocoDB 0/9, Open WebUI 0/4, Snipe-IT 17/26, Vikunja 1/12. Six labs: same VIOLATE
 Immich, which drops GET /api/assets/{id} and /original (both labelled not-a-bug; anchors were the tester's own
 listing, now not relevant). Higher-role probe: Snipe-IT 5 probes, none refused (the offline prediction did
 not hold); no probe in the other five. N1 stays at Mealie only, and those rows are labelled not-a-bug.
+
+## Second blind labeler (Gemini 4 Neon High via Antigravity CLI) and consensus metrics on r8
+
+Agreement with the Claude labeler on 161 rows: 151 identical, Cohen's kappa 0.759. All 10 disagreements are
+Claude CHUA_RO against a Gemini decision (9 KHONG_LOI, 1 LOI); there is no LOI/KHONG_LOI conflict. Both labelers
+may share a "by design" bias, so a 30-row human check is drawn in `labels/kiem-tay-30.csv`.
+(`labels/agreement.py`, `labels/nhan-dong-thuan.csv`; disagreements kept as LECH.)
+
+Consensus metrics on r8, 9 labs (`labels/label_metrics.py`):
+
+- **Reported endpoints, 88:** 62 GT, 10 labelled bug, 11 labelled not-a-bug, 5 disagreement.
+  Precision on decided endpoints is 72/83 = **0.867**, or 72/88 = 0.818 if every undecided endpoint counts as FP.
+  Below the 0.90 gate.
+- **Exonerated pairs:** 137 labelled not-a-bug and 5 labelled bug (Lunary 3, Memos 2). 54 fall on GT endpoints
+  that another pair still catches. 21 fall on GT endpoints that no pair catches (Lunary 15, NocoDB 6), which may
+  hide a GT bug if the pair is the GT attacker's. 9 are not labelled (new in r8).
+  N3 is **0.965** if those 21 pairs are right, and 0.84 if they are all wrong.
