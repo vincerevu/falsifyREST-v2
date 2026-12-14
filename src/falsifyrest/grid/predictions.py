@@ -37,6 +37,12 @@ _DEFAULT_PREDICTIONS: dict[ActorSlot, dict[IntentHypothesis, str]] = {
         IntentHypothesis.ROLE_ENTITLED: CellOutcome.SHOWN.value,
         IntentHypothesis.PUBLIC: CellOutcome.SHOWN.value,
     },
+    # A higher role that can read the object: every allowed explanation of the tester's access extends to it.
+    ActorSlot.HIGHER_ROLE: {
+        IntentHypothesis.TENANT_SHARED: CellOutcome.SHOWN.value,
+        IntentHypothesis.ROLE_ENTITLED: CellOutcome.SHOWN.value,
+        IntentHypothesis.PUBLIC: CellOutcome.SHOWN.value,
+    },
 }
 
 # Predictions for ACCESS_FIELD_RESTRICT / ACCESS_FIELD_OPEN state transitions.

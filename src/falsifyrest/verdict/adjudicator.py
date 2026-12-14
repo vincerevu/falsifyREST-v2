@@ -50,6 +50,13 @@ def _grid_summary(ev: GridEvidence) -> dict[str, Any]:
         summary["evidence"] = list(ev.evidence_tags)
     if ev.query:
         summary["query"] = dict(ev.query)
+    if ev.supported_hypotheses:
+        summary["supported_hypotheses"] = {h.value: why for h, why in sorted(ev.supported_hypotheses.items())}
+    # Every measured cell, so a verdict rule can be replayed offline on the recorded evidence.
+    summary["cells"] = [
+        f"{m.cell.actor_slot.value}:{m.cell.channel}:{m.cell.state.value}:{m.cell.action.value}:{m.actor}:{m.outcome.value}"
+        for m in ev.measurements
+    ]
     if ev.owner_field_mismatch:
         summary["owner_field_mismatch"] = True
     return summary
@@ -109,15 +116,23 @@ def _authenticated_verdict(ev: GridEvidence, strong: list[Any]) -> CaseResult:
     anon_shown = any(
         m.cell.actor_slot == ActorSlot.ANONYMOUS and m.outcome == CellOutcome.SHOWN for m in ev.measurements
     )
-    # An unauthenticated 2xx READ on an endpoint that does not require auth confirms the
-    # resource itself is intentionally public, regardless of personal-feed listing omission.
-    if ev.action == Action.READ and anon_shown and ev.spec_requires_auth is not True:
+    # An unauthenticated 2xx READ on an endpoint the spec declares open confirms the resource itself is
+    # intentionally public. A spec that is silent proves nothing: an anonymous read is also what a missing
+    # authentication check looks like.
+    if ev.action == Action.READ and anon_shown and ev.spec_requires_auth is False:
         return _verdict(ev, Verdict.REFUTED, "DESIGNED_PUBLIC_RESOURCE")
 
-    # Direct refusal-anchored channels (cross-channel leak or revoked access) or all allowed
-    # intent hypotheses refuted WITH a positive server-side anchor -> VIOLATED.
+    # Only a refusal that speaks for the tester's own standing anchors the case (the tester, a same-standing
+    # peer, an in-scope higher role); a refusal of an outsider is the tenant boundary, not a restriction on the tester.
+    relevant = [a for a in strong if ev.relevant_actors is None or a.actor in ev.relevant_actors]
     direct = (ScopeEvidenceSource.CROSS_CHANNEL_DENIAL, ScopeEvidenceSource.REVOKED_ACCESS_PERSISTS)
-    if strong and (not allowed_alive or any(a.source in direct for a in strong)):
+    if any(a.source in direct for a in relevant):
+        return _violated(ev, "REFUSAL_ANCHORED_SCOPE_VIOLATION")
+    # An allowed intent is exonerating only when a discriminating cell supports it, not when nothing refuted it.
+    supported = sorted(h.value for h in ev.supported_hypotheses if h in allowed_alive)
+    if supported:
+        return _verdict(ev, Verdict.REFUTED, f"ALLOWED_INTENT_SUPPORTED:{'+'.join(supported)}", with_anchors=True)
+    if relevant:
         return _violated(ev, "REFUSAL_ANCHORED_SCOPE_VIOLATION")
 
     # Opt-in non-refusal tier: explicit owner-pointer mismatch in the resource body (kept strictly
@@ -129,8 +144,8 @@ def _authenticated_verdict(ev: GridEvidence, strong: list[Any]) -> CaseResult:
     if ev.allow_non_refusal_owner_field and owner_field and not ev.same_tenant and not_public:
         return _violated(ev, "OWNER_FIELD_MISMATCH_SCOPE_VIOLATION", tier=EvidenceTier.NON_REFUSAL_OWNER_FIELD)
 
-    # No refusal anchor: an allowed design hypothesis may explain the access cleanly.
-    if not strong:
+    # No refusal that speaks for the tester: an allowed design hypothesis may explain the access cleanly.
+    if not relevant:
         alive = ev.alive_hypotheses
         if ev.action == Action.READ and IntentHypothesis.PUBLIC in alive and ev.spec_requires_auth is False:
             return _verdict(ev, Verdict.REFUTED, "DESIGNED_PUBLIC_RESOURCE")

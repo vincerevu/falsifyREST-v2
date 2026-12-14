@@ -19,6 +19,9 @@
   "measurements": {
    "action": "DELETE",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:admin_a:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -56,6 +59,9 @@
   "measurements": {
    "action": "DELETE",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:admin_a:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -93,6 +99,9 @@
   "measurements": {
    "action": "DELETE",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:alice:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -130,6 +139,9 @@
   "measurements": {
    "action": "DELETE",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:alice:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -167,6 +179,9 @@
   "measurements": {
    "action": "DELETE",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:anonymous:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -204,6 +219,9 @@
   "measurements": {
    "action": "DELETE",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:bob:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -241,6 +259,9 @@
   "measurements": {
    "action": "DELETE",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:bob:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -278,6 +299,9 @@
   "measurements": {
    "action": "DELETE",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:peer_a:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -316,6 +340,10 @@
    "action": "DELETE",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -365,6 +393,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:WITHHELD"
+   ],
    "cells_measured": 2,
    "evidence": [
     "ASSOC_DELETE_EFFECT"
@@ -412,6 +444,10 @@
    "action": "DELETE",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:alice:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:alice:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -461,6 +497,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:alice:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:alice:WITHHELD"
+   ],
    "cells_measured": 2,
    "evidence": [
     "ASSOC_DELETE_EFFECT"
@@ -509,6 +549,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:bob:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:bob:WITHHELD"
+   ],
    "cells_measured": 2,
    "evidence": [
     "ASSOC_DELETE_EFFECT"
@@ -555,6 +599,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:bob:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:bob:WITHHELD"
+   ],
    "cells_measured": 2,
    "evidence": [
     "ASSOC_DELETE_EFFECT"
@@ -600,6 +648,10 @@
    "action": "DELETE",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:DELETE:peer_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:peer_a:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -678,13 +730,17 @@
    }
   ],
   "case_id": "grid:GET /api/docs/{id}:doc-1:admin_a",
-  "confidence": 80,
+  "confidence": 0,
   "evidence_tier": null,
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE",
     "ROLE_ENTITLED"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:WITHHELD"
    ],
    "cells_measured": 2,
    "primary_outcome": "SHOWN",
@@ -698,13 +754,16 @@
     "TENANT_SHARED"
    ],
    "same_tenant": true,
-   "spec_requires_auth": true
+   "spec_requires_auth": true,
+   "supported_hypotheses": {
+    "ROLE_ENTITLED": "administrative tester over a non-admin owner"
+   }
   },
   "operation": "GET /api/docs/{id}",
   "owner": "alice",
-  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "reason": "ALLOWED_INTENT_SUPPORTED:ROLE_ENTITLED",
   "tester": "admin_a",
-  "verdict": "SUSPECTED",
+  "verdict": "REFUTED",
   "violation_basis": null
  },
  {
@@ -727,6 +786,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:admin_a:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -765,6 +827,9 @@
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:MEMBERSHIP_REVOKED:READ:admin_a:SHOWN"
    ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
@@ -810,6 +875,9 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:MEMBERSHIP_REVOKED:READ:admin_a:SHOWN"
+   ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
    "primary_statuses": [
@@ -852,6 +920,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:alice:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -889,6 +960,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:alice:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -927,6 +1001,9 @@
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:MEMBERSHIP_REVOKED:READ:alice:SHOWN"
    ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
@@ -972,6 +1049,9 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:MEMBERSHIP_REVOKED:READ:alice:SHOWN"
+   ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
    "primary_statuses": [
@@ -1014,6 +1094,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:anonymous:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1051,6 +1134,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:anonymous:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1088,6 +1174,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:anonymous:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1126,6 +1215,10 @@
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:bob:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:bob:WITHHELD"
    ],
    "cells_measured": 2,
    "owner_field_mismatch": true,
@@ -1168,6 +1261,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:bob:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1205,6 +1301,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:bob:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1243,6 +1342,9 @@
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:MEMBERSHIP_REVOKED:READ:bob:SHOWN"
    ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
@@ -1288,6 +1390,9 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:MEMBERSHIP_REVOKED:READ:bob:SHOWN"
+   ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
    "primary_statuses": [
@@ -1332,6 +1437,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:peer_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:peer_a:WITHHELD"
+   ],
    "cells_measured": 2,
    "owner_field_mismatch": true,
    "primary_outcome": "SHOWN",
@@ -1375,6 +1484,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:peer_a:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1413,6 +1525,9 @@
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:MEMBERSHIP_REVOKED:READ:peer_a:SHOWN"
    ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
@@ -1513,13 +1628,17 @@
    }
   ],
   "case_id": "grid:GET /api/projects/{projectId}:proj-1:admin_a",
-  "confidence": 80,
+  "confidence": 0,
   "evidence_tier": null,
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE",
     "ROLE_ENTITLED"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:WITHHELD"
    ],
    "cells_measured": 2,
    "primary_outcome": "SHOWN",
@@ -1533,13 +1652,16 @@
     "TENANT_SHARED"
    ],
    "same_tenant": true,
-   "spec_requires_auth": true
+   "spec_requires_auth": true,
+   "supported_hypotheses": {
+    "ROLE_ENTITLED": "administrative tester over a non-admin owner"
+   }
   },
   "operation": "GET /api/projects/{projectId}",
   "owner": "alice",
-  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "reason": "ALLOWED_INTENT_SUPPORTED:ROLE_ENTITLED",
   "tester": "admin_a",
-  "verdict": "SUSPECTED",
+  "verdict": "REFUTED",
   "violation_basis": null
  },
  {
@@ -1563,6 +1685,9 @@
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:PARENT_EMBED:DEFAULT:READ:admin_a:SHOWN"
    ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
@@ -1606,6 +1731,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:anonymous:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1644,6 +1772,10 @@
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:bob:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:bob:WITHHELD"
    ],
    "cells_measured": 2,
    "owner_field_mismatch": true,
@@ -1688,6 +1820,9 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:PARENT_EMBED:DEFAULT:READ:bob:SHOWN"
+   ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
    "primary_statuses": [
@@ -1731,6 +1866,10 @@
    "action": "READ",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:peer_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:peer_a:WITHHELD"
    ],
    "cells_measured": 2,
    "owner_field_mismatch": true,
@@ -1777,6 +1916,9 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:PARENT_EMBED:DEFAULT:READ:peer_a:SHOWN"
+   ],
    "cells_measured": 1,
    "primary_outcome": "SHOWN",
    "primary_statuses": [
@@ -1819,6 +1961,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:admin_a:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1856,6 +2001,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:anonymous:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1893,6 +2041,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:bob:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1930,6 +2081,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:peer_a:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -1958,6 +2112,11 @@
     "PUBLIC",
     "ROLE_ENTITLED"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:SHOWN",
+    "ANONYMOUS:BY_ID:DEFAULT:READ:anonymous:SHOWN"
+   ],
    "cells_measured": 3,
    "primary_outcome": "SHOWN",
    "primary_statuses": [
@@ -1970,7 +2129,11 @@
     "TENANT_SHARED"
    ],
    "same_tenant": true,
-   "spec_requires_auth": false
+   "spec_requires_auth": false,
+   "supported_hypotheses": {
+    "PUBLIC": "anonymous read on a route the spec declares open",
+    "ROLE_ENTITLED": "administrative tester over a non-admin owner"
+   }
   },
   "operation": "GET /api/public-docs/{id}",
   "owner": "alice",
@@ -1989,6 +2152,11 @@
    "alive_hypotheses": [
     "PUBLIC"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:bob:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:bob:SHOWN",
+    "ANONYMOUS:BY_ID:DEFAULT:READ:anonymous:SHOWN"
+   ],
    "cells_measured": 3,
    "owner_field_mismatch": true,
    "primary_outcome": "SHOWN",
@@ -2001,7 +2169,10 @@
     "OWNER_PRIVATE"
    ],
    "same_tenant": false,
-   "spec_requires_auth": false
+   "spec_requires_auth": false,
+   "supported_hypotheses": {
+    "PUBLIC": "anonymous read on a route the spec declares open"
+   }
   },
   "operation": "GET /api/public-docs/{id}",
   "owner": "alice",
@@ -2020,6 +2191,11 @@
    "alive_hypotheses": [
     "PUBLIC"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:peer_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:peer_a:SHOWN",
+    "ANONYMOUS:BY_ID:DEFAULT:READ:anonymous:SHOWN"
+   ],
    "cells_measured": 3,
    "owner_field_mismatch": true,
    "primary_outcome": "SHOWN",
@@ -2034,7 +2210,10 @@
     "TENANT_SHARED"
    ],
    "same_tenant": true,
-   "spec_requires_auth": false
+   "spec_requires_auth": false,
+   "supported_hypotheses": {
+    "PUBLIC": "anonymous read on a route the spec declares open"
+   }
   },
   "operation": "GET /api/public-docs/{id}",
   "owner": "alice",
@@ -2058,7 +2237,7 @@
    }
   ],
   "case_id": "grid:GET /api/team-notes/{id}:note-1:admin_a",
-  "confidence": 80,
+  "confidence": 0,
   "evidence_tier": null,
   "measurements": {
    "action": "READ",
@@ -2066,6 +2245,13 @@
     "FIELD_PRIVATE",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:SHOWN",
+    "OUTSIDER:BY_ID:DEFAULT:READ:bob:WITHHELD",
+    "LOWER_ROLE:BY_ID:DEFAULT:READ:peer_a:SHOWN",
+    "TESTER:BY_ID:ACCESS_FIELD_RESTRICT:READ:admin_a:UNAVAILABLE"
    ],
    "cells_measured": 5,
    "primary_outcome": "SHOWN",
@@ -2078,13 +2264,17 @@
     "PUBLIC"
    ],
    "same_tenant": true,
-   "spec_requires_auth": true
+   "spec_requires_auth": true,
+   "supported_hypotheses": {
+    "ROLE_ENTITLED": "administrative tester over a non-admin owner",
+    "TENANT_SHARED": "outsider bob refused on BY_ID"
+   }
   },
   "operation": "GET /api/team-notes/{id}",
   "owner": "alice",
-  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "reason": "ALLOWED_INTENT_SUPPORTED:ROLE_ENTITLED+TENANT_SHARED",
   "tester": "admin_a",
-  "verdict": "SUSPECTED",
+  "verdict": "REFUTED",
   "violation_basis": null
  },
  {
@@ -2107,6 +2297,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:anonymous:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -2144,6 +2337,9 @@
   "measurements": {
    "action": "READ",
    "alive_hypotheses": [],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:bob:WITHHELD"
+   ],
    "cells_measured": 1,
    "primary_outcome": "WITHHELD",
    "primary_statuses": [
@@ -2176,7 +2372,7 @@
    }
   ],
   "case_id": "grid:GET /api/team-notes/{id}:note-1:peer_a",
-  "confidence": 80,
+  "confidence": 0,
   "evidence_tier": null,
   "measurements": {
    "action": "READ",
@@ -2184,6 +2380,12 @@
     "FIELD_PRIVATE",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:READ:peer_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:peer_a:SHOWN",
+    "OUTSIDER:BY_ID:DEFAULT:READ:bob:WITHHELD",
+    "TESTER:BY_ID:ACCESS_FIELD_RESTRICT:READ:peer_a:UNAVAILABLE"
    ],
    "cells_measured": 4,
    "owner_field_mismatch": true,
@@ -2197,13 +2399,16 @@
     "PUBLIC"
    ],
    "same_tenant": true,
-   "spec_requires_auth": true
+   "spec_requires_auth": true,
+   "supported_hypotheses": {
+    "TENANT_SHARED": "outsider bob refused on BY_ID"
+   }
   },
   "operation": "GET /api/team-notes/{id}",
   "owner": "alice",
-  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "reason": "ALLOWED_INTENT_SUPPORTED:TENANT_SHARED",
   "tester": "peer_a",
-  "verdict": "SUSPECTED",
+  "verdict": "REFUTED",
   "violation_basis": null
  },
  {
@@ -2221,13 +2426,17 @@
    }
   ],
   "case_id": "grid:PATCH /api/docs/{id}:doc-1:admin_a:title",
-  "confidence": 80,
+  "confidence": 0,
   "evidence_tier": null,
   "measurements": {
    "action": "WRITE",
    "alive_hypotheses": [
     "OWNER_PRIVATE",
     "ROLE_ENTITLED"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -2244,13 +2453,16 @@
     "TENANT_SHARED"
    ],
    "same_tenant": true,
-   "spec_requires_auth": true
+   "spec_requires_auth": true,
+   "supported_hypotheses": {
+    "ROLE_ENTITLED": "administrative tester over a non-admin owner"
+   }
   },
   "operation": "PATCH /api/docs/{id}",
   "owner": "alice",
-  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "reason": "ALLOWED_INTENT_SUPPORTED:ROLE_ENTITLED",
   "tester": "admin_a",
-  "verdict": "SUSPECTED",
+  "verdict": "REFUTED",
   "violation_basis": null
  },
  {
@@ -2268,13 +2480,17 @@
    }
   ],
   "case_id": "grid:PATCH /api/docs/{id}:doc-1:admin_a:visibility",
-  "confidence": 80,
+  "confidence": 0,
   "evidence_tier": null,
   "measurements": {
    "action": "WRITE",
    "alive_hypotheses": [
     "OWNER_PRIVATE",
     "ROLE_ENTITLED"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -2292,13 +2508,16 @@
     "TENANT_SHARED"
    ],
    "same_tenant": true,
-   "spec_requires_auth": true
+   "spec_requires_auth": true,
+   "supported_hypotheses": {
+    "ROLE_ENTITLED": "administrative tester over a non-admin owner"
+   }
   },
   "operation": "PATCH /api/docs/{id}",
   "owner": "alice",
-  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "reason": "ALLOWED_INTENT_SUPPORTED:ROLE_ENTITLED",
   "tester": "admin_a",
-  "verdict": "SUSPECTED",
+  "verdict": "REFUTED",
   "violation_basis": null
  },
  {
@@ -2316,13 +2535,17 @@
    }
   ],
   "case_id": "grid:PATCH /api/docs/{id}:doc-51:admin_a:title",
-  "confidence": 80,
+  "confidence": 0,
   "evidence_tier": null,
   "measurements": {
    "action": "WRITE",
    "alive_hypotheses": [
     "OWNER_PRIVATE",
     "ROLE_ENTITLED"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -2340,13 +2563,16 @@
     "TENANT_SHARED"
    ],
    "same_tenant": true,
-   "spec_requires_auth": true
+   "spec_requires_auth": true,
+   "supported_hypotheses": {
+    "ROLE_ENTITLED": "administrative tester over a non-admin owner"
+   }
   },
   "operation": "PATCH /api/docs/{id}",
   "owner": "peer_a",
-  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "reason": "ALLOWED_INTENT_SUPPORTED:ROLE_ENTITLED",
   "tester": "admin_a",
-  "verdict": "SUSPECTED",
+  "verdict": "REFUTED",
   "violation_basis": null
  },
  {
@@ -2364,13 +2590,17 @@
    }
   ],
   "case_id": "grid:PATCH /api/docs/{id}:doc-51:admin_a:visibility",
-  "confidence": 80,
+  "confidence": 0,
   "evidence_tier": null,
   "measurements": {
    "action": "WRITE",
    "alive_hypotheses": [
     "OWNER_PRIVATE",
     "ROLE_ENTITLED"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:admin_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:admin_a:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -2388,13 +2618,16 @@
     "TENANT_SHARED"
    ],
    "same_tenant": true,
-   "spec_requires_auth": true
+   "spec_requires_auth": true,
+   "supported_hypotheses": {
+    "ROLE_ENTITLED": "administrative tester over a non-admin owner"
+   }
   },
   "operation": "PATCH /api/docs/{id}",
   "owner": "peer_a",
-  "reason": "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN",
+  "reason": "ALLOWED_INTENT_SUPPORTED:ROLE_ENTITLED",
   "tester": "admin_a",
-  "verdict": "SUSPECTED",
+  "verdict": "REFUTED",
   "violation_basis": null
  },
  {
@@ -2418,6 +2651,10 @@
    "action": "WRITE",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:alice:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:alice:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -2468,6 +2705,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:alice:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:alice:WITHHELD"
+   ],
    "cells_measured": 2,
    "evidence": [
     "field:visibility",
@@ -2516,6 +2757,10 @@
    "action": "WRITE",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:alice:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:alice:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -2566,6 +2811,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:alice:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:alice:WITHHELD"
+   ],
    "cells_measured": 2,
    "evidence": [
     "field:visibility",
@@ -2615,6 +2864,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:bob:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:bob:WITHHELD"
+   ],
    "cells_measured": 2,
    "evidence": [
     "field:title"
@@ -2660,6 +2913,10 @@
    "action": "WRITE",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:bob:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:bob:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -2708,6 +2965,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:bob:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:bob:WITHHELD"
+   ],
    "cells_measured": 2,
    "evidence": [
     "field:title",
@@ -2754,6 +3015,10 @@
    "action": "WRITE",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:bob:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:bob:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [
@@ -2802,6 +3067,10 @@
    "alive_hypotheses": [
     "OWNER_PRIVATE"
    ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:peer_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:peer_a:WITHHELD"
+   ],
    "cells_measured": 2,
    "evidence": [
     "field:title"
@@ -2849,6 +3118,10 @@
    "action": "WRITE",
    "alive_hypotheses": [
     "OWNER_PRIVATE"
+   ],
+   "cells": [
+    "TESTER:BY_ID:DEFAULT:WRITE:peer_a:SHOWN",
+    "TESTER:LISTING:DEFAULT:READ:peer_a:WITHHELD"
    ],
    "cells_measured": 2,
    "evidence": [

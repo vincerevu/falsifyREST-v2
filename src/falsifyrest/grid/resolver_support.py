@@ -91,6 +91,10 @@ class GridEvidence:
     allow_non_refusal_owner_field: bool = False
     alive_hypotheses: set[IntentHypothesis] = field(default_factory=set)
     refuted_hypotheses: set[IntentHypothesis] = field(default_factory=set)
+    # Allowed hypotheses a discriminating cell positively supports (not merely left unrefuted).
+    supported_hypotheses: dict[IntentHypothesis, str] = field(default_factory=dict)
+    # Actors whose refusal speaks for the tester's own standing; None = every anchor counts (cross-tenant tester).
+    relevant_actors: frozenset[str] | None = None
     measurements: list[CellMeasurement] = field(default_factory=list)
     anchors: list[Anchor] = field(default_factory=list)
     evidence_tags: list[str] = field(default_factory=list)

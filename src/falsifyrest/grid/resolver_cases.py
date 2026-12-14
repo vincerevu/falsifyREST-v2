@@ -14,12 +14,19 @@ from falsifyrest.grid.axes import (
     StateChange,
 )
 from falsifyrest.grid.hypotheses import ALLOWED_HYPOTHESES, IntentHypothesis, initial_hypotheses
+from falsifyrest.grid.primitives_support import resolve_actor_slots
 from falsifyrest.grid.resolver_scope import ScopeResolver
 from falsifyrest.grid.resolver_support import (
     GridEvidence,
     is_admin_actor,
 )
-from falsifyrest.substrate.models import Anchor, Resource, ScopeEvidenceSource
+from falsifyrest.grid.support import (
+    apply_higher_role_refusal,
+    higher_role_candidates,
+    probe_higher_role,
+    supported_hypotheses,
+)
+from falsifyrest.substrate.models import Actor, Anchor, Resource, ScopeEvidenceSource
 
 
 class CaseResolver(ScopeResolver):
@@ -208,9 +215,20 @@ class CaseResolver(ScopeResolver):
             a.source == ScopeEvidenceSource.SERVER_REFUSAL and a.actor == tester_name
             for a in evidence.anchors
         )
-        if not diff_tenant and tester_is_admin and not owner_is_admin and not tester_directly_refused:
+        admin_entitled = not diff_tenant and tester_is_admin and not owner_is_admin and not tester_directly_refused
+        if admin_entitled:
             evidence.alive_hypotheses.add(IntentHypothesis.ROLE_ENTITLED)
             evidence.refuted_hypotheses.discard(IntentHypothesis.ROLE_ENTITLED)
+        self._settle_intent(
+            evidence,
+            owner_actor=owner_actor,
+            tester_actor=tester_actor,
+            diff_tenant=diff_tenant,
+            admin_entitled=admin_entitled,
+            write_changes=write_changes,
+            write_method=write_method,
+        )
+        if admin_entitled:
             return [evidence]
 
         self._attach_owner_field_evidence(
@@ -232,6 +250,42 @@ class CaseResolver(ScopeResolver):
             if of_leak is not None:
                 results.append(of_leak)
         return results
+
+    def _settle_intent(
+        self,
+        evidence: GridEvidence,
+        *,
+        owner_actor: Actor,
+        tester_actor: Actor,
+        diff_tenant: bool,
+        admin_entitled: bool,
+        write_changes: dict[str, Any] | None,
+        write_method: str | None,
+    ) -> None:
+        """Say whose refusals speak for the tester, probe an in-scope higher role, then record supported intents."""
+        if diff_tenant:
+            evidence.relevant_actors = None
+        else:
+            slots = resolve_actor_slots(owner=owner_actor, tester=tester_actor, actors=self.actors)
+            peer = slots.get(ActorSlot.PEER)
+            evidence.relevant_actors = frozenset({tester_actor.name} | ({peer} if peer else set()))
+        anchored = any(
+            evidence.relevant_actors is None or a.actor in evidence.relevant_actors for a in evidence.anchors
+        )
+        if evidence.action in (Action.WRITE, Action.DELETE) and not admin_entitled and not anchored:
+            candidates = higher_role_candidates(owner_actor, tester_actor, self.actors)
+            measured, refusal = probe_higher_role(
+                self.executor,
+                resource=evidence.resource,
+                candidates=candidates,
+                action=evidence.action,
+                write_changes=write_changes,
+                write_method=write_method,
+            )
+            evidence.measurements.extend(m for m in measured if m is not refusal)
+            if refusal is not None:
+                apply_higher_role_refusal(evidence, refusal)
+        evidence.supported_hypotheses = supported_hypotheses(evidence, admin_entitled=admin_entitled)
 
     def _own_listing_as_primary(self, resource: Resource, tester_name: str) -> tuple[Cell, Any, str] | None:
         """When the item route gives the owner nothing (404/500 on a record that exists), read the record
