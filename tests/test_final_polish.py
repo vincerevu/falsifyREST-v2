@@ -299,17 +299,20 @@ def test_owner_filter_cross_channel_read_leak_detected_even_when_by_id_also_leak
         "202": {"id": 202, "creatorId": "2", "content": "Bob own memo"},
     }
 
-    def _run_with_leak(leak_owner_filter: bool) -> Any:
+    def _run_with_leak(leak_owner_filter: bool, *, guest_filter: bool = False) -> Any:
         def handler(req: httpx.Request) -> httpx.Response:
             auth = req.headers.get("authorization", "")
             user = users.get(auth.split(" ", 1)[1]) if auth.startswith("Bearer ") else None
             path = req.url.path
+            cid = req.url.params.get("creatorId")
+            if user is None and guest_filter and path == "/api/memo" and cid is not None:
+                # Guest mode by design: anyone may list a creator's memos through the filter.
+                return httpx.Response(200, json={"data": [m for m in memos.values() if m["creatorId"] == cid]})
             if user is None:
                 return httpx.Response(401, json={"error": "auth required"})
             if path == "/api/me":
                 return httpx.Response(200, json={"data": user})
             if path == "/api/memo":
-                cid = req.url.params.get("creatorId")
                 if cid is not None and leak_owner_filter:
                     # Vulnerable query-filter BOLA: returns target creator's private memos!
                     return httpx.Response(200, json={"data": [m for m in memos.values() if m["creatorId"] == cid]})
@@ -325,10 +328,11 @@ def test_owner_filter_cross_channel_read_leak_detected_even_when_by_id_also_leak
 
         cfg = RunConfig(
             target=TargetConfig(base_url="http://filter.local", openapi=spec_path, disposable=False),
-            output_dir=tmp_path / f"out-{leak_owner_filter}",
+            output_dir=tmp_path / f"out-{leak_owner_filter}-{guest_filter}",
             actors=(
                 Actor("alice", role="member", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-a")),
                 Actor("bob", role="member", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
+                Actor("anonymous", anonymous=True),
             ),
             budget=BudgetConfig(max_requests=200, timeout_seconds=60.0),
         )
@@ -351,6 +355,12 @@ def test_owner_filter_cross_channel_read_leak_detected_even_when_by_id_also_leak
     safe_ops = {f.operation for f in safe_summary.findings if f.verdict == Verdict.VIOLATED}
     assert "GET /api/memo/{memoId}" in safe_ops
     assert "GET /api/memo" not in safe_ops
+
+    # Guest mode: the filtered query also answers anonymous callers, so it is open by design, not a leak.
+    guest_summary = _run_with_leak(True, guest_filter=True)
+    guest_ops = {f.operation for f in guest_summary.findings if f.verdict == Verdict.VIOLATED}
+    assert "GET /api/memo/{memoId}" in guest_ops
+    assert "GET /api/memo" not in guest_ops
 
 
 def test_owner_field_mismatch_opt_in_tier_and_same_tenant_guard(tmp_path: Path) -> None:

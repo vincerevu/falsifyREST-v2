@@ -389,6 +389,8 @@ class ScopeResolver:
         )
         if owner_filter_m.outcome != CellOutcome.SHOWN:
             return None
+        if self._open_to_anonymous(owner_filter_cell, resource):
+            return None
         declared_map = {d.name: d for d in (declared_channels or [])}
         op_key = self._operation_for_channel(
             channel=Channel.OWNER_FILTER.value,
@@ -419,6 +421,15 @@ class ScopeResolver:
             query=dict(owner_filter_m.query),
             detail="CROSS_CHANNEL_LEAK_VIA_OWNER_FILTER",
         )
+
+    def _open_to_anonymous(self, cell: Cell, resource: Resource) -> bool:
+        """The same query answered for an anonymous caller: the route is open by design, so the object showing
+        through it is not a leak past the owner's listing."""
+        if "anonymous" not in self.actors:
+            return False
+        anonymous = Cell(actor_slot=ActorSlot.ANONYMOUS, channel=cell.channel, state=cell.state, action=cell.action)
+        measured = self.executor.execute(anonymous, resource=resource, actor_name="anonymous")
+        return measured.outcome == CellOutcome.SHOWN
 
     def _discover_cross_channel_leaks(
         self,
