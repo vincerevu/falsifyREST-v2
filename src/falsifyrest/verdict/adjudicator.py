@@ -50,6 +50,8 @@ def _grid_summary(ev: GridEvidence) -> dict[str, Any]:
         summary["evidence"] = list(ev.evidence_tags)
     if ev.query:
         summary["query"] = dict(ev.query)
+    if ev.relevant_actors is not None:
+        summary["relevant_actors"] = sorted(ev.relevant_actors)
     if ev.supported_hypotheses:
         summary["supported_hypotheses"] = {h.value: why for h, why in sorted(ev.supported_hypotheses.items())}
     # Every measured cell, so a verdict rule can be replayed offline on the recorded evidence.
@@ -124,8 +126,15 @@ def _authenticated_verdict(ev: GridEvidence, strong: list[Any]) -> CaseResult:
 
     # Only a refusal that speaks for the tester's own standing anchors the case (the tester, a same-standing
     # peer, an in-scope higher role); a refusal of an outsider is the tenant boundary, not a restriction on the tester.
-    relevant = [a for a in strong if ev.relevant_actors is None or a.actor in ev.relevant_actors]
     direct = (ScopeEvidenceSource.CROSS_CHANNEL_DENIAL, ScopeEvidenceSource.REVOKED_ACCESS_PERSISTS)
+    if ev.relevant_actors is None:
+        # No standing was established (cross-tenant tester, sub-action and association cases): an anchor only
+        # counts once every allowed explanation is refuted, or when it is direct.
+        if strong and (not allowed_alive or any(a.source in direct for a in strong)):
+            return _violated(ev, "REFUSAL_ANCHORED_SCOPE_VIOLATION")
+        relevant: list[Any] = []
+    else:
+        relevant = [a for a in strong if a.actor in ev.relevant_actors]
     if any(a.source in direct for a in relevant):
         return _violated(ev, "REFUSAL_ANCHORED_SCOPE_VIOLATION")
     # An allowed intent is exonerating only when a discriminating cell supports it, not when nothing refuted it.
@@ -145,7 +154,7 @@ def _authenticated_verdict(ev: GridEvidence, strong: list[Any]) -> CaseResult:
         return _violated(ev, "OWNER_FIELD_MISMATCH_SCOPE_VIOLATION", tier=EvidenceTier.NON_REFUSAL_OWNER_FIELD)
 
     # No refusal that speaks for the tester: an allowed design hypothesis may explain the access cleanly.
-    if not relevant:
+    if not relevant and (ev.relevant_actors is not None or not strong):
         alive = ev.alive_hypotheses
         if ev.action == Action.READ and IntentHypothesis.PUBLIC in alive and ev.spec_requires_auth is False:
             return _verdict(ev, Verdict.REFUTED, "DESIGNED_PUBLIC_RESOURCE")

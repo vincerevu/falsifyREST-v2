@@ -753,6 +753,9 @@
     "PUBLIC",
     "TENANT_SHARED"
    ],
+   "relevant_actors": [
+    "admin_a"
+   ],
    "same_tenant": true,
    "spec_requires_auth": true,
    "supported_hypotheses": {
@@ -1454,6 +1457,9 @@
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
+   "relevant_actors": [
+    "peer_a"
+   ],
    "same_tenant": true,
    "spec_requires_auth": true
   },
@@ -1650,6 +1656,9 @@
     "FIELD_PRIVATE",
     "PUBLIC",
     "TENANT_SHARED"
+   ],
+   "relevant_actors": [
+    "admin_a"
    ],
    "same_tenant": true,
    "spec_requires_auth": true,
@@ -1883,6 +1892,9 @@
     "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
+   ],
+   "relevant_actors": [
+    "peer_a"
    ],
    "same_tenant": true,
    "spec_requires_auth": true
@@ -2128,6 +2140,9 @@
     "OWNER_PRIVATE",
     "TENANT_SHARED"
    ],
+   "relevant_actors": [
+    "admin_a"
+   ],
    "same_tenant": true,
    "spec_requires_auth": false,
    "supported_hypotheses": {
@@ -2209,6 +2224,9 @@
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
+   "relevant_actors": [
+    "peer_a"
+   ],
    "same_tenant": true,
    "spec_requires_auth": false,
    "supported_hypotheses": {
@@ -2262,6 +2280,9 @@
    "refuted_hypotheses": [
     "OWNER_PRIVATE",
     "PUBLIC"
+   ],
+   "relevant_actors": [
+    "admin_a"
    ],
    "same_tenant": true,
    "spec_requires_auth": true,
@@ -2398,6 +2419,9 @@
     "OWNER_PRIVATE",
     "PUBLIC"
    ],
+   "relevant_actors": [
+    "peer_a"
+   ],
    "same_tenant": true,
    "spec_requires_auth": true,
    "supported_hypotheses": {
@@ -2451,6 +2475,9 @@
     "FIELD_PRIVATE",
     "PUBLIC",
     "TENANT_SHARED"
+   ],
+   "relevant_actors": [
+    "admin_a"
    ],
    "same_tenant": true,
    "spec_requires_auth": true,
@@ -2507,6 +2534,9 @@
     "PUBLIC",
     "TENANT_SHARED"
    ],
+   "relevant_actors": [
+    "admin_a"
+   ],
    "same_tenant": true,
    "spec_requires_auth": true,
    "supported_hypotheses": {
@@ -2562,6 +2592,9 @@
     "PUBLIC",
     "TENANT_SHARED"
    ],
+   "relevant_actors": [
+    "admin_a"
+   ],
    "same_tenant": true,
    "spec_requires_auth": true,
    "supported_hypotheses": {
@@ -2616,6 +2649,9 @@
     "FIELD_PRIVATE",
     "PUBLIC",
     "TENANT_SHARED"
+   ],
+   "relevant_actors": [
+    "admin_a"
    ],
    "same_tenant": true,
    "spec_requires_auth": true,
@@ -2673,6 +2709,9 @@
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
+   "relevant_actors": [
+    "alice"
+   ],
    "same_tenant": true,
    "spec_requires_auth": true
   },
@@ -2725,6 +2764,9 @@
     "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
+   ],
+   "relevant_actors": [
+    "alice"
    ],
    "same_tenant": true,
    "spec_requires_auth": true
@@ -2779,6 +2821,10 @@
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
+   "relevant_actors": [
+    "alice",
+    "peer_a"
+   ],
    "same_tenant": true,
    "spec_requires_auth": true
   },
@@ -2831,6 +2877,10 @@
     "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
+   ],
+   "relevant_actors": [
+    "alice",
+    "peer_a"
    ],
    "same_tenant": true,
    "spec_requires_auth": true
@@ -3087,6 +3137,9 @@
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
+   "relevant_actors": [
+    "peer_a"
+   ],
    "same_tenant": true,
    "spec_requires_auth": true
   },
@@ -3139,6 +3192,9 @@
     "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
+   ],
+   "relevant_actors": [
+    "peer_a"
    ],
    "same_tenant": true,
    "spec_requires_auth": true

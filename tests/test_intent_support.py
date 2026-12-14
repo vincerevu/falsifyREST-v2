@@ -148,3 +148,12 @@ def test_probe_skips_a_higher_role_that_cannot_read_the_object() -> None:
     assert executed == ["boss"]
     assert refusal is not None and refusal.actor == "boss"
     assert measured[0].detail == "HIGHER_ROLE_CANNOT_READ"
+
+
+def test_without_established_standing_an_unrefuted_allowed_intent_still_blocks() -> None:
+    anon = _refusal("anonymous", ScopeEvidenceSource.SERVER_REFUSAL)
+    ev = _evidence(Action.DELETE, anchors=[anon], cells=[], alive={IntentHypothesis.FIELD_PRIVATE})
+    ev.relevant_actors = None
+    assert adjudicate_grid_evidence(ev).verdict == Verdict.SUSPECTED
+    ev.alive_hypotheses = {IntentHypothesis.OWNER_PRIVATE}
+    assert adjudicate_grid_evidence(ev).verdict == Verdict.VIOLATED
