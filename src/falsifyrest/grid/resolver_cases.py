@@ -14,19 +14,24 @@ from falsifyrest.grid.axes import (
     StateChange,
 )
 from falsifyrest.grid.hypotheses import ALLOWED_HYPOTHESES, IntentHypothesis, initial_hypotheses
-from falsifyrest.grid.primitives_support import resolve_actor_slots
+from falsifyrest.grid.primitives_support import CellMeasurement, resolve_actor_slots
 from falsifyrest.grid.resolver_scope import ScopeResolver
 from falsifyrest.grid.resolver_support import (
     GridEvidence,
     is_admin_actor,
 )
-from falsifyrest.grid.support import (
-    apply_higher_role_refusal,
-    higher_role_candidates,
-    probe_higher_role,
-    supported_hypotheses,
-)
+from falsifyrest.grid.support import supported_hypotheses
 from falsifyrest.substrate.models import Actor, Anchor, Resource, ScopeEvidenceSource
+
+_METHOD_OF = {Action.READ: "GET", Action.WRITE: "PATCH", Action.DELETE: "DELETE"}
+
+
+def _same_tenant(owner: Actor, tester: Actor) -> bool:
+    return owner.tenant is not None and tester.tenant is not None and owner.tenant == tester.tenant
+
+
+def _different_tenant(owner: Actor, tester: Actor) -> bool:
+    return owner.tenant is not None and tester.tenant is not None and owner.tenant != tester.tenant
 
 
 class CaseResolver(ScopeResolver):
@@ -51,44 +56,12 @@ class CaseResolver(ScopeResolver):
         """
         owner_actor = self.actors[resource.owner]
         tester_actor = self.actors[tester_name]
-        same_tenant = (
-            owner_actor.tenant is not None
-            and tester_actor.tenant is not None
-            and owner_actor.tenant == tester_actor.tenant
+        primary_cell, primary_m, op_key = self._measure_primary(
+            resource, tester_name, action, write_changes=write_changes, write_method=write_method
         )
-        method_label = write_method.upper() if (action == Action.WRITE and write_method) else {
-            "READ": "GET",
-            "WRITE": "PATCH",
-            "DELETE": "DELETE",
-        }[action.value]
-        op_key = f"{method_label} {resource.operation_path}"
         suffix = f":{case_suffix}" if case_suffix else ""
-        case_id = f"grid:{op_key}:{resource.resource_id}:{tester_name}{suffix}"
-
-        # 1. Measure the primary cell: (TESTER, BY_ID, DEFAULT, action)
-        primary_cell = Cell(
-            actor_slot=ActorSlot.TESTER,
-            channel=Channel.BY_ID.value,
-            state=StateChange.DEFAULT,
-            action=action,
-        )
-        primary_m = self.executor.execute(
-            primary_cell,
-            resource=resource,
-            actor_name=tester_name,
-            write_changes=write_changes,
-            write_method=write_method,
-        )
-        if action == Action.READ and primary_m.outcome == CellOutcome.UNAVAILABLE and str(
-            primary_m.detail or ""
-        ).startswith("OWNER_CONTROL_FAILED"):
-            listed = self._own_listing_as_primary(resource, tester_name)
-            if listed is not None:
-                primary_cell, primary_m, op_key = listed
-                case_id = f"grid:{op_key}:{resource.resource_id}:{tester_name}{suffix}"
-
         evidence = GridEvidence(
-            case_id=case_id,
+            case_id=f"grid:{op_key}:{resource.resource_id}:{tester_name}{suffix}",
             operation=op_key,
             resource=resource,
             tester=tester_name,
@@ -96,99 +69,152 @@ class CaseResolver(ScopeResolver):
             primary_outcome=primary_m.outcome,
             primary_statuses=primary_m.statuses,
             spec_requires_auth=spec_requires_auth,
-            same_tenant=same_tenant,
+            same_tenant=_same_tenant(owner_actor, tester_actor),
             tester_anonymous=tester_actor.anonymous,
             measurements=[primary_m],
             evidence_tags=list(primary_m.evidence_tags),
             query=dict(primary_m.query),
             detail=primary_m.detail,
         )
-
-        # Branch A: Primary check failed/unavailable -> cannot adjudicate violation
         if primary_m.outcome == CellOutcome.UNAVAILABLE:
             return [evidence]
-
-        # Branch B: Server DENIED primary BY_ID -> SUPPORTED on BY_ID, AND run P2 cross-channel discovery (READ)!
         if primary_m.outcome == CellOutcome.WITHHELD:
-            if primary_m.anchor is not None:
-                evidence.anchors.append(primary_m.anchor)
-            results = [evidence]
-            is_primary_item_op = (
-                resource.operation_path.rstrip("/").endswith("}") and primary_cell.channel == Channel.BY_ID.value
-            )
-            if action == Action.READ and is_primary_item_op and primary_m.anchor is not None and not tester_actor.anonymous:
-                detail_keys = primary_m.control_keys
-                if not detail_keys and isinstance(resource.body, dict):
-                    detail_keys = frozenset(str(k).lower() for k in resource.body)
-                results.extend(
-                    self._discover_cross_channel_leaks(
-                        resource=resource,
-                        tester_name=tester_name,
-                        refusal_anchor=primary_m.anchor,
-                        same_tenant=same_tenant,
-                        declared_channels=declared_channels,
-                        detail_keys=detail_keys,
-                    )
-                )
-            return results
-
-        # Branch C: Primary check SUCCEEDED (SHOWN) -> run or reuse hypothesis falsification!
+            return self._refused_primary(evidence, primary_cell, primary_m, declared_channels=declared_channels)
         if tester_actor.anonymous:
-            alive = initial_hypotheses(owner_actor, tester_actor, spec_requires_auth=spec_requires_auth)
-            if spec_requires_auth is True:
+            return [self._anonymous_primary(evidence, owner_actor, tester_actor, primary_m)]
+        return self._shown_primary(
+            evidence,
+            owner_actor=owner_actor,
+            tester_actor=tester_actor,
+            primary_cell=primary_cell,
+            primary_statuses=primary_m.statuses,
+            declared_channels=declared_channels,
+            write_changes=write_changes,
+            write_method=write_method,
+        )
+
+    def _measure_primary(
+        self,
+        resource: Resource,
+        tester_name: str,
+        action: Action,
+        *,
+        write_changes: dict[str, Any] | None,
+        write_method: str | None,
+    ) -> tuple[Cell, CellMeasurement, str]:
+        """Measure (TESTER, BY_ID, DEFAULT, action); a READ the owner cannot do by id falls back to its listing."""
+        method = write_method.upper() if (action == Action.WRITE and write_method) else _METHOD_OF[action]
+        cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.BY_ID.value, state=StateChange.DEFAULT, action=action)
+        measurement = self.executor.execute(
+            cell, resource=resource, actor_name=tester_name, write_changes=write_changes, write_method=write_method
+        )
+        owner_control_failed = str(measurement.detail or "").startswith("OWNER_CONTROL_FAILED")
+        if action == Action.READ and measurement.outcome == CellOutcome.UNAVAILABLE and owner_control_failed:
+            listed = self._own_listing_as_primary(resource, tester_name)
+            if listed is not None:
+                return listed
+        return cell, measurement, f"{method} {resource.operation_path}"
+
+    def _refused_primary(
+        self,
+        evidence: GridEvidence,
+        primary_cell: Cell,
+        primary_m: CellMeasurement,
+        *,
+        declared_channels: list[DeclaredChannel] | None,
+    ) -> list[GridEvidence]:
+        """The server refused the tester by id: that case is SUPPORTED; a READ then looks for the same object
+        on other channels (P2 discovery)."""
+        if primary_m.anchor is not None:
+            evidence.anchors.append(primary_m.anchor)
+        resource = evidence.resource
+        is_item_op = resource.operation_path.rstrip("/").endswith("}") and primary_cell.channel == Channel.BY_ID.value
+        if evidence.action != Action.READ or not is_item_op or primary_m.anchor is None or evidence.tester_anonymous:
+            return [evidence]
+        detail_keys = primary_m.control_keys
+        if not detail_keys and isinstance(resource.body, dict):
+            detail_keys = frozenset(str(k).lower() for k in resource.body)
+        leaks = self._discover_cross_channel_leaks(
+            resource=resource,
+            tester_name=evidence.tester,
+            refusal_anchor=primary_m.anchor,
+            same_tenant=evidence.same_tenant,
+            declared_channels=declared_channels,
+            detail_keys=detail_keys,
+        )
+        return [evidence, *leaks]
+
+    def _anonymous_primary(
+        self, evidence: GridEvidence, owner_actor: Actor, tester_actor: Actor, primary_m: CellMeasurement
+    ) -> GridEvidence:
+        """An anonymous success: anchored by the spec's auth requirement, or by a refusal on the collection."""
+        spec_requires_auth = evidence.spec_requires_auth
+        evidence.alive_hypotheses = initial_hypotheses(owner_actor, tester_actor, spec_requires_auth=spec_requires_auth)
+        evidence.refuted_hypotheses = set()
+        resource = evidence.resource
+        if spec_requires_auth is True:
+            evidence.anchors.append(
+                Anchor(
+                    kind="SPEC_AUTHENTICATION",
+                    source=None,
+                    operation=evidence.operation,
+                    actor=evidence.tester,
+                    statuses=primary_m.statuses,
+                    detail="Anonymous access succeeded on OpenAPI auth-required operation",
+                )
+            )
+        elif evidence.action in (Action.WRITE, Action.DELETE) and (resource.collection_path or resource.parent_path):
+            # Spec omits security on a mutation: a refusal of anonymous on the collection listing anchors it.
+            listing = self._anonymous_listing(evidence)
+            if listing.anchor is not None:
+                evidence.anchors.append(listing.anchor)
+        elif evidence.action == Action.READ and resource.parent_path:
+            # Embedded child read with spec security omitted: the parent collection refusing anonymous anchors it.
+            listing = self._anonymous_listing(evidence)
+            if listing.anchor is not None and listing.anchor.source == ScopeEvidenceSource.SERVER_REFUSAL:
                 evidence.anchors.append(
                     Anchor(
-                        kind="SPEC_AUTHENTICATION",
-                        source=None,
-                        operation=op_key,
-                        actor=tester_name,
-                        statuses=primary_m.statuses,
-                        detail="Anonymous access succeeded on OpenAPI auth-required operation",
+                        kind="SERVER_REFUSAL",
+                        source=ScopeEvidenceSource.CROSS_CHANNEL_DENIAL,
+                        operation=listing.anchor.operation,
+                        actor=evidence.tester,
+                        statuses=listing.anchor.statuses,
+                        detail=(
+                            f"Anonymous refused on parent collection {listing.anchor.operation} "
+                            f"but read child via {evidence.operation}"
+                        ),
                     )
                 )
-            elif action in (Action.WRITE, Action.DELETE) and (resource.collection_path or resource.parent_path):
-                # For anonymous mutations on specs that omit security, check if anonymous is denied/excluded on LISTING.
-                anon_list_cell = Cell(
-                    actor_slot=ActorSlot.ANONYMOUS,
-                    channel=Channel.LISTING.value,
-                    state=StateChange.DEFAULT,
-                    action=Action.READ,
-                )
-                m_anon_list = self.executor.execute(anon_list_cell, resource=resource, actor_name=tester_name)
-                evidence.measurements.append(m_anon_list)
-                if m_anon_list.anchor is not None:
-                    evidence.anchors.append(m_anon_list.anchor)
-            elif action == Action.READ and resource.parent_path:
-                # For embedded child READ with omitted spec security, check if server refuses anonymous on parent collection.
-                anon_list_cell = Cell(
-                    actor_slot=ActorSlot.ANONYMOUS,
-                    channel=Channel.LISTING.value,
-                    state=StateChange.DEFAULT,
-                    action=Action.READ,
-                )
-                m_anon_list = self.executor.execute(anon_list_cell, resource=resource, actor_name=tester_name)
-                evidence.measurements.append(m_anon_list)
-                if m_anon_list.anchor is not None and m_anon_list.anchor.source == ScopeEvidenceSource.SERVER_REFUSAL:
-                    evidence.anchors.append(
-                        Anchor(
-                            kind="SERVER_REFUSAL",
-                            source=ScopeEvidenceSource.CROSS_CHANNEL_DENIAL,
-                            operation=m_anon_list.anchor.operation,
-                            actor=tester_name,
-                            statuses=m_anon_list.anchor.statuses,
-                            detail=f"Anonymous refused on parent collection {m_anon_list.anchor.operation} but read child via {op_key}",
-                        )
-                    )
-            evidence.alive_hypotheses = alive
-            evidence.refuted_hypotheses = set()
-            return [evidence]
+        return evidence
 
+    def _anonymous_listing(self, evidence: GridEvidence) -> CellMeasurement:
+        cell = Cell(actor_slot=ActorSlot.ANONYMOUS, channel=Channel.LISTING.value, state=StateChange.DEFAULT,
+                    action=Action.READ)
+        measurement = self.executor.execute(cell, resource=evidence.resource, actor_name=evidence.tester)
+        evidence.measurements.append(measurement)
+        return measurement
+
+    def _shown_primary(
+        self,
+        evidence: GridEvidence,
+        *,
+        owner_actor: Actor,
+        tester_actor: Actor,
+        primary_cell: Cell,
+        primary_statuses: tuple[int, ...],
+        declared_channels: list[DeclaredChannel] | None,
+        write_changes: dict[str, Any] | None,
+        write_method: str | None,
+    ) -> list[GridEvidence]:
+        """An authenticated success: falsify the allowed intents, settle which ones the evidence supports,
+        then add owner-field evidence and, for a READ, the owner-filter discovery."""
+        resource = evidence.resource
         scope = self._resolve_scope(
             resource=resource,
             owner_actor=owner_actor,
             tester_actor=tester_actor,
-            action=action,
-            spec_requires_auth=spec_requires_auth,
+            action=evidence.action,
+            spec_requires_auth=evidence.spec_requires_auth,
             declared_channels=declared_channels,
             primary_cell=primary_cell,
             write_changes=write_changes,
@@ -198,94 +224,54 @@ class CaseResolver(ScopeResolver):
         evidence.alive_hypotheses = set(scope.alive)
         evidence.refuted_hypotheses = set(scope.refuted)
         evidence.anchors = list(scope.anchors)
-
-        # Privilege-direction guard: within the same instance (not cross-tenant), a strictly
-        # higher-privileged ADMIN accessing a non-admin owner's resource is expected administrative
-        # entitlement (ROLE_ENTITLED) unless the server explicitly refused the ADMIN actor itself.
-        diff_tenant = (
-            owner_actor.tenant is not None
-            and tester_actor.tenant is not None
-            and owner_actor.tenant != tester_actor.tenant
-        )
-        tester_ident = self.executor.identity.verify(tester_name)
-        owner_ident = self.executor.identity.verify(resource.owner)
-        tester_is_admin = is_admin_actor(tester_actor, tester_ident.server_role if tester_ident else None)
-        owner_is_admin = is_admin_actor(owner_actor, owner_ident.server_role if owner_ident else None)
-        tester_directly_refused = any(
-            a.source == ScopeEvidenceSource.SERVER_REFUSAL and a.actor == tester_name
-            for a in evidence.anchors
-        )
-        admin_entitled = not diff_tenant and tester_is_admin and not owner_is_admin and not tester_directly_refused
+        admin_entitled = self._admin_entitled(evidence, owner_actor, tester_actor)
         if admin_entitled:
             evidence.alive_hypotheses.add(IntentHypothesis.ROLE_ENTITLED)
             evidence.refuted_hypotheses.discard(IntentHypothesis.ROLE_ENTITLED)
-        self._settle_intent(
-            evidence,
-            owner_actor=owner_actor,
-            tester_actor=tester_actor,
-            diff_tenant=diff_tenant,
-            admin_entitled=admin_entitled,
-            write_changes=write_changes,
-            write_method=write_method,
-        )
+        evidence.relevant_actors = self._relevant_actors(owner_actor, tester_actor)
+        evidence.supported_hypotheses = supported_hypotheses(evidence, admin_entitled=admin_entitled)
         if admin_entitled:
             return [evidence]
-
         self._attach_owner_field_evidence(
             evidence,
             resource=resource,
-            tester_name=tester_name,
-            op_key=op_key,
-            primary_statuses=primary_m.statuses,
+            tester_name=evidence.tester,
+            op_key=evidence.operation,
+            primary_statuses=primary_statuses,
         )
-        results = [evidence]
-        if action == Action.READ:
-            of_leak = self._discover_owner_filter_leak(
-                resource=resource,
-                tester_name=tester_name,
-                same_tenant=same_tenant,
-                scope=scope,
-                declared_channels=declared_channels,
-            )
-            if of_leak is not None:
-                results.append(of_leak)
-        return results
+        if evidence.action != Action.READ:
+            return [evidence]
+        leak = self._discover_owner_filter_leak(
+            resource=resource,
+            tester_name=evidence.tester,
+            same_tenant=evidence.same_tenant,
+            scope=scope,
+            declared_channels=declared_channels,
+        )
+        return [evidence] if leak is None else [evidence, leak]
 
-    def _settle_intent(
-        self,
-        evidence: GridEvidence,
-        *,
-        owner_actor: Actor,
-        tester_actor: Actor,
-        diff_tenant: bool,
-        admin_entitled: bool,
-        write_changes: dict[str, Any] | None,
-        write_method: str | None,
-    ) -> None:
-        """Say whose refusals speak for the tester, probe an in-scope higher role, then record supported intents."""
-        if diff_tenant:
-            evidence.relevant_actors = None
-        else:
-            slots = resolve_actor_slots(owner=owner_actor, tester=tester_actor, actors=self.actors)
-            peer = slots.get(ActorSlot.PEER)
-            evidence.relevant_actors = frozenset({tester_actor.name} | ({peer} if peer else set()))
-        anchored = any(
-            evidence.relevant_actors is None or a.actor in evidence.relevant_actors for a in evidence.anchors
+    def _admin_entitled(self, evidence: GridEvidence, owner_actor: Actor, tester_actor: Actor) -> bool:
+        """Privilege direction: inside one tenant, an admin reaching a non-admin's object is expected
+        administration, unless the server refused that admin itself."""
+        if _different_tenant(owner_actor, tester_actor):
+            return False
+        tester_ident = self.executor.identity.verify(tester_actor.name)
+        owner_ident = self.executor.identity.verify(owner_actor.name)
+        tester_is_admin = is_admin_actor(tester_actor, tester_ident.server_role if tester_ident else None)
+        owner_is_admin = is_admin_actor(owner_actor, owner_ident.server_role if owner_ident else None)
+        refused_itself = any(
+            a.source == ScopeEvidenceSource.SERVER_REFUSAL and a.actor == tester_actor.name for a in evidence.anchors
         )
-        if evidence.action in (Action.WRITE, Action.DELETE) and not admin_entitled and not anchored:
-            candidates = higher_role_candidates(owner_actor, tester_actor, self.actors)
-            measured, refusal = probe_higher_role(
-                self.executor,
-                resource=evidence.resource,
-                candidates=candidates,
-                action=evidence.action,
-                write_changes=write_changes,
-                write_method=write_method,
-            )
-            evidence.measurements.extend(m for m in measured if m is not refusal)
-            if refusal is not None:
-                apply_higher_role_refusal(evidence, refusal)
-        evidence.supported_hypotheses = supported_hypotheses(evidence, admin_entitled=admin_entitled)
+        return tester_is_admin and not owner_is_admin and not refused_itself
+
+    def _relevant_actors(self, owner_actor: Actor, tester_actor: Actor) -> frozenset[str] | None:
+        """Whose refusals speak for the tester's own standing: the tester and a same-rank peer. ``None`` when the
+        tester is in another tenant, where no standing is established and every anchor is kept."""
+        if _different_tenant(owner_actor, tester_actor):
+            return None
+        slots = resolve_actor_slots(owner=owner_actor, tester=tester_actor, actors=self.actors)
+        peer = slots.get(ActorSlot.PEER)
+        return frozenset({tester_actor.name} | ({peer} if peer else set()))
 
     def _own_listing_as_primary(self, resource: Resource, tester_name: str) -> tuple[Cell, Any, str] | None:
         """When the item route gives the owner nothing (404/500 on a record that exists), read the record
@@ -308,6 +294,7 @@ class CaseResolver(ScopeResolver):
         if measurement.outcome == CellOutcome.UNAVAILABLE:
             return None
         return cell, measurement, f"GET {listing_op.path}"
+
     def resolve_lifecycle_case(
         self,
         *,
@@ -316,13 +303,7 @@ class CaseResolver(ScopeResolver):
         pair: LifecycleGrantPair,
     ) -> GridEvidence:
         """C4 Lifecycle cell: verify whether access persists after membership revocation."""
-        owner_actor = self.actors[resource.owner]
-        tester_actor = self.actors[tester_name]
-        same_tenant = (
-            owner_actor.tenant is not None
-            and tester_actor.tenant is not None
-            and owner_actor.tenant == tester_actor.tenant
-        )
+        same_tenant = _same_tenant(self.actors[resource.owner], self.actors[tester_name])
         cell = Cell(
             actor_slot=ActorSlot.TESTER,
             channel=Channel.BY_ID.value,

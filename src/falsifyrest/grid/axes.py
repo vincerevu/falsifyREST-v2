@@ -10,7 +10,6 @@ class ActorSlot(StrEnum):
     TESTER = "TESTER"
     PEER = "PEER"
     LOWER_ROLE = "LOWER_ROLE"
-    HIGHER_ROLE = "HIGHER_ROLE"
     OUTSIDER = "OUTSIDER"
     ANONYMOUS = "ANONYMOUS"
 

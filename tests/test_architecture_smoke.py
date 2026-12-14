@@ -161,7 +161,6 @@ LONG_FUNCTION_ALLOWLIST: frozenset[str] = frozenset(
         "global_oracles/role_lattice.py::_detect_mutation_concept_splits",
         "global_oracles/subject_exposure.py::analyze_subject_exposure",
         "grid/resolver.py::resolve_association_case",
-        "grid/resolver_cases.py::resolve_case",
         "grid/resolver_scope.py::_resolve_scope",
         "grounding/acquisition.py::acquire_live_seeds",
         "grounding/harvest_dictionary.py::harvest_layered_response_dict",
