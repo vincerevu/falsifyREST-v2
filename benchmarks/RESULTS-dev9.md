@@ -221,3 +221,23 @@ With about 61 in-GT reported endpoints counted as right, endpoint precision is a
 GET /v1/templates/{id}, also GT). 18 more exonerated pairs fall on GT endpoints; all but the Lunary templates ones
 are admin pairs in the owner's organisation while the same endpoint is VIOLATED for the GT attacker. N3 on 3 labs
 is about 0.98 on labelled pairs, provisional until the second labeler.
+
+### Families of labelled false positives, and one rule rejected offline
+
+Reported pairs labelled not-a-bug (or unclear) fall into five families:
+
+1. **Object shown on another channel while by-id is refused** (Kimai customers/activities/projects lists, Vikunja
+   project via PARENT_EMBED, NocoDB tables/columns via PARENT_EMBED, Open WebUI groups list): 21 pairs. The
+   labeler reads these as lists or parents the tester may see by design. This is the core C1 inconsistency
+   oracle, so these labels need the second labeler before any change.
+2. **Admin acting on another team's record, anchored by its own personal list** (Kimai timesheets stop/export by
+   admin and super_admin): 4 pairs. The admin guard is skipped when the tenants differ, and Kimai "tenants" are teams.
+3. **Higher-role probe across households** (Mealie cookbooks, recipe delete): 3 pairs, see above.
+4. **Owner-filter leak on a route open to guests** (Memos GET /api/shortcut?creatorId=): 6 pairs. Anonymous was
+   never measured on the filtered query.
+5. **Album sharing in Immich** (subject-scoped exposure, listing exclusion): 7 pairs, mostly unclear because the
+   object id is not in the seed.
+
+Rejected: "a refusal anchors only if the same actor succeeded on that operation for some other object"
+(`benchmarks/refusal_gate_probe.py`). It would drop 4 false-positive endpoints (NocoDB 2, Open WebUI 1, Snipe-IT 1)
+but also 11 GT endpoints (Lunary datasets 7, Mealie favorites/ratings 2, Kimai POST timesheets, Memos shortcut by id).
