@@ -162,3 +162,20 @@ PUBLIC; an exoneration needs one of these, otherwise the case is UNRESOLVED (fix
   check missing": a refusal of the same tester on the same action elsewhere in its tenant exists for 10 of 66 GT-bug
   cases and for 107 of 168 unlabelled ones. Fix 3 needs new measurements (role probes on sibling management routes,
   e.g. `PUT /api/groups/preferences`, which is NO_CASE today).
+
+## Fix 3 on the labs: in-scope higher-role probe (r8, commit c725394; Mealie, NocoDB, Lunary)
+
+| Lab | Strict r6 | Strict r8 | VIOLATED endpoints r6 → r8 | Unlabelled reported |
+|---|---|---|---|---|
+| Mealie | 5/12 | 6/12 | 8 → 12 | 10 → 6 |
+| NocoDB | 0/9 | 0/9 | 3 → 3 | 3 |
+| Lunary | 15/21 | 15/21 | 15 → 15 | 1 |
+
+- All 4 new Mealie endpoints come only from the higher-role cell (`member`, who can read the object, refused the
+  same write that `viewer` performed): PATCH /api/recipes/{slug} (ML-12, in GT), DELETE /api/recipes/{slug},
+  PUT and DELETE /api/households/cookbooks/{item_id} (not labelled). These are the first C2-only rows (N1 candidates).
+- r7 (commit ccc595a) had 9 extra NocoDB endpoints anchored only on an anonymous refusal, and 4 Mealie sub-action
+  endpoints anchored only on another household's refusal, from cases with no established standing. c725394
+  restores the old rule there, and r8 removes all of them. NC-01 and NC-10 in r7 were right rows for a wrong reason.
+- The higher-role cell fired on 0 NocoDB and 0 Lunary cases: NocoDB has no in-scope higher role that can read the
+  object, and Lunary's write cases already had a relevant anchor.
