@@ -179,3 +179,17 @@ PUBLIC; an exoneration needs one of these, otherwise the case is UNRESOLVED (fix
   restores the old rule there, and r8 removes all of them. NC-01 and NC-10 in r7 were right rows for a wrong reason.
 - Higher-role probes: Mealie 27 cases (7 refused), Lunary 21 (0 refused: every higher role that can read the object
   may also write it), NocoDB 0 (no in-scope higher role was a candidate).
+
+### First label check on the C2-only rows (Claude labeler, Mealie, from v2.4.1 source; blind to verdicts)
+
+The independent Mealie labeler marked 3 of the 4 C2-only endpoints as **not a bug**: viewer PUT/DELETE
+/api/households/cookbooks/{id} and viewer DELETE /api/recipes/{slug} (any member of the owner's household may
+manage its cookbooks and unlocked recipes; `recipe_service.py:67-85`, `controller_cookbooks.py:115`). The 4th,
+PATCH /api/recipes/{slug}, counts as ML-12 by endpoint, but ML-12 is owner change / locked recipe / cross-group
+reference, not a same-household viewer edit: the right row for the wrong reason.
+
+Cause: the refused higher role (`member`) is in another household of the same group. Mealie scopes recipe
+*reads* to the group and *writes* to the household, so "the higher role can read the object" does not put it in
+the tester's write scope. The probe's premise (read access establishes standing for the write) fails whenever
+write scope is narrower than read scope. Pending: the second labeler (Gemini) on the same rows; no source change
+while the 6-lab run is in progress.
