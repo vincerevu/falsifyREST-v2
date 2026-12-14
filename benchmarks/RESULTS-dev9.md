@@ -266,3 +266,15 @@ Consensus metrics on r8, 9 labs (`labels/label_metrics.py`):
   that another pair still catches. 21 fall on GT endpoints that no pair catches (Lunary 15, NocoDB 6), which may
   hide a GT bug if the pair is the GT attacker's. 9 are not labelled (new in r8).
   N3 is **0.965** if those 21 pairs are right, and 0.84 if they are all wrong.
+
+## r9: probe dropped, guest-open owner filter (src 4dbafe1; Mealie, Memos)
+
+Mealie 6/12 → 5/12; Memos 11/14, unchanged. Strict on 9 labs is **65/121**.
+- Mealie loses the 4 higher-role pairs: 3 labelled not-a-bug, plus ML-12, which was the right row for the wrong reason.
+- Memos loses the 6 GET /api/shortcut pairs, all labelled not-a-bug.
+- No new pairs in either lab.
+
+Consensus metrics on the latest run per lab (r9 for Mealie and Memos, r8 for the rest):
+- **Reported endpoints, 83:** 61 GT, 10 bug, 7 not-a-bug, 5 disagreement.
+  Precision on decided endpoints is 71/78 = **0.910**, meeting the gate; it is 71/83 = 0.855 if every disagreement counts as FP.
+- **Exonerated pairs:** unchanged.
