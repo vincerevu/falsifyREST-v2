@@ -72,6 +72,13 @@ class CaseResolver(ScopeResolver):
             write_changes=write_changes,
             write_method=write_method,
         )
+        if action == Action.READ and primary_m.outcome == CellOutcome.UNAVAILABLE and str(
+            primary_m.detail or ""
+        ).startswith("OWNER_CONTROL_FAILED"):
+            listed = self._own_listing_as_primary(resource, tester_name)
+            if listed is not None:
+                primary_cell, primary_m, op_key = listed
+                case_id = f"grid:{op_key}:{resource.resource_id}:{tester_name}{suffix}"
 
         evidence = GridEvidence(
             case_id=case_id,
@@ -99,7 +106,9 @@ class CaseResolver(ScopeResolver):
             if primary_m.anchor is not None:
                 evidence.anchors.append(primary_m.anchor)
             results = [evidence]
-            is_primary_item_op = resource.operation_path.rstrip("/").endswith("}")
+            is_primary_item_op = (
+                resource.operation_path.rstrip("/").endswith("}") and primary_cell.channel == Channel.BY_ID.value
+            )
             if action == Action.READ and is_primary_item_op and primary_m.anchor is not None and not tester_actor.anonymous:
                 detail_keys = primary_m.control_keys
                 if not detail_keys and isinstance(resource.body, dict):
@@ -224,6 +233,27 @@ class CaseResolver(ScopeResolver):
                 results.append(of_leak)
         return results
 
+    def _own_listing_as_primary(self, resource: Resource, tester_name: str) -> tuple[Cell, Any, str] | None:
+        """When the item route gives the owner nothing (404/500 on a record that exists), read the record
+        through its own collection listing instead: ``(cell, measurement, "GET <listing template>")``."""
+        path = resource.collection_path
+        listing_op = self.executor.openapi.match_path("GET", path) if path else None
+        if listing_op is None or listing_op.path == resource.operation_path:
+            return None
+        cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.LISTING.value, state=StateChange.DEFAULT,
+                    action=Action.READ)
+        measurement = self.executor.measure_read_at(
+            cell,
+            actor_name=tester_name,
+            target_resource=resource,
+            path=path,
+            query=None,
+            is_listing_channel=True,
+            collection_mode=True,
+        )
+        if measurement.outcome == CellOutcome.UNAVAILABLE:
+            return None
+        return cell, measurement, f"GET {listing_op.path}"
     def resolve_lifecycle_case(
         self,
         *,

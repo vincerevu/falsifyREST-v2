@@ -75,6 +75,30 @@ class ReadCells(CellExecutorBase):
             cell.channel in (Channel.LISTING.value, Channel.OWNER_FILTER.value)
             or cell.channel in declared_channels
         )
+        return self.measure_read_at(
+            cell,
+            actor_name=actor_name,
+            target_resource=target_resource,
+            path=path,
+            query=query,
+            is_listing_channel=is_listing_channel,
+            collection_mode=use_collection_mode,
+        )
+
+    def measure_read_at(
+        self,
+        cell: Cell,
+        *,
+        actor_name: str,
+        target_resource: Resource,
+        path: str,
+        query: dict[str, Any] | None,
+        is_listing_channel: bool,
+        collection_mode: bool,
+    ) -> CellMeasurement:
+        """Owner control then repeated tester reads of ``path``: SHOWN, WITHHELD (refusal or omission) or
+        UNAVAILABLE."""
+        use_collection_mode = collection_mode
         page = self._large_page_query(path, query) if is_listing_channel else None
         outcome = self.runner.run_read(
             resource=target_resource,
@@ -100,7 +124,28 @@ class ReadCells(CellExecutorBase):
             )
         matched_op = self.openapi.match_path("GET", path)
         op_key = matched_op.key if matched_op else f"GET {path}"
+        return self._read_measurement(
+            cell,
+            actor_name=actor_name,
+            outcome=outcome,
+            op_key=op_key,
+            target_resource=target_resource,
+            query=query,
+            is_listing_channel=is_listing_channel,
+        )
 
+    def _read_measurement(
+        self,
+        cell: Cell,
+        *,
+        actor_name: str,
+        outcome: Any,
+        op_key: str,
+        target_resource: Resource,
+        query: dict[str, Any] | None,
+        is_listing_channel: bool,
+    ) -> CellMeasurement:
+        """SHOWN when the tester reproduced the owner's read, WITHHELD on repeated refusal or listing omission."""
         control_keys = (
             extract_object_keys(outcome.control_observation.body_json)
             if outcome.control_observation is not None and outcome.control_observation.is_json
@@ -145,13 +190,30 @@ class ReadCells(CellExecutorBase):
                 control_keys=control_keys,
             )
 
+        omitted = self._listing_omission(
+            cell, actor_name=actor_name, outcome=outcome, op_key=op_key, target_resource=target_resource
+        ) if is_listing_channel else None
+        if omitted is not None:
+            return omitted
+
+        return CellMeasurement(
+            cell=cell,
+            actor=actor_name,
+            outcome=CellOutcome.UNAVAILABLE,
+            statuses=outcome.treatment_statuses,
+            detail=outcome.reason or outcome.status,
+        )
+
+    def _listing_omission(
+        self, cell: Cell, *, actor_name: str, outcome: Any, op_key: str, target_resource: Resource
+    ) -> CellMeasurement | None:
+        """WITHHELD when the owner's listing showed the record and the tester's valid listings omit it."""
         # Listing omission: owner's listing showed the resource (control_ok=True),
         # while tester received valid 2xx responses that omit the resource.
         # Guard: if tester's listing appears truncated by default pagination (page 1 full or next cursor),
         # absence on page 1 does not prove authorization exclusion.
         if (
-            is_listing_channel
-            and outcome.control_ok
+            outcome.control_ok
             and outcome.treatment_observations
             and all(o.is_2xx and not o.is_html for o in outcome.treatment_observations)
             and all(not eff.has_effect for eff in outcome.treatment_effects)
@@ -181,10 +243,4 @@ class ReadCells(CellExecutorBase):
                 detail="LISTING_OMITTED",
             )
 
-        return CellMeasurement(
-            cell=cell,
-            actor=actor_name,
-            outcome=CellOutcome.UNAVAILABLE,
-            statuses=outcome.treatment_statuses,
-            detail=outcome.reason or outcome.status,
-        )
+        return None
