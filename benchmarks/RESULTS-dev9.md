@@ -177,5 +177,5 @@ PUBLIC; an exoneration needs one of these, otherwise the case is UNRESOLVED (fix
 - r7 (commit ccc595a) had 9 extra NocoDB endpoints anchored only on an anonymous refusal, and 4 Mealie sub-action
   endpoints anchored only on another household's refusal, from cases with no established standing. c725394
   restores the old rule there, and r8 removes all of them. NC-01 and NC-10 in r7 were right rows for a wrong reason.
-- The higher-role cell fired on 0 NocoDB and 0 Lunary cases: NocoDB has no in-scope higher role that can read the
-  object, and Lunary's write cases already had a relevant anchor.
+- Higher-role probes: Mealie 27 cases (7 refused), Lunary 21 (0 refused: every higher role that can read the object
+  may also write it), NocoDB 0 (no in-scope higher role was a candidate).
