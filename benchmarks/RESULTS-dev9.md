@@ -141,3 +141,24 @@ cases, not a real tool). Output: `benchmarks/labels/dev9-r6-intent-ablation.json
   not refuted, but no experiment supported one of them. The rule exonerates on "not refuted", the claim says
   "supported".
 - Coverage against default_private: 65/79 = 0.82 (N2 asks >= 0.90).
+
+### Fixed C2 rule, offline (fixes 1 and 2)
+
+Rule `c2_support` in `benchmarks/intent_ablation.py`: an anchor counts only when the server refused the tester, or a
+same-tenant actor of equal or higher rank (fix 1); a refusal of an actor outside the owner's tenant supports
+TENANT_SHARED, of a same-tenant lower rank supports ROLE_ENTITLED, an anonymous success on a spec-open route supports
+PUBLIC; an exoneration needs one of these, otherwise the case is UNRESOLVED (fix 2). Per endpoint:
+`benchmarks/labels/dev9-r6-c2-endpoints.csv`.
+
+- Detections do not move (strict 65, same 86 violated endpoints): every anchor the recorded verdicts did not use was a
+  refusal of somebody else (another tenant, or a lower role). The 7 extra rows of `anchor_only` rest on such anchors.
+- Non-reports split into 54 endpoints exonerated with a stated support (TENANT_SHARED 51, PUBLIC 3) and 69 UNRESOLVED.
+- Labelled exonerations: Lunary radars (2) right; Lunary templates PATCH/DELETE are GT endpoints of SESSION rows
+  (current members may edit; the flaw is after removal), arguably right; Lunary `GET /v1/datasets/{id}` wrong (PUBLIC
+  supported only by the anonymous success that is itself the NOAUTH flaw); Mealie 8 endpoints wrong (household members
+  without the manage permission, or other members' timeline events). Upper bound if every unlabelled one is right:
+  45/54 = 0.83. 37 of the 41 unlabelled exonerations are Mealie.
+- The run holds no measurement that separates "shared in the household" from "household check only, role or owner
+  check missing": a refusal of the same tester on the same action elsewhere in its tenant exists for 10 of 66 GT-bug
+  cases and for 107 of 168 unlabelled ones. Fix 3 needs new measurements (role probes on sibling management routes,
+  e.g. `PUT /api/groups/preferences`, which is NO_CASE today).
