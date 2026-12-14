@@ -173,6 +173,7 @@ class ExperimentCore:
                     obs,
                     expected_resource=resource,
                     collection_mode=collection_mode,
+                    control_fingerprint=ctrl_effect.fingerprint,
                 )
             )
 

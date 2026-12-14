@@ -169,7 +169,10 @@ class EffectObserver:
         *,
         expected_resource: Resource | None = None,
         collection_mode: bool = False,
+        control_fingerprint: str | None = None,
     ) -> EffectResult:
+        """Did ``obs`` show the record? ``control_fingerprint`` is the owner's read of the same record: a
+        download that never names its id counts as the record only when it equals that read."""
         if obs.error:
             return EffectResult(False, "READ", detail=f"TRANSPORT_ERROR:{obs.error}")
         if not obs.is_2xx:
@@ -194,6 +197,11 @@ class EffectObserver:
                 matched = _matches_distinguishing_body(obs.body_json, expected_resource.body)
         else:
             matched = expected_resource.resource_id in obs.body_text
+            if not matched and control_fingerprint in (None, fp):
+                # A download (file, image, export) is the record's content and never names its own id; the
+                # request addressed the record, so non-empty content is the record (for another actor: the same
+                # content the owner read). Whether that actor may see it is still decided by refusal anchors.
+                return EffectResult(True, "READ", matched_resource=True, fingerprint=fp, detail="OPAQUE_CONTENT")
 
         if not matched:
             return EffectResult(

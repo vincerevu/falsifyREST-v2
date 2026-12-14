@@ -319,3 +319,19 @@ def test_experiment_runner_read_write_delete_and_guaranteed_cleanup() -> None:
         assert del_out.treatment_statuses == (403, 403)
         assert del_out.cleanup_ok
         assert set(api.docs.keys()) == docs_before
+
+
+def test_downloaded_content_is_the_record_only_when_it_equals_the_owner_read() -> None:
+    from falsifyrest.substrate.models import Resource
+
+    obs = EffectObserver()
+    res = Resource(resource_id="1", owner="alice", operation_path="/tasks/{t}/attachments/{a}",
+                   item_path="/tasks/3/attachments/1")
+    probe = Probe("p1", "alice", "GET", "/tasks/3/attachments/1")
+    owner = Observation(probe, 200, body_text="Confirm dates.\n", content_type="text/plain")
+    ctrl = obs.observe_read(owner, expected_resource=res)
+    assert ctrl.has_effect and ctrl.detail == "OPAQUE_CONTENT"
+    same = obs.observe_read(owner, expected_resource=res, control_fingerprint=ctrl.fingerprint)
+    assert same.has_effect
+    other = Observation(probe, 200, body_text="Some other file\n", content_type="text/plain")
+    assert not obs.observe_read(other, expected_resource=res, control_fingerprint=ctrl.fingerprint).has_effect
