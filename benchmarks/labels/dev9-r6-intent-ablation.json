@@ -1,0 +1,560 @@
+[
+ {
+  "lab": "immich",
+  "ours": {
+   "valid_rows": 3,
+   "strict_tp": 0,
+   "lenient_tp": 0,
+   "strict_ids": [],
+   "reported_endpoints": {
+    "unlabelled": 4
+   },
+   "violated_endpoints": 4
+  },
+  "anchor_only": {
+   "valid_rows": 3,
+   "strict_tp": 0,
+   "lenient_tp": 0,
+   "strict_ids": [],
+   "reported_endpoints": {
+    "unlabelled": 4
+   },
+   "violated_endpoints": 4
+  },
+  "default_private": {
+   "valid_rows": 3,
+   "strict_tp": 0,
+   "lenient_tp": 0,
+   "strict_ids": [],
+   "reported_endpoints": {
+    "unlabelled": 7
+   },
+   "violated_endpoints": 7
+  }
+ },
+ {
+  "lab": "kimai",
+  "ours": {
+   "valid_rows": 20,
+   "strict_tp": 16,
+   "lenient_tp": 18,
+   "strict_ids": [
+    "T1",
+    "T13",
+    "T14",
+    "T15",
+    "T16",
+    "T17",
+    "T18",
+    "T19",
+    "T2",
+    "T20",
+    "T3",
+    "T4",
+    "T5",
+    "T6",
+    "T7",
+    "T8"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 7,
+    "on_gt_endpoint": 16
+   },
+   "violated_endpoints": 23
+  },
+  "anchor_only": {
+   "valid_rows": 20,
+   "strict_tp": 16,
+   "lenient_tp": 18,
+   "strict_ids": [
+    "T1",
+    "T13",
+    "T14",
+    "T15",
+    "T16",
+    "T17",
+    "T18",
+    "T19",
+    "T2",
+    "T20",
+    "T3",
+    "T4",
+    "T5",
+    "T6",
+    "T7",
+    "T8"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 7,
+    "on_gt_endpoint": 16
+   },
+   "violated_endpoints": 23
+  },
+  "default_private": {
+   "valid_rows": 20,
+   "strict_tp": 16,
+   "lenient_tp": 18,
+   "strict_ids": [
+    "T1",
+    "T13",
+    "T14",
+    "T15",
+    "T16",
+    "T17",
+    "T18",
+    "T19",
+    "T2",
+    "T20",
+    "T3",
+    "T4",
+    "T5",
+    "T6",
+    "T7",
+    "T8"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 18,
+    "labelled_not_a_bug": 2,
+    "on_gt_endpoint": 16
+   },
+   "violated_endpoints": 36
+  }
+ },
+ {
+  "lab": "lunary",
+  "ours": {
+   "valid_rows": 21,
+   "strict_tp": 15,
+   "lenient_tp": 16,
+   "strict_ids": [
+    "L1",
+    "L10",
+    "L13",
+    "L14",
+    "L15",
+    "L16",
+    "L17",
+    "L18",
+    "L2",
+    "L21",
+    "L23",
+    "L24",
+    "L25",
+    "L4",
+    "L9"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 14,
+    "unlabelled": 1
+   },
+   "violated_endpoints": 15
+  },
+  "anchor_only": {
+   "valid_rows": 21,
+   "strict_tp": 15,
+   "lenient_tp": 18,
+   "strict_ids": [
+    "L1",
+    "L10",
+    "L13",
+    "L14",
+    "L15",
+    "L16",
+    "L17",
+    "L18",
+    "L2",
+    "L21",
+    "L23",
+    "L24",
+    "L25",
+    "L4",
+    "L9"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 16,
+    "labelled_not_a_bug": 2,
+    "unlabelled": 4
+   },
+   "violated_endpoints": 22
+  },
+  "default_private": {
+   "valid_rows": 21,
+   "strict_tp": 15,
+   "lenient_tp": 19,
+   "strict_ids": [
+    "L1",
+    "L10",
+    "L13",
+    "L14",
+    "L15",
+    "L16",
+    "L17",
+    "L18",
+    "L2",
+    "L21",
+    "L23",
+    "L24",
+    "L25",
+    "L4",
+    "L9"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 7,
+    "on_gt_endpoint": 17,
+    "labelled_not_a_bug": 2
+   },
+   "violated_endpoints": 26
+  }
+ },
+ {
+  "lab": "mealie",
+  "ours": {
+   "valid_rows": 12,
+   "strict_tp": 5,
+   "lenient_tp": 5,
+   "strict_ids": [
+    "ML-01",
+    "ML-02",
+    "ML-03",
+    "ML-05",
+    "ML-06"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 5,
+    "unlabelled": 3
+   },
+   "violated_endpoints": 8
+  },
+  "anchor_only": {
+   "valid_rows": 12,
+   "strict_tp": 8,
+   "lenient_tp": 8,
+   "strict_ids": [
+    "ML-01",
+    "ML-02",
+    "ML-03",
+    "ML-05",
+    "ML-06",
+    "ML-08",
+    "ML-11",
+    "ML-12"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 39,
+    "on_gt_endpoint": 12
+   },
+   "violated_endpoints": 51
+  },
+  "default_private": {
+   "valid_rows": 12,
+   "strict_tp": 8,
+   "lenient_tp": 8,
+   "strict_ids": [
+    "ML-01",
+    "ML-02",
+    "ML-03",
+    "ML-05",
+    "ML-06",
+    "ML-08",
+    "ML-11",
+    "ML-12"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 39,
+    "on_gt_endpoint": 12
+   },
+   "violated_endpoints": 51
+  }
+ },
+ {
+  "lab": "memos",
+  "ours": {
+   "valid_rows": 14,
+   "strict_tp": 11,
+   "lenient_tp": 11,
+   "strict_ids": [
+    "M10",
+    "M11",
+    "M12",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "M6",
+    "M7",
+    "M8",
+    "M9"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 8,
+    "unlabelled": 2
+   },
+   "violated_endpoints": 10
+  },
+  "anchor_only": {
+   "valid_rows": 14,
+   "strict_tp": 11,
+   "lenient_tp": 11,
+   "strict_ids": [
+    "M10",
+    "M11",
+    "M12",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "M6",
+    "M7",
+    "M8",
+    "M9"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 8,
+    "unlabelled": 2
+   },
+   "violated_endpoints": 10
+  },
+  "default_private": {
+   "valid_rows": 14,
+   "strict_tp": 11,
+   "lenient_tp": 11,
+   "strict_ids": [
+    "M10",
+    "M11",
+    "M12",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "M6",
+    "M7",
+    "M8",
+    "M9"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 8,
+    "unlabelled": 3
+   },
+   "violated_endpoints": 11
+  }
+ },
+ {
+  "lab": "nocodb",
+  "ours": {
+   "valid_rows": 9,
+   "strict_tp": 0,
+   "lenient_tp": 0,
+   "strict_ids": [],
+   "reported_endpoints": {
+    "unlabelled": 3
+   },
+   "violated_endpoints": 3
+  },
+  "anchor_only": {
+   "valid_rows": 9,
+   "strict_tp": 4,
+   "lenient_tp": 4,
+   "strict_ids": [
+    "NC-01",
+    "NC-03",
+    "NC-07",
+    "NC-10"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 5,
+    "unlabelled": 21
+   },
+   "violated_endpoints": 26
+  },
+  "default_private": {
+   "valid_rows": 9,
+   "strict_tp": 4,
+   "lenient_tp": 4,
+   "strict_ids": [
+    "NC-01",
+    "NC-03",
+    "NC-07",
+    "NC-10"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 5,
+    "unlabelled": 21
+   },
+   "violated_endpoints": 26
+  }
+ },
+ {
+  "lab": "openwebui",
+  "ours": {
+   "valid_rows": 4,
+   "strict_tp": 0,
+   "lenient_tp": 0,
+   "strict_ids": [],
+   "reported_endpoints": {
+    "unlabelled": 1
+   },
+   "violated_endpoints": 1
+  },
+  "anchor_only": {
+   "valid_rows": 4,
+   "strict_tp": 0,
+   "lenient_tp": 0,
+   "strict_ids": [],
+   "reported_endpoints": {
+    "unlabelled": 1
+   },
+   "violated_endpoints": 1
+  },
+  "default_private": {
+   "valid_rows": 4,
+   "strict_tp": 1,
+   "lenient_tp": 1,
+   "strict_ids": [
+    "OW-01"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 4,
+    "on_gt_endpoint": 2
+   },
+   "violated_endpoints": 6
+  }
+ },
+ {
+  "lab": "snipeit",
+  "ours": {
+   "valid_rows": 26,
+   "strict_tp": 17,
+   "lenient_tp": 17,
+   "strict_ids": [
+    "A15",
+    "A16",
+    "A17",
+    "A18",
+    "A19",
+    "A20",
+    "A21",
+    "A22",
+    "A24",
+    "A25",
+    "A26",
+    "A4",
+    "A5",
+    "A6",
+    "A7",
+    "A8",
+    "A9"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 3,
+    "on_gt_endpoint": 17
+   },
+   "violated_endpoints": 20
+  },
+  "anchor_only": {
+   "valid_rows": 26,
+   "strict_tp": 17,
+   "lenient_tp": 17,
+   "strict_ids": [
+    "A15",
+    "A16",
+    "A17",
+    "A18",
+    "A19",
+    "A20",
+    "A21",
+    "A22",
+    "A24",
+    "A25",
+    "A26",
+    "A4",
+    "A5",
+    "A6",
+    "A7",
+    "A8",
+    "A9"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 3,
+    "on_gt_endpoint": 17
+   },
+   "violated_endpoints": 20
+  },
+  "default_private": {
+   "valid_rows": 26,
+   "strict_tp": 18,
+   "lenient_tp": 18,
+   "strict_ids": [
+    "A15",
+    "A16",
+    "A17",
+    "A18",
+    "A19",
+    "A2",
+    "A20",
+    "A21",
+    "A22",
+    "A24",
+    "A25",
+    "A26",
+    "A4",
+    "A5",
+    "A6",
+    "A7",
+    "A8",
+    "A9"
+   ],
+   "reported_endpoints": {
+    "unlabelled": 9,
+    "on_gt_endpoint": 18
+   },
+   "violated_endpoints": 27
+  }
+ },
+ {
+  "lab": "vikunja",
+  "ours": {
+   "valid_rows": 12,
+   "strict_tp": 1,
+   "lenient_tp": 1,
+   "strict_ids": [
+    "VK-12"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 1,
+    "unlabelled": 1
+   },
+   "violated_endpoints": 2
+  },
+  "anchor_only": {
+   "valid_rows": 12,
+   "strict_tp": 1,
+   "lenient_tp": 1,
+   "strict_ids": [
+    "VK-12"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 1,
+    "unlabelled": 1
+   },
+   "violated_endpoints": 2
+  },
+  "default_private": {
+   "valid_rows": 12,
+   "strict_tp": 6,
+   "lenient_tp": 6,
+   "strict_ids": [
+    "VK-01",
+    "VK-04",
+    "VK-05",
+    "VK-07",
+    "VK-09",
+    "VK-12"
+   ],
+   "reported_endpoints": {
+    "on_gt_endpoint": 6,
+    "unlabelled": 6
+   },
+   "violated_endpoints": 12
+  }
+ }
+]

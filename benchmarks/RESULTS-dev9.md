@@ -118,3 +118,26 @@ Recorded limits (no per-lab rule added): Memos M13/M14 (`PATCH /api/user/{id}` i
 Kimai T11 (user fixture cannot be created), Kimai T12 (team update needs a team lead), NocoDB NC-01 (server error on
 the owner's delete), VK-02/VK-08 (lab answers 404/500 to the owner), and every row whose testers are never refused
 (policy-dependent, stays SUSPECTED).
+
+## Offline: what the intent-resolution step (C2) changes, on round 4 data (2026-12-14)
+
+`benchmarks/intent_ablation.py` re-adjudicates the recorded r6 cases (no new requests) with three rules:
+`ours` (as recorded), `anchor_only` (C1 alone: an effect with any strong refusal anchor is VIOLATED whatever
+hypotheses are alive) and `default_private` (every cross-actor effect is VIOLATED, simulated from our own measured
+cases, not a real tool). Output: `benchmarks/labels/dev9-r6-intent-ablation.json`, endpoints to label in
+`benchmarks/labels/dev9-r6-exonerations.csv`.
+
+| rule | strict | lenient | violated endpoints | labelled not-a-bug | unlabelled |
+|---|---:|---:|---:|---:|---:|
+| ours | 65 | 68 | 86 | 0 | 25 |
+| anchor_only | 72 | 77 | 159 | 2 | 82 |
+| default_private | 79 | 85 | 202 | 4 | 114 |
+
+- C2 keeps 73 anchored endpoints out of VIOLATED: 14 are GT bug endpoints, 2 are labelled not-a-bug (Lunary
+  radars), 57 unlabelled. It costs 7 strict rows (ML-08, ML-11, ML-12, NC-01, NC-03, NC-07, NC-10).
+- Even if all 57 unlabelled were correct exonerations, the exoneration correctness would be at most 59/73 = 0.81,
+  under the 0.90 bar of N3.
+- 69 of the 73 keep the same alive set FIELD_PRIVATE + ROLE_ENTITLED + TENANT_SHARED: the allowed hypotheses were
+  not refuted, but no experiment supported one of them. The rule exonerates on "not refuted", the claim says
+  "supported".
+- Coverage against default_private: 65/79 = 0.82 (N2 asks >= 0.90).
