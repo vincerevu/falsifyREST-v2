@@ -1,6 +1,8 @@
 """Fresh fixture provisioning, state/membership mutations, and guaranteed cleanup."""
 from __future__ import annotations
 
+import json
+
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -14,6 +16,7 @@ from falsifyrest.engine.fixture_payloads import (
     is_fk_field,
     repair_payload_from_error,
 )
+from falsifyrest.engine.create_route import item_path_for, resolve_create_op, scalar_identifier
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.routes import extract_resource_id, find_item_operation
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
@@ -55,6 +58,8 @@ class FixtureManager:
         self._sample_payloads: dict[str, dict[str, Any]] = {}
         self._value_dictionary: dict[str, Any] = {}
         self._llm_repair_fn: Any = None
+        self._create_winners: dict[str, str] = {}
+        self._rejected_bodies: dict[tuple[str, str, str], Any] = {}
 
     def register_value_dictionary(self, values: dict[str, Any]) -> None:
         """Register DeepREST-style domain value defaults for untyped/string schema fields."""
@@ -166,151 +171,91 @@ class FixtureManager:
         tag: str = "fixture_create",
         lookup_collection: str | None = None,
     ) -> Observation | None:
-        is_multipart = "multipart/form-data" in post_op.request_media_type.lower()
-        create_method = post_op.method.upper()
+        """Send a create, then validation-aware fallbacks while the server rejects the body (400/422/soft error).
+
+        Fallbacks: repair from the error, a clone of an observed seed, a stored sample, an LLM repair. The stage
+        that last succeeded for this operation goes first, and after the first request no body the server already
+        rejected for this owner is sent again."""
         query = self.queries.queries_for(post_op.key, owner) if self.queries is not None else {}
-        col_lookup = lookup_collection or collection_path
         try:
-            if is_multipart:
+            if "multipart/form-data" in post_op.request_media_type.lower():
                 form_data, files = generate_multipart(post_op.request_schema, seed=seed)
-                if overrides:
-                    for k, v in overrides.items():
-                        form_data[k] = str(v)
+                for k, v in (overrides or {}).items():
+                    form_data[k] = str(v)
                 return self.client.send(
-                    Probe(
-                        self._next_id("create"),
-                        owner,
-                        create_method,
-                        collection_path,
-                        query=query,
-                        body=form_data or None,
-                        files=files,
-                        tag=tag,
-                    )
+                    Probe(self._next_id("create"), owner, post_op.method.upper(), collection_path, query=query,
+                          body=form_data or None, files=files, tag=tag)
                 )
-            base_payload = generate_payload(
-                post_op.request_schema,
-                overrides=overrides,
-                seed=seed,
-                required_only=True,
-            )
-            payload = self._fill_foreign_keys(
-                post_op, owner, base_payload, overrides=overrides, collection_path=col_lookup
-            )
-            obs = self.client.send(
-                Probe(
-                    self._next_id("create"),
-                    owner,
-                    create_method,
-                    collection_path,
-                    query=query,
-                    body=payload,
-                    tag=tag,
+            ctx = _CreateContext(owner, post_op, seed, overrides, lookup_collection or collection_path)
+            obs: Observation | None = None
+            last_error: Any = None
+            sent: set[str] = set()
+            for stage in self._create_stage_order(post_op.key):
+                if obs is not None and (not _rejected_body(obs) or not self.client.budget.can_afford(1)):
+                    break
+                if stage in _STAGES_NEEDING_ERROR and last_error is None:
+                    continue
+                body = self._build_create_body(stage, ctx, last_error)
+                if not body:
+                    continue
+                key = _canonical(body)
+                memo_key = (post_op.key, owner, key)
+                if key in sent or (sent and memo_key in self._rejected_bodies):
+                    if memo_key in self._rejected_bodies and last_error is None:
+                        last_error = self._rejected_bodies[memo_key]
+                    continue
+                sent.add(key)
+                obs = self.client.send(
+                    Probe(self._next_id(stage), owner, post_op.method.upper(), collection_path, query=query,
+                          body=body, tag=tag)
                 )
-            )
-            # Validation-aware fallback 1: repair payload directly from 400/422 server validation error.
-            if (obs.status_code in (400, 422) or is_soft_error_obs(obs)) and self.client.budget.can_afford(1):
-                repaired = repair_payload_from_error(
-                    payload, obs.body_json, post_op.request_schema, self.seed_pool, owner, seed
-                )
-                if repaired:
-                    repaired = self._fill_foreign_keys(
-                        post_op, owner, repaired, overrides=overrides, collection_path=col_lookup
-                    )
-                    if repaired and repaired != payload:
-                        obs = self.client.send(
-                            Probe(
-                                self._next_id("create_repair"),
-                                owner,
-                                create_method,
-                                collection_path,
-                                query=query,
-                                body=repaired,
-                                tag=tag,
-                            )
-                        )
-            # Validation-aware fallback 2: retry once using sanitized clone of observed seed + FK resolution.
-            if (obs.status_code in (400, 422) or is_soft_error_obs(obs)) and self.client.budget.can_afford(1):
-                template = self._seed_templates.get(col_lookup.rstrip("/"))
-                if template:
-                    cloned = clone_seed_body_for_create(template, overrides=overrides, seed=seed)
-                    base_dict = base_payload if isinstance(base_payload, dict) else {}
-                    fallback_body = self._fill_foreign_keys(
-                        post_op,
-                        owner,
-                        {**base_dict, **cloned},
-                        overrides=overrides,
-                        collection_path=col_lookup,
-                    )
-                    if fallback_body and fallback_body != payload:
-                        obs = self.client.send(
-                            Probe(
-                                self._next_id("create_retry"),
-                                owner,
-                                create_method,
-                                collection_path,
-                                query=query,
-                                body=fallback_body,
-                                tag=tag,
-                            )
-                        )
-            # Validation-aware fallback 3: retry once using spec-validated sample payload + FK resolution.
-            if (obs.status_code in (400, 422) or is_soft_error_obs(obs)) and self.client.budget.can_afford(1):
-                sample = self._sample_payloads.get(post_op.key)
-                if sample:
-                    sample_body = dict(sample)
-                    if overrides:
-                        sample_body.update(overrides)
-                    sample_body = self._fill_foreign_keys(
-                        post_op, owner, sample_body, overrides=overrides, collection_path=col_lookup
-                    )
-                    if sample_body and sample_body != payload:
-                        obs = self.client.send(
-                            Probe(
-                                self._next_id("create_sample"),
-                                owner,
-                                create_method,
-                                collection_path,
-                                query=query,
-                                body=sample_body,
-                                tag=tag,
-                            )
-                        )
-            # Validation-aware fallback 4: cached 1-retry LLM schema repair (AutoRestTest pattern).
-            if (
-                (obs.status_code in (400, 422) or is_soft_error_obs(obs))
-                and self._llm_repair_fn is not None
-                and isinstance(payload, dict)
-                and self.client.budget.can_afford(1)
-            ):
-                llm_fixed = self._llm_repair_fn(
-                    op_key=post_op.key,
-                    schema=post_op.request_schema,
-                    rejected_payload=payload,
-                    error_body=obs.body_json,
-                )
-                if isinstance(llm_fixed, dict) and llm_fixed:
-                    if overrides:
-                        llm_fixed = {**llm_fixed, **overrides}
-                    llm_fixed = self._fill_foreign_keys(
-                        post_op, owner, llm_fixed, overrides=overrides, collection_path=col_lookup
-                    )
-                    if llm_fixed and llm_fixed != payload:
-                        self._sample_payloads[post_op.key] = dict(llm_fixed)
-                        obs = self.client.send(
-                            Probe(
-                                self._next_id("create_llm_repair"),
-                                owner,
-                                create_method,
-                                collection_path,
-                                query=query,
-                                body=llm_fixed,
-                                tag=tag,
-                            )
-                        )
+                if _rejected_body(obs):
+                    self._rejected_bodies[memo_key] = obs.body_json
+                    last_error = obs.body_json
+                elif obs.is_2xx:
+                    self._create_winners[post_op.key] = stage
+                    if stage == "create_llm_repair":
+                        self._sample_payloads[post_op.key] = dict(body)
             return obs
         except ProtectedOperationError:
             return None
+
+    def _create_stage_order(self, op_key: str) -> list[str]:
+        order = list(_CREATE_STAGES)
+        winner = self._create_winners.get(op_key)
+        if winner and winner not in _STAGES_NEEDING_ERROR:
+            order.remove(winner)
+            order.insert(0, winner)
+        return order
+
+    def _build_create_body(self, stage: str, ctx: _CreateContext, last_error: Any) -> Any:
+        """The body one create stage sends (FK-filled), or None when the stage has nothing to offer."""
+        op, owner, overrides, seed = ctx.op, ctx.owner, ctx.overrides, ctx.seed
+        if stage == "create":
+            body = ctx.payload(self)
+        elif stage == "create_repair":
+            body = repair_payload_from_error(ctx.payload(self), last_error, op.request_schema, self.seed_pool, owner, seed)
+        elif stage == "create_retry":
+            template = self._seed_templates.get(ctx.lookup.rstrip("/"))
+            if not template:
+                return None
+            base = ctx.base if isinstance(ctx.base, dict) else {}
+            body = {**base, **clone_seed_body_for_create(template, overrides=overrides, seed=seed)}
+        elif stage == "create_sample":
+            sample = self._sample_payloads.get(op.key)
+            body = {**sample, **(overrides or {})} if sample else None
+        else:
+            if self._llm_repair_fn is None or not isinstance(ctx.payload(self), dict):
+                return None
+            body = self._llm_repair_fn(
+                op_key=op.key, schema=op.request_schema, rejected_payload=ctx.payload(self), error_body=last_error
+            )
+            body = {**body, **(overrides or {})} if isinstance(body, dict) and body else None
+        if not body:
+            return None
+        if stage == "create":
+            return body
+        return self._fill_foreign_keys(op, owner, body, overrides=overrides, collection_path=ctx.lookup)
 
     def _find_nested_create_path(self, collection_path: str, parent_path: str | None) -> tuple[Operation, str] | None:
         """If ``POST <collection_path>`` is absent, look for ``POST <parent_path>/<child_seg>`` matching stem."""
@@ -345,25 +290,8 @@ class FixtureManager:
         parent_path: str | None = None,
     ) -> ProvisionedFixture | None:
         """Create one fresh resource as ``owner`` via ``POST``/``PUT <collection_path>`` (or ``/create`` / nested)."""
-        post_op = self.openapi.match_path("POST", collection_path)
-        post_target_path = collection_path
-        if post_op is None:
-            create_candidate = f"{collection_path.rstrip('/')}/create"
-            create_op = self.openapi.match_path("POST", create_candidate)
-            if create_op is not None:
-                post_op = create_op
-                post_target_path = match_trailing_slash(create_candidate, create_op.path)
-        if post_op is None:
-            put_op = self.openapi.match_path("PUT", collection_path)
-            if put_op is not None:
-                # Only treat PUT as a collection creator when its template does not end with a path parameter
-                put_last = [s for s in put_op.path.strip("/").split("/") if s]
-                if put_last and not (put_last[-1].startswith("{") and put_last[-1].endswith("}")):
-                    post_op = put_op
-                    post_target_path = match_trailing_slash(collection_path, put_op.path)
-        item_base = post_op.path if post_op else collection_path
-        if item_base.rstrip("/").endswith("/create"):
-            item_base = item_base.rstrip("/")[: -len("/create")] or "/"
+        resolved = resolve_create_op(self.openapi, collection_path)
+        post_op, post_target_path, item_base = resolved if resolved else (None, collection_path, collection_path)
         item_op = find_item_operation(self.openapi, item_base)
         if post_op is None and item_op is not None and parent_path:
             nested = self._find_nested_create_path(collection_path, parent_path)
@@ -383,22 +311,18 @@ class FixtureManager:
             overrides=overrides,
             lookup_collection=collection_path,
         )
-        if (
-            create_obs is None
-            or not create_obs.is_2xx
-            or is_soft_error_obs(create_obs)
-            or not isinstance(create_obs.body_json, dict)
-        ):
+        if create_obs is None or not create_obs.is_2xx or is_soft_error_obs(create_obs):
             return None
-
-        rid = extract_resource_id(create_obs.body_json)
+        created_body = create_obs.body_json
+        rid = extract_resource_id(created_body) if isinstance(created_body, dict) else scalar_identifier(created_body)
         if not rid:
             return None
-
-        item_col = collection_path.rstrip("/")
-        if item_col.endswith("/create"):
-            item_col = item_col[: -len("/create")] or "/"
-        item_path = match_trailing_slash(f"{item_col.rstrip('/')}/{rid}", item_op.path)
+        item_path = item_path_for(collection_path, item_op.path, rid)
+        if not isinstance(created_body, dict):
+            # The server answered with the new identifier alone ("my-recipe-2"): the item read-back must confirm it.
+            created_body = self._read_back(owner, item_op, item_path)
+            if created_body is None:
+                return None
         owner_actor = self.client.actors.get(owner)
         res = Resource(
             resource_id=rid,
@@ -409,9 +333,21 @@ class FixtureManager:
             parent_id=parent_id,
             parent_path=parent_path,
             tenant=owner_actor.tenant if owner_actor else None,
-            body=create_obs.body_json,
+            body=created_body,
         )
         return ProvisionedFixture(resource=res)
+
+    def _read_back(self, owner: str, item_op: Operation, item_path: str) -> dict[str, Any] | None:
+        """``GET`` a just-created item as its owner; its object body, or None when it does not read back."""
+        if not self.client.budget.can_afford(1):
+            return None
+        query = self.queries.queries_for(item_op.key, owner) if self.queries is not None else {}
+        obs = self.client.send(
+            Probe(self._next_id("create_readback"), owner, "GET", item_path, query=query, tag="fixture_create")
+        )
+        if not obs.is_2xx or is_soft_error_obs(obs) or not isinstance(obs.body_json, dict):
+            return None
+        return obs.body_json
 
     def probe_zero_param_post(
         self,
@@ -640,3 +576,32 @@ class FixtureManager:
         finally:
             if fx is not None and not fx.cleaned_up:
                 self.cleanup(fx)
+
+
+_CREATE_STAGES = ("create", "create_repair", "create_retry", "create_sample", "create_llm_repair")
+_STAGES_NEEDING_ERROR = frozenset({"create_repair", "create_llm_repair"})
+
+
+def _rejected_body(obs: Observation) -> bool:
+    """The server refused the body itself (validation), so another body may succeed."""
+    return obs.status_code in (400, 422) or is_soft_error_obs(obs)
+
+
+def _canonical(body: Any) -> str:
+    return json.dumps(body, sort_keys=True, default=str)
+
+
+class _CreateContext:
+    """One create call's inputs; the generated payload is built once, on first use."""
+
+    def __init__(self, owner: str, op: Operation, seed: str, overrides: dict[str, Any] | None, lookup: str) -> None:
+        self.owner, self.op, self.seed, self.overrides, self.lookup = owner, op, seed, overrides, lookup
+        self.base: Any = generate_payload(op.request_schema, overrides=overrides, seed=seed, required_only=True)
+        self._payload: Any = None
+
+    def payload(self, manager: FixtureManager) -> Any:
+        if self._payload is None:
+            self._payload = manager._fill_foreign_keys(
+                self.op, self.owner, self.base, overrides=self.overrides, collection_path=self.lookup
+            )
+        return self._payload

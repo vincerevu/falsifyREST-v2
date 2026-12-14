@@ -321,6 +321,25 @@ def load_openapi(source: str | Path | dict[str, Any]) -> OpenAPISpec:
     return OpenAPISpec(doc)
 
 
+def _non_empty_fields(props: dict[str, Any]) -> set[str]:
+    return {
+        name
+        for name, ps in props.items()
+        if isinstance(ps, dict) and not ps.get("readOnly") and int(ps.get("minLength", 0) or 0) >= 1
+    }
+
+
+def _is_nested_object(prop_schema: Any) -> bool:
+    """An object with its own properties, or an array of such objects."""
+    if not isinstance(prop_schema, dict):
+        return False
+    if prop_schema.get("type") == "array":
+        prop_schema = prop_schema.get("items")
+        if not isinstance(prop_schema, dict):
+            return False
+    return isinstance(prop_schema.get("properties"), dict) and bool(prop_schema["properties"])
+
+
 def generate_payload(
     schema: dict[str, Any] | None,
     *,
@@ -369,10 +388,17 @@ def generate_payload(
         if not isinstance(props, dict):
             return dict(overrides) if overrides else {}
         required = set(schema.get("required") or [])
+        if required_only and not required:
+            # No declared list: a field that may not be empty (minLength >= 1) is the spec's own "required".
+            required = _non_empty_fields(props)
         include_optional = (not required_only or not required) and len(props) <= 8
         result: dict[str, Any] = {}
         for prop_name, prop_schema in props.items():
             if isinstance(prop_schema, dict) and prop_schema.get("readOnly"):
+                continue
+            if required_only and prop_name not in required and _is_nested_object(prop_schema):
+                # Optional nested objects are mostly links to other records (owner, created_by); a synthetic
+                # one only gives the server something to reject.
                 continue
             if overrides and prop_name in overrides:
                 result[prop_name] = overrides[prop_name]
