@@ -87,3 +87,34 @@ Changes: capitalised id keys (NocoDB records), word-named listings paired after 
 Rows moved from never-tested to tested but not violated: VK-05 (attachment DELETE: owner control 404), VK-06
 (project fixture cannot be created), VK-07 (webhooks now read: 5 SUSPECTED, no refusal anchor), one NocoDB row.
 The Q4 labs had the data; what was missing was the tool reaching it.
+
+## Round 4 (commit f7636d5, 2026-12-14): fixture creation, PATCH/PUT sub-actions, downloads, listing fallback
+
+Nine labs rerun (`C:\falsifyREST-runs\v2-dev9-r6`, Immich rerun once after its seed failed on EXIF parsing; all-nine
+score in `score-strict-all9.json`): **65/121 strict, unchanged; lenient 66 -> 68** (Kimai T9, T10: violated, but they
+are SESSION rows and need revoked-credential evidence). Outside-GT violated endpoints 21 -> 25.
+
+Changes (d3866b7, 571bd6f, 6f1b4cf, f7636d5):
+- create route read from the spec's shape: a concrete `<collection>/create` matching an update template no longer
+  hides `PUT <collection>`; a static `POST <collection>/<word>` answering with the item object creates it; a create
+  answered with a bare id is confirmed by read-back; the stage that worked goes first and rejected bodies are not
+  resent; minimal create bodies (minLength >= 1 = required, optional nested objects left out). Vikunja fixture
+  creates: 14 ok / 247 failed -> 365 ok / 4 failed (4 are 403 on shares).
+- `PATCH|PUT <item>/<word>` sub-actions; `PUT <item>` always measured next to `PATCH`.
+- owner read of a download (non-JSON content) counts as the record; a tester's read must equal it.
+- read case whose item route fails for the owner falls back to the record's own nested listing.
+
+Rows moved from never measured to measured (none violated yet): VK-01 (shares listing: editor/viewer/operator see
+it, SUSPECTED, no refusal anchor for them), VK-06 (DELETE background: every tester refused on a fresh owner-only
+project; the flaw needs a read-only share), VK-05 read (attachments: SUSPECTED), ML-12 (PATCH recipe: SUSPECTED),
+NC-05, A13 (PUT accessories: every tester refused), Kimai T9/T10 (violated, lenient only). VK-02 now reports on the
+listing operation because its item route answers 404 to the owner.
+
+New outside-GT endpoints, to label: Kimai `PATCH /timesheets/{id}/stop|export` (same listing-omission anchor and
+testers as GT rows T8-T10), Immich `GET /assets/{id}/original` (listing-omission anchor; an album share can explain
+it) and `GET /assets/{id}` (subject exposure).
+
+Recorded limits (no per-lab rule added): Memos M13/M14 (`PATCH /api/user/{id}` is in the lab's protected list),
+Kimai T11 (user fixture cannot be created), Kimai T12 (team update needs a team lead), NocoDB NC-01 (server error on
+the owner's delete), VK-02/VK-08 (lab answers 404/500 to the owner), and every row whose testers are never refused
+(policy-dependent, stays SUSPECTED).
