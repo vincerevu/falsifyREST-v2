@@ -241,3 +241,11 @@ Reported pairs labelled not-a-bug (or unclear) fall into five families:
 Rejected: "a refusal anchors only if the same actor succeeded on that operation for some other object"
 (`benchmarks/refusal_gate_probe.py`). It would drop 4 false-positive endpoints (NocoDB 2, Open WebUI 1, Snipe-IT 1)
 but also 11 GT endpoints (Lunary datasets 7, Mealie favorites/ratings 2, Kimai POST timesheets, Memos shortcut by id).
+
+## All 9 labs on the fixed C2 rule (r8, src at c725394)
+
+Strict 66/121 (r6: 65), lenient 69. Per lab: Immich 0/3, Kimai 16/20, Lunary 15/21, Mealie 6/12, Memos 11/14,
+NocoDB 0/9, Open WebUI 0/4, Snipe-IT 17/26, Vikunja 1/12. Six labs: same VIOLATED endpoints as r6, except
+Immich, which drops GET /api/assets/{id} and /original (both labelled not-a-bug; anchors were the tester's own
+listing, now not relevant). Higher-role probe: Snipe-IT 5 probes, none refused (the offline prediction did
+not hold); no probe in the other five. N1 stays at Mealie only, and those rows are labelled not-a-bug.
