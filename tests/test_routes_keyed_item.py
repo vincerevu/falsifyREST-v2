@@ -49,3 +49,15 @@ def test_delete_sub_action_is_an_item_action() -> None:
     }})
     keys = sorted(op.key for op in find_item_post_actions(spec, "/projects/{id}"))
     assert keys == ["DELETE /projects/{id}/background", "POST /projects/{id}/archive"]
+
+
+def test_patch_and_put_sub_actions_are_item_actions() -> None:
+    from falsifyrest.grounding.routes import find_item_post_actions
+
+    spec = OpenAPISpec({"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {
+        "/timesheets/{id}": {"get": {"responses": _OK}, "patch": {"responses": _OK}},
+        "/timesheets/{id}/restart": {"patch": {"responses": _OK}},
+        "/timesheets/{id}/image": {"put": {"responses": _OK}},
+    }})
+    keys = sorted(op.key for op in find_item_post_actions(spec, "/timesheets/{id}"))
+    assert keys == ["PATCH /timesheets/{id}/restart", "PUT /timesheets/{id}/image"]

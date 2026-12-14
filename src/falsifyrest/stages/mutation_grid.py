@@ -22,7 +22,6 @@ from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
     CaseResult,
     Resource,
-    Verdict,
     unwrap_object,
 )
 from falsifyrest.substrate.openapi import OpenAPISpec
@@ -107,8 +106,6 @@ def stage_mutation_grid(
                 w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
                 if write_method and write_mutations and w_key not in tested_mutation_ops:
                     tested_mutation_ops.add(w_key)
-                    patch_had_decisive = False
-                    patch_had_violated = False
                     for idx, changes in enumerate(write_mutations):
                         if not budget.can_afford(15):
                             raise BudgetExhaustedError("Budget exhausted before WRITE case")
@@ -123,13 +120,9 @@ def stage_mutation_grid(
                             write_method=write_method,
                             case_suffix=field_tag if len(write_mutations) > 1 else "",
                         ):
-                            cr = adjudicate_grid_evidence(ev)
-                            cases.append(cr)
-                            if cr.verdict in (Verdict.VIOLATED, Verdict.SUPPORTED):
-                                patch_had_decisive = True
-                            if cr.verdict == Verdict.VIOLATED:
-                                patch_had_violated = True
-                    if write_method == "PATCH" and (not patch_had_decisive or patch_had_violated):
+                            cases.append(adjudicate_grid_evidence(ev))
+                    # PUT is its own handler in many frameworks: measured next to PATCH whatever PATCH showed.
+                    if write_method == "PATCH":
                         put_method, put_mutations = executor.pick_write_mutations(resource, max_fields=1, methods=("PUT",))
                         if put_method == "PUT" and put_mutations and budget.can_afford(15):
                             put_op = openapi.match_path("PUT", resource.item_path)

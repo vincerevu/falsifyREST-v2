@@ -125,9 +125,9 @@ def find_item_post_actions(
     openapi: OpenAPISpec,
     item_template: str,
     priors: NamePriors | None = None,
-    methods: tuple[str, ...] = ("POST", "DELETE"),
+    methods: tuple[str, ...] = ("POST", "DELETE", "PATCH", "PUT"),
 ) -> list[Operation]:
-    """Find ``POST|DELETE <item_template>/<subaction>`` operations (excluding membership grant routes)."""
+    """Find ``POST|DELETE|PATCH|PUT <item_template>/<subaction>`` operations (excluding membership grant routes)."""
     name_priors = priors or NamePriors(enabled=True)
     actions: list[Operation] = []
     for method in methods:

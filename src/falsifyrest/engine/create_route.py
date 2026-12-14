@@ -95,7 +95,7 @@ def item_path_for(collection_path: str, item_template: str, resource_id: str) ->
     if concrete and concrete[-1] == "create":
         concrete = concrete[:-1]
     template = [s for s in item_template.strip("/").split("/") if s]
-    aligned = len(template) > len(concrete) and all(_is_param(t) or t == c for t, c in zip(template, concrete))
+    aligned = len(template) > len(concrete) and all(_is_param(t) or t == c for t, c in zip(template, concrete, strict=False))
     if not aligned and sum(_is_param(t) for t in template) == 1:
         # The item lives elsewhere (``POST /bases/{b}/tables`` reads back at ``/tables/{id}``): fill its template.
         concrete, tail = [], template

@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import json
-
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from falsifyrest.engine.create_route import item_path_for, resolve_create_op, scalar_identifier
 from falsifyrest.engine.fixture_payloads import (
     SKIP_FK_KEYS,
     UNIQUE_LIKE_KEYS,
@@ -16,7 +16,6 @@ from falsifyrest.engine.fixture_payloads import (
     is_fk_field,
     repair_payload_from_error,
 )
-from falsifyrest.engine.create_route import item_path_for, resolve_create_op, scalar_identifier
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.routes import extract_resource_id, find_item_operation
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
