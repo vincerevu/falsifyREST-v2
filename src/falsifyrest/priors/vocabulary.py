@@ -52,9 +52,33 @@ AUTH_FLOW_PATH_RE = re.compile(
 )
 SELF_OR_AUTH_PATH_RE = re.compile(r"(?i)/(me|self|whoami|profile|userinfo|login|logout|auth|token|refresh)(/|$)")
 NON_CHANNEL_PATH_RE = re.compile(r"(?i)/(health|healthz|ping|status|version|me|self|whoami|login|logout|auth|org)(/|$)")
-# Paths treated as public metadata when the spec inherits (does not state) a security requirement. This list
-# suppresses a SPEC_AUTHENTICATION verdict, so it is the one prior that reaches a conclusion; see the evaluation notes.
-PUBLIC_META_PATH_RE = re.compile(
-    r"(?:^|/)(?:version|info|healthz?|ping|status|licenses?|templates?|search|settings/(?:ui|api|attachment|repository))(?:/|$)",
-    re.IGNORECASE,
+
+# Fields whose values the server is expected to keep unique, so a copied record's value is suffixed before a
+# create. Fields the server itself reports as duplicates are learned at run time (see UNIQUE_VIOLATION_RE).
+UNIQUE_LIKE_KEYS: frozenset[str] = frozenset({"slug", "email", "username", "tag", "code", "key"})
+# Validation messages that report a duplicate value for a field.
+UNIQUE_VIOLATION_RE = re.compile(
+    r"(?i)\b(?:unique|already (?:been )?taken|already exists?|duplicated?|already in use)\b"
 )
+# Database integrity errors that a server passes through, naming the duplicated column (SQLite, PostgreSQL, MySQL).
+UNIQUE_COLUMN_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"UNIQUE constraint failed: ([\w.]+(?:, [\w.]+)*)"),
+    re.compile(r"Key \(([\w, ]+)\)=\("),
+    re.compile(r"Duplicate entry '[^']*' for key '(?:[\w]+\.)?([\w]+)'"),
+)
+
+# Name suffixes of untyped fields that take a number when the schema gives no type (payload generation only).
+NUMERIC_NAME_SUFFIXES: tuple[str, ...] = ("_qty", "qty", "_count", "_amount")
+# Static sub-path words that address a summary or setting, not a record (role lattice).
+NON_RECORD_SUBPATHS: frozenset[str] = frozenset(
+    {"health", "ping", "status", "version", "info", "me", "self", "schema", "count", "summary", "metrics",
+     "permissions", "preferences", "settings"}
+)
+# Envelope keys that carry paging or status, not record content (role lattice).
+META_ONLY_KEYS: frozenset[str] = frozenset(
+    {"total", "count", "page", "limit", "offset", "status", "ok", "success", "message", "messages", "pagination"}
+)
+# Container nouns whose path parameter is usually addressed by a name or slug rather than an id.
+NAMED_CONTAINER_PARAMS: tuple[str, ...] = ("repo", "repository", "project", "org", "organization", "team")
+# Query parameters that name the caller or the record itself, never a foreign parent.
+NON_FK_QUERY_PARAMS: frozenset[str] = frozenset({"id"}) | OWNER_FIELD_KEYS

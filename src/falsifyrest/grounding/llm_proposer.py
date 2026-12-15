@@ -527,35 +527,3 @@ class LLMProposer:
         repaired = raw.get("payload") if isinstance(raw, dict) and isinstance(raw.get("payload"), dict) else None
         self._repair_cache[op_key] = repaired
         return repaired
-
-    def propose_declared_channels(self, openapi: OpenAPISpec) -> list[DeclaredChannel]:
-        """Ask the LLM to propose alternate GET channels that exist verbatim in ``openapi``."""
-        if not self.config.enabled:
-            return []
-        get_ops = [{"path": op.path, "summary": op.summary[:120]} for op in openapi.operations_by_method("GET")]
-        if not get_ops:
-            return []
-
-        system_prompt = (
-            "You suggest alternate read channels from an OpenAPI GET list. "
-            "Return JSON: {\"channels\": [{\"name\": \"DECL_...\", \"path_template\": \"...\", \"query\": {}}]}. "
-            "Only cite paths present verbatim in the input list."
-        )
-        raw = self._invoke_json(system_prompt, json.dumps({"get_operations": get_ops}))
-        if not raw or not isinstance(raw.get("channels"), list):
-            return []
-
-        valid_paths = {op.path for op in openapi.operations_by_method("GET")}
-        validated: list[DeclaredChannel] = []
-        for idx, item in enumerate(raw["channels"]):
-            if not isinstance(item, dict):
-                continue
-            path_tpl = str(item.get("path_template", "")).strip()
-            if path_tpl not in valid_paths:
-                continue
-            raw_name = str(item.get("name", f"DECL_LLM_{idx}")).strip()
-            name = raw_name if raw_name.startswith(DECLARED_CHANNEL_PREFIX) else f"{DECLARED_CHANNEL_PREFIX}{raw_name}"
-            raw_query = item.get("query")
-            query: dict[str, Any] = dict(raw_query) if isinstance(raw_query, dict) else {}
-            validated.append(DeclaredChannel(name=name, path_template=path_tpl, query=query))
-        return validated

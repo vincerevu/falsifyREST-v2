@@ -124,7 +124,7 @@ def run_scan(
     llm_transport: httpx.BaseTransport | None = None,
 ) -> ScanSummary:
     """Execute the complete 5-stage falsifyREST v2 scan and persist sanitized outputs."""
-    openapi = load_openapi(config.target.openapi)
+    openapi = load_openapi(config.target.openapi, trust_security=config.target.spec_authoritative)
     budget = RequestBudget(limit=config.budget.max_requests)
     deadline = Deadline(timeout_seconds=config.budget.timeout_seconds)
     sanitizer = Sanitizer(config.collect_secrets())

@@ -7,7 +7,7 @@ from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.routes import extract_items, extract_resource_id, fill_path, find_item_operation
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
-from falsifyrest.priors.vocabulary import NESTED_OWNER_KEYS
+from falsifyrest.priors.vocabulary import NAMED_CONTAINER_PARAMS, NESTED_OWNER_KEYS
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import (
     Probe,
@@ -277,7 +277,7 @@ def extract_named_param_value(item: dict[str, Any], param_name: str) -> str | No
                     return nv.strip()
         elif isinstance(nested, str) and nested.strip():
             return nested.strip()
-    if low in ("repo", "repository", "project", "org", "organization", "team"):
+    if low in NAMED_CONTAINER_PARAMS:
         direct_keys = (param_name, low, "name", "username", "slug")
     elif low in ("username", "user"):
         direct_keys = (param_name, "username", "login")

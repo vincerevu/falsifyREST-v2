@@ -218,6 +218,16 @@ class ReadCells(CellExecutorBase):
             and all(o.is_2xx and not o.is_html for o in outcome.treatment_observations)
             and all(not eff.has_effect for eff in outcome.treatment_effects)
         ):
+            if cell.channel == Channel.LISTING.value and _is_sibling_view_listing(target_resource):
+                # ``/series/with-annotations`` next to ``/series/{id}`` is a view, not the collection: it may be
+                # filtered by the caller's own activity, so an omission there is not an exclusion.
+                return CellMeasurement(
+                    cell=cell,
+                    actor=actor_name,
+                    outcome=CellOutcome.UNAVAILABLE,
+                    statuses=outcome.treatment_statuses,
+                    detail="LISTING_OMITTED_SIBLING_VIEW",
+                )
             if any(looks_paginated_truncated(o) for o in outcome.treatment_observations):
                 return CellMeasurement(
                     cell=cell,
@@ -244,3 +254,13 @@ class ReadCells(CellExecutorBase):
             )
 
         return None
+
+
+def _is_sibling_view_listing(resource: Resource) -> bool:
+    """True when the record's listing is a word route beside its item route (``/tasks/all`` by ``/tasks/{id}``)."""
+    col = (resource.collection_path or "").split("?", 1)[0].rstrip("/")
+    item = (resource.item_path or "").split("?", 1)[0].rstrip("/")
+    if not col or not item or "/" not in col or "/" not in item:
+        return False
+    col_base, word = col.rsplit("/", 1)
+    return bool(word) and not word.startswith("{") and col_base == item.rsplit("/", 1)[0]

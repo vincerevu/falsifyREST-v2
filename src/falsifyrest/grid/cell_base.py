@@ -1,9 +1,11 @@
 """State of a cell executor and the path, query and mutation choices its experiments share."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from falsifyrest.engine.experiment import ExperimentRunner
+from falsifyrest.engine.fixture_payloads import is_fk_field
 from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.engine.observer import EffectObserver
 from falsifyrest.grid.primitives_support import (
@@ -22,6 +24,37 @@ PAGE_SIZE_PARAMS: frozenset[str] = frozenset(
     {"limit", "per_page", "perpage", "page_size", "pagesize", "size", "max_results", "maxresults"}
 )
 LARGE_PAGE_SIZE = 100
+
+
+_NUMBER_RE = re.compile(r"^-?\d+(?:[.,]\d+)?$")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+_URL_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.I)
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# String formats a free-text canary can never satisfy.
+_NON_TEXT_FORMATS = frozenset(
+    {"date", "date-time", "time", "duration", "uuid", "email", "uri", "url", "uri-reference", "hostname",
+     "ipv4", "ipv6", "byte", "binary", "password", "color"}
+)
+
+
+def _is_free_text(value: Any) -> bool:
+    """A field whose current value is prose, not a number, date, id, colour, URL, address, flag or structure."""
+    if not isinstance(value, str):
+        return value is None
+    text = value.strip()
+    return not any(
+        rx.match(text) for rx in (_NUMBER_RE, _DATE_RE, _UUID_RE, _HEX_COLOR_RE, _URL_RE, _EMAIL_RE)
+    )
+
+
+def _accepts_text(prop_schema: dict[str, Any], cur_val: Any) -> bool:
+    """A string field that takes arbitrary text, judged from its declared format/pattern and its current value."""
+    fmt = str(prop_schema.get("format") or "").lower()
+    if fmt in _NON_TEXT_FORMATS or prop_schema.get("pattern"):
+        return False
+    return _is_free_text(cur_val)
 
 
 class CellExecutorBase:
@@ -140,55 +173,75 @@ class CellExecutorBase:
         max_fields: int = 4,
         methods: tuple[str, ...] = ("PATCH", "PUT", "POST"),
     ) -> tuple[str | None, list[dict[str, Any]]]:
-        """Return ``(method, [changes_dict, ...])`` covering distinct writable fields in schema."""
+        """Return ``(method, [changes_dict, ...])`` covering distinct writable fields in schema. Fields are tried
+        in order: text, enum and flag fields, then numbers, then untyped ones; an untyped field holding a
+        structure only when nothing else exists. Fields the server refused for this operation are skipped."""
         current = resource.body if isinstance(resource.body, dict) else {}
+        pool = self.fixtures.seed_pool
+        known_stems = set(pool.stems().keys()) if pool is not None else set()
         for method in methods:
             resolved = self.fixtures.resolve_update_op(resource.item_path, method=method)
             if resolved is None:
                 continue
             chosen_method, _target_path, op = resolved
-            if not isinstance(op.request_schema, dict):
-                continue
-            props = op.request_schema.get("properties")
+            props = op.request_schema.get("properties") if isinstance(op.request_schema, dict) else None
             if not isinstance(props, dict):
                 continue
-            candidates: list[dict[str, Any]] = []
+            rejected = self.fixtures.rejected_write_fields(op.key)
+            buckets: dict[str, list[dict[str, Any]]] = {"known": [], "numeric": [], "unknown": [], "last": []}
             ordered_props = sorted(
                 props.items(),
                 key=lambda kv: (0 if kv[0].lower() in PREFERRED_EDIT_TEXT_FIELDS else 1),
             )
             for prop_name, prop_schema in ordered_props:
-                if len(candidates) >= max_fields:
-                    break
-                if not isinstance(prop_schema, dict) or prop_schema.get("readOnly"):
+                if not isinstance(prop_schema, dict) or prop_schema.get("readOnly") or prop_name in rejected:
                     continue
-                low_name = prop_name.lower()
-                if low_name in ("id", "uuid", "_id"):
+                if prop_name.lower() in ("id", "uuid", "_id"):
                     continue
-                cur_val = current.get(prop_name)
-                enum_vals = prop_schema.get("enum")
-                ptype = prop_schema.get("type")
-                if isinstance(enum_vals, list) and enum_vals:
-                    alt = next((v for v in enum_vals if v != cur_val), enum_vals[0])
-                    candidates.append({prop_name: alt})
-                elif ptype == "boolean":
-                    candidates.append({prop_name: not bool(cur_val)})
-                elif ptype == "string" or (
-                    ptype is None
-                    and not low_name.endswith(("_id", "id", "_date", "date", "_qty", "qty", "_count", "_months", "cost"))
-                ):
-                    # Handle plain-string access/status fields whose schema omits explicit enum
-                    if self.priors.is_access_control_field(prop_name) and isinstance(cur_val, str):
-                        alt_val = "PUBLIC" if cur_val.upper() != "PUBLIC" else "PRIVATE"
-                        candidates.append({prop_name: alt_val})
-                    elif low_name in ("rowstatus", "status") and isinstance(cur_val, str):
-                        alt_val = "ARCHIVED" if cur_val.upper() != "ARCHIVED" else "NORMAL"
-                        candidates.append({prop_name: alt_val})
-                    else:
-                        candidates.append({prop_name: f"falsifyrest-canary-{prop_name}"})
+                hit = self._write_candidate(prop_name, prop_schema, current.get(prop_name), known_stems)
+                if hit is not None:
+                    buckets[hit[0]].append({prop_name: hit[1]})
+            candidates = (buckets["known"] + buckets["numeric"] + buckets["unknown"] or buckets["last"])[:max_fields]
             if candidates:
                 return chosen_method, candidates
         return None, []
+
+    def _write_candidate(
+        self, prop_name: str, prop_schema: dict[str, Any], cur_val: Any, known_stems: set[str]
+    ) -> tuple[str, Any] | None:
+        """``(bucket, new value)`` for one writable field, judged from its declared type, format and value."""
+        low_name = prop_name.lower()
+        enum_vals = prop_schema.get("enum")
+        ptype = prop_schema.get("type")
+        id_like = low_name.endswith(("_id", "id"))
+        if isinstance(enum_vals, list) and enum_vals:
+            return "known", next((v for v in enum_vals if v != cur_val), enum_vals[0])
+        if ptype == "boolean" or (ptype is None and isinstance(cur_val, bool)):
+            return "known", not bool(cur_val)
+        if ptype in ("integer", "number") or (ptype is None and isinstance(cur_val, (int, float))):
+            # A number that names another record is a reference, not a value: changing it is FK injection.
+            if is_fk_field(prop_name, {**prop_schema, "type": ptype or "integer"}, known_stems):
+                return None
+            if not isinstance(cur_val, (int, float)) or isinstance(cur_val, bool):
+                return None
+            maximum = prop_schema.get("maximum")
+            bumped = cur_val + 1
+            return "numeric", cur_val - 1 if isinstance(maximum, (int, float)) and bumped > maximum else bumped
+        if ptype not in ("string", None) or id_like:
+            return None
+        if _accepts_text(prop_schema, cur_val):
+            # Plain-string access/status fields whose schema omits an explicit enum
+            if self.priors.is_access_control_field(prop_name) and isinstance(cur_val, str):
+                return "known", "PUBLIC" if cur_val.upper() != "PUBLIC" else "PRIVATE"
+            if low_name.endswith("status") and isinstance(cur_val, str) and cur_val.upper() != "ARCHIVED":
+                return "known", "ARCHIVED"
+            self._seq += 1
+            bucket = "known" if (ptype == "string" or isinstance(cur_val, str)) else "unknown"
+            return bucket, f"falsifyrest-canary-{prop_name}-{self._seq}"
+        if isinstance(cur_val, (list, dict)) and not prop_schema.get("format"):
+            self._seq += 1
+            return "last", f"falsifyrest-canary-{prop_name}-{self._seq}"
+        return None
 
     def _pick_write_mutation(self, resource: Resource) -> tuple[str | None, dict[str, Any]]:
         method, mutations = self.pick_write_mutations(resource, max_fields=1)

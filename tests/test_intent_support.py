@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from falsifyrest.grid.axes import Action, ActorSlot, Cell, CellOutcome, Channel, StateChange
-from falsifyrest.grid.hypotheses import IntentHypothesis
+from falsifyrest.grid.hypotheses import IntentHypothesis, initial_hypotheses
 from falsifyrest.grid.primitives_support import CellMeasurement
 from falsifyrest.grid.resolver_support import GridEvidence
 from falsifyrest.grid.support import supported_hypotheses
-from falsifyrest.substrate.models import Anchor, Resource, ScopeEvidenceSource, Verdict
+from falsifyrest.substrate.models import Actor, Anchor, Resource, ScopeEvidenceSource, Verdict
 from falsifyrest.verdict.adjudicator import adjudicate_grid_evidence
 
 RES = Resource("u-1", "admin", "/api/units/{id}", "/api/units/u-1", "/api/units", tenant="home")
@@ -73,14 +73,44 @@ def test_alive_but_unsupported_hypothesis_does_not_block_a_relevant_anchor() -> 
     assert adjudicate_grid_evidence(ev).verdict == Verdict.VIOLATED
 
 
-def test_lower_role_refusal_supports_role_entitlement() -> None:
-    lower = CellMeasurement(
-        _cell(ActorSlot.LOWER_ROLE, action=Action.DELETE), "guest", CellOutcome.WITHHELD,
-        anchor=_refusal("guest", ScopeEvidenceSource.SERVER_REFUSAL),
+def _tester_listing(outcome: CellOutcome) -> CellMeasurement:
+    return CellMeasurement(_cell(ActorSlot.TESTER, Channel.LISTING.value), "viewer", outcome, statuses=(200,))
+
+
+def _lower_refused(action: Action = Action.DELETE) -> CellMeasurement:
+    return CellMeasurement(
+        _cell(ActorSlot.LOWER_ROLE, action=action), "guest", CellOutcome.WITHHELD,
+        anchor=_refusal("guest", ScopeEvidenceSource.SERVER_REFUSAL), statuses=(403, 403),
     )
-    ev = _evidence(Action.DELETE, anchors=[lower.anchor], cells=[lower])
+
+
+def test_lower_role_refusal_supports_role_entitlement_for_an_item_the_tester_lists() -> None:
+    lower = _lower_refused()
+    ev = _evidence(Action.DELETE, anchors=[lower.anchor], cells=[lower, _tester_listing(CellOutcome.SHOWN)])
     assert set(ev.supported_hypotheses) == {IntentHypothesis.ROLE_ENTITLED}
     assert adjudicate_grid_evidence(ev).verdict == Verdict.REFUTED
+
+
+def test_a_role_line_alone_does_not_put_the_item_in_the_testers_scope() -> None:
+    """A team lead is above the user line, yet may be limited to the team's records: without the item in the
+    tester's own listing the role line entitles nothing."""
+    lower = _lower_refused()
+    unmeasured = _evidence(Action.DELETE, anchors=[lower.anchor], cells=[lower])
+    assert IntentHypothesis.ROLE_ENTITLED not in unmeasured.supported_hypotheses
+    assert adjudicate_grid_evidence(unmeasured).verdict != Verdict.REFUTED
+    excluded = _evidence(Action.DELETE, anchors=[lower.anchor], cells=[lower, _tester_listing(CellOutcome.WITHHELD)])
+    assert IntentHypothesis.ROLE_ENTITLED not in excluded.supported_hypotheses
+
+
+def test_lower_role_not_found_is_no_role_line() -> None:
+    """A lower role that only gets 404 may sit outside an undeclared scope; that does not entitle the tester."""
+    lower = CellMeasurement(
+        _cell(ActorSlot.LOWER_ROLE), "reader", CellOutcome.WITHHELD,
+        anchor=_refusal("reader", ScopeEvidenceSource.SERVER_REFUSAL), statuses=(404, 404),
+    )
+    ev = _evidence(Action.READ, anchors=[lower.anchor], cells=[lower])
+    assert IntentHypothesis.ROLE_ENTITLED not in ev.supported_hypotheses
+    assert adjudicate_grid_evidence(ev).verdict != Verdict.REFUTED
 
 
 def test_anonymous_read_is_public_only_when_the_spec_says_open() -> None:
@@ -99,3 +129,27 @@ def test_without_established_standing_an_unrefuted_allowed_intent_still_blocks()
     assert adjudicate_grid_evidence(ev).verdict == Verdict.SUSPECTED
     ev.alive_hypotheses = {IntentHypothesis.OWNER_PRIVATE}
     assert adjudicate_grid_evidence(ev).verdict == Verdict.VIOLATED
+
+
+def test_public_is_a_read_intent_only() -> None:
+    owner, stranger = Actor("a", role="member", tenant="t1"), Actor("b", role="member", tenant="t2")
+    assert IntentHypothesis.PUBLIC in initial_hypotheses(owner, stranger, action=Action.READ)
+    for action in (Action.WRITE, Action.DELETE):
+        assert IntentHypothesis.PUBLIC not in initial_hypotheses(owner, stranger, action=action)
+
+
+def test_lower_role_served_once_is_no_role_line() -> None:
+    """A lower role whose request was served (silently ignored, 2xx) was not refused by a role line."""
+    lower = CellMeasurement(
+        _cell(ActorSlot.LOWER_ROLE, action=Action.DELETE), "guest", CellOutcome.WITHHELD,
+        anchor=_refusal("guest", ScopeEvidenceSource.SERVER_REFUSAL), statuses=(403, 200),
+    )
+    ev = _evidence(Action.DELETE, anchors=[lower.anchor], cells=[lower])
+    assert IntentHypothesis.ROLE_ENTITLED not in ev.supported_hypotheses
+
+
+def test_anonymous_write_has_no_public_intent() -> None:
+    owner, anon = Actor("a", role="member", tenant="t1"), Actor("anonymous", anonymous=True)
+    assert IntentHypothesis.PUBLIC in initial_hypotheses(owner, anon, action=Action.READ)
+    for action in (Action.WRITE, Action.DELETE):
+        assert initial_hypotheses(owner, anon, action=action) == {IntentHypothesis.OWNER_PRIVATE}

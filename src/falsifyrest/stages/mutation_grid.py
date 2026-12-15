@@ -24,7 +24,7 @@ from falsifyrest.substrate.models import (
     Resource,
     unwrap_object,
 )
-from falsifyrest.substrate.openapi import OpenAPISpec
+from falsifyrest.substrate.openapi import OpenAPISpec, match_trailing_slash
 from falsifyrest.verdict.adjudicator import (
     adjudicate_grid_evidence,
 )
@@ -106,6 +106,12 @@ def stage_mutation_grid(
                 w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
                 if write_method and write_mutations and w_key not in tested_mutation_ops:
                     tested_mutation_ops.add(w_key)
+                    # Fields the owner's own update was refused for are dropped before the next tester.
+                    fresh_method, fresh_mutations = executor.pick_write_mutations(
+                        resource, max_fields=config.grid.max_write_fields, methods=(write_method,)
+                    )
+                    if fresh_method == write_method and fresh_mutations:
+                        write_mutations = fresh_mutations
                     for idx, changes in enumerate(write_mutations):
                         if not budget.can_afford(15):
                             raise BudgetExhaustedError("Budget exhausted before WRITE case")
@@ -174,7 +180,8 @@ def stage_mutation_grid(
                     ref_op = post_assoc or del_assoc
                     if ref_op is None or len(ref_op.path_params) < 2:
                         continue
-                    p1_name, p2_name = ref_op.path_params[0], ref_op.path_params[1]
+                    # The child is the route's last parameter; the parent is this resource's own concrete item path.
+                    p2_name = ref_op.path_params[-1]
                     child_ids = resolve_assoc_child_ids(
                         rel_seg,
                         p2_name,
@@ -187,7 +194,7 @@ def stage_mutation_grid(
                     if not child_ids:
                         continue
                     concrete_paths = [
-                        assoc_tpl.replace(f"{{{p1_name}}}", resource.resource_id).replace(f"{{{p2_name}}}", cid)
+                        match_trailing_slash(f"{resource.item_path.rstrip('/')}/{rel_seg}/{cid}", assoc_tpl)
                         for cid in child_ids
                     ]
                     for a_op in (post_assoc, del_assoc):

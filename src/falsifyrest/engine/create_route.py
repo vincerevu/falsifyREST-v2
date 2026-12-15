@@ -71,7 +71,7 @@ def resolve_create_op(openapi: OpenAPISpec, collection_path: str) -> tuple[Opera
     item_op = find_item_operation(openapi, base)
     if item_op is None:
         return None
-    # The collection's own template: as many segments of the item route as ``base`` has (``/tools/id/{id}`` -> ``/tools``).
+    # The collection's own template: as many segments of the item route as ``base`` has (``/widgets/id/{id}`` -> ``/widgets``).
     item_base = "/" + "/".join(item_op.path.strip("/").split("/")[: len(base.strip("/").split("/"))])
     creator = _item_shaped_creator(openapi, item_base, item_op)
     if creator is None:
@@ -81,7 +81,7 @@ def resolve_create_op(openapi: OpenAPISpec, collection_path: str) -> tuple[Opera
 
 
 def scalar_identifier(body: object) -> str | None:
-    """A create response that is the new identifier alone (``"my-recipe-2"`` or ``42``), as a string."""
+    """A create response that is the new identifier alone (``"my-item-2"`` or ``42``), as a string."""
     if isinstance(body, bool) or not isinstance(body, (str, int)):
         return None
     text = str(body).strip()
@@ -90,7 +90,7 @@ def scalar_identifier(body: object) -> str | None:
 
 def item_path_for(collection_path: str, item_template: str, resource_id: str) -> str:
     """The concrete item path: the collection's concrete segments, then the rest of the item template with the
-    last parameter set to ``resource_id`` (``/tools`` + ``/tools/id/{id}`` -> ``/tools/id/<rid>``)."""
+    last parameter set to ``resource_id`` (``/widgets`` + ``/widgets/id/{id}`` -> ``/widgets/id/<rid>``)."""
     concrete = [s for s in collection_path.strip("/").split("/") if s]
     if concrete and concrete[-1] == "create":
         concrete = concrete[:-1]

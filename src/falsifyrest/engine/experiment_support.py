@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from falsifyrest.engine.observer import EffectResult, canonical_fingerprint
-from falsifyrest.substrate.models import Observation, unwrap_object
+from falsifyrest.substrate.models import Observation, is_soft_error_obs, unwrap_object
 
 OPPOSITE_VALUE_PAIRS: dict[str, str] = {
     "PRIVATE": "PUBLIC",
@@ -146,12 +146,17 @@ def summarize_trials(
             treatment_observations=tuple(treatment_obs),
             treatment_effects=tuple(treatment_effects),
         )
-    if treatment_obs and all(o.is_denied for o in treatment_obs):
+    # The owner's identical request changed the record and the tester's, accepted every time, changed nothing:
+    # the server applied its scope without saying so. Same field, same observer, so the change was observable.
+    ignored = bool(treatment_obs) and len(treatment_effects) == len(treatment_obs) and all(
+        o.is_2xx and not is_soft_error_obs(o) for o in treatment_obs
+    ) and all(not e.has_effect and e.kind in ("WRITE", "DELETE", "POST_ACTION") for e in treatment_effects)
+    if treatment_obs and (ignored or all(o.is_denied for o in treatment_obs)):
         return ExperimentOutcome(
             status="DENIED_REPRODUCED",
             control_ok=True,
             identity_verified=True,
-            reason="ALL_TREATMENTS_DENIED",
+            reason="ALL_TREATMENTS_IGNORED" if ignored else "ALL_TREATMENTS_DENIED",
             control_observation=control_obs,
             treatment_observations=tuple(treatment_obs),
             treatment_effects=tuple(treatment_effects),

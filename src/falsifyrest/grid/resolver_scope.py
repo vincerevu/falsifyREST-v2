@@ -107,7 +107,7 @@ class ScopeResolver:
         write_changes: dict[str, Any] | None = None,
         write_method: str | None = None,
     ) -> CachedScopeResolution:
-        action_kind = "READ" if action == Action.READ else "MUTATE"
+        action_kind = action.value
         cache_key = (resource.operation_path, resource.resource_id, tester_actor.name, action_kind, spec_requires_auth)
         cached = self._scope_cache.get(cache_key)
         if cached is not None:
@@ -120,7 +120,7 @@ class ScopeResolver:
             and tester_actor.tenant is not None
             and owner_actor.tenant == tester_actor.tenant
         )
-        alive = initial_hypotheses(owner_actor, tester_actor, spec_requires_auth=spec_requires_auth)
+        alive = initial_hypotheses(owner_actor, tester_actor, spec_requires_auth=spec_requires_auth, action=action)
         refuted: set[IntentHypothesis] = set()
         candidates = build_candidate_cells(
             resource=resource,
@@ -219,6 +219,7 @@ class ScopeResolver:
         )
         if (
             not anchors
+            and owner_actor.tenant is not None
             and not same_tenant
             and action in (Action.WRITE, Action.DELETE)
             and ActorSlot.LOWER_ROLE in slots

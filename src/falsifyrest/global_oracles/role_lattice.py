@@ -10,7 +10,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
-from falsifyrest.priors.vocabulary import SELF_OR_AUTH_PATH_RE
+from falsifyrest.priors.vocabulary import META_ONLY_KEYS, NON_RECORD_SUBPATHS, SELF_OR_AUTH_PATH_RE
 from falsifyrest.substrate.models import (
     COLLECTION_ENVELOPE_KEYS,
     PRIMARY_ID_KEYS,
@@ -26,28 +26,6 @@ from falsifyrest.substrate.models import (
 _SECRET_VALUE_RE = re.compile(
     r"^(eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}|(sk|pk|tok|key|secret)_[A-Za-z0-9_-]{8,})$"
 )
-_NON_RECORD_SUBPATHS: frozenset[str] = frozenset(
-    {
-        "health",
-        "ping",
-        "status",
-        "version",
-        "info",
-        "me",
-        "self",
-        "schema",
-        "count",
-        "summary",
-        "metrics",
-        "permissions",
-        "preferences",
-        "settings",
-    }
-)
-_META_ONLY_KEYS: frozenset[str] = frozenset(
-    {"total", "count", "page", "limit", "offset", "status", "ok", "success", "message", "messages", "pagination"}
-)
-
 
 @dataclass(frozen=True)
 class RoleAnomaly:
@@ -120,7 +98,7 @@ def _has_non_empty_records(obs: Observation) -> bool:
         list_vals = [v for v in body.values() if isinstance(v, list)]
         if list_vals:
             return any(len(v) > 0 for v in list_vals)
-        non_meta = {k: v for k, v in body.items() if k.lower() not in _META_ONLY_KEYS and v not in (None, "", [], {})}
+        non_meta = {k: v for k, v in body.items() if k.lower() not in META_ONLY_KEYS and v not in (None, "", [], {})}
         return bool(non_meta)
     return False
 
@@ -417,6 +395,20 @@ def _extract_response_item_ids(obs: Observation) -> set[str]:
     return ids
 
 
+# Verb prefixes of RPC-style sub-routes (``get-preferences``, ``update_settings``): the noun after them names
+# what the route serves.
+_RPC_VERB_PREFIXES: frozenset[str] = frozenset({"get", "set", "update", "save", "fetch", "list", "my"})
+
+
+def is_non_record_subpath(subpath: str) -> bool:
+    """True when a static sub-route serves caller or service data (``preferences``, ``get-preferences``)."""
+    low = subpath.lower()
+    if low in NON_RECORD_SUBPATHS:
+        return True
+    tokens = [t for t in re.split(r"[-_.]", low) if t]
+    return len(tokens) >= 2 and tokens[0] in _RPC_VERB_PREFIXES and "_".join(tokens[1:]) in NON_RECORD_SUBPATHS
+
+
 def _looks_self_scoped_static_child(
     m: _TenantRoleMatrix,
     *,
@@ -508,7 +500,7 @@ def _detect_concept_splits(
                         subpath = tail_parts[1]
                     else:
                         continue
-                    if subpath.lower() in _NON_RECORD_SUBPATHS:
+                    if is_non_record_subpath(subpath):
                         continue
                     a_obs = m.role_allows.get((role, a_op), [])
                     if not any(_has_non_empty_records(o) for o in a_obs):
@@ -552,7 +544,7 @@ def _detect_concept_splits(
                     if not p_path.startswith(base_path + "/"):
                         continue
                     p_sub = p_path[len(base_path) + 1 :]
-                    if "/" in p_sub or p_sub.lower() in _NON_RECORD_SUBPATHS:
+                    if "/" in p_sub or is_non_record_subpath(p_sub):
                         continue
                 p_obs = m.role_allows.get((role, p_op), [])
                 if not p_obs or not any(_has_non_empty_records(o) or o.status_code == 201 for o in p_obs):

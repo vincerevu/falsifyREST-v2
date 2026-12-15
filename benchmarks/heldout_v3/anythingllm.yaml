@@ -1,0 +1,26 @@
+# Held-out v3 base config for anythingllm (written 2026-12-15, before any frozen-tool run on this lab).
+# Protected operations end the actors' sessions or the lab itself; GT endpoints are never protected.
+# openapi sha256: ce746f63096e1cb0e7e2eb2a3a7c510fd983474ffb523c27bda8df9c53c5b52f
+target:
+  base_url: set-by-runner
+  openapi: C:/falsifyREST-runs/v2-heldout-v3-03e8c66-luna-20261213/specs/anythingllm.openapi.json
+  disposable: true
+output_dir: set-by-runner
+actors: []
+llm:
+  enabled: true
+  provider: openai_responses
+  model: gpt-6-luna
+  base_url: https://lab-project-001.openai.azure.com/openai/v1/responses
+  api_key_env: FALSIFYREST_LLM_API_KEY
+  cache_dir: set-by-runner
+safety:
+  protected_operations:
+  - DELETE /api/admin/user/{id}
+  - DELETE /api/v1/admin/users/{id}
+  - POST /api/system/update-env
+  - POST /api/v1/system/update-env
+  - POST /api/system/enable-multi-user
+  - POST /api/system/update-password
+  - POST /api/system/reset-password
+  - POST /api/system/recover-account

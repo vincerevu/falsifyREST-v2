@@ -357,7 +357,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -409,7 +408,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -461,7 +459,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -513,7 +510,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -564,8 +560,7 @@
     204
    ],
    "refuted_hypotheses": [
-    "FIELD_PRIVATE",
-    "PUBLIC"
+    "FIELD_PRIVATE"
    ],
    "same_tenant": false,
    "spec_requires_auth": true
@@ -614,8 +609,7 @@
     204
    ],
    "refuted_hypotheses": [
-    "FIELD_PRIVATE",
-    "PUBLIC"
+    "FIELD_PRIVATE"
    ],
    "same_tenant": false,
    "spec_requires_auth": true
@@ -665,7 +659,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -1558,35 +1551,25 @@
   "violation_basis": "BEHAVIORAL_SCOPE"
  },
  {
-  "anchors": [
-   {
-    "actor": "anonymous",
-    "detail": "Anonymous 2xx effect on OpenAPI auth-required endpoint",
-    "kind": "SPEC_AUTHENTICATION",
-    "operation": "GET /api/metrics",
-    "source": null,
-    "statuses": [
-     200,
-     200
-    ]
-   }
-  ],
+  "anchors": [],
   "case_id": "noauth:GET /api/metrics:anonymous",
-  "confidence": 100,
-  "evidence_tier": "REFUSAL_ANCHORED",
+  "confidence": 75,
+  "evidence_tier": null,
   "measurements": {
+   "authenticated_samples": 8,
    "primary_statuses": [
     200,
     200
    ],
-   "spec_requires_auth": true
+   "spec_requires_auth": true,
+   "uniform_non_subject": true
   },
   "operation": "GET /api/metrics",
   "owner": null,
-  "reason": "SPEC_AUTHENTICATION_VIOLATION",
+  "reason": "ANONYMOUS_UNIFORM_NON_SUBJECT_CONTENT",
   "tester": "anonymous",
-  "verdict": "VIOLATED",
-  "violation_basis": "SPEC_AUTHENTICATION"
+  "verdict": "SUSPECTED",
+  "violation_basis": null
  },
  {
   "anchors": [
@@ -2390,6 +2373,17 @@
      403,
      403
     ]
+   },
+   {
+    "actor": "peer_a",
+    "detail": "Resource body owner field matches 'alice', not 'peer_a'",
+    "kind": "OWNER_FIELD",
+    "operation": "GET /api/team-notes/{id}",
+    "source": "OWNER_FIELD_MISMATCH",
+    "statuses": [
+     200,
+     200
+    ]
    }
   ],
   "case_id": "grid:GET /api/team-notes/{id}:note-1:peer_a",
@@ -2473,7 +2467,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "TENANT_SHARED"
    ],
    "relevant_actors": [
@@ -2531,7 +2524,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "TENANT_SHARED"
    ],
    "relevant_actors": [
@@ -2589,7 +2581,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "TENANT_SHARED"
    ],
    "relevant_actors": [
@@ -2647,7 +2638,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "TENANT_SHARED"
    ],
    "relevant_actors": [
@@ -2705,7 +2695,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -2761,7 +2750,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -2817,7 +2805,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -2874,7 +2861,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -2929,8 +2915,7 @@
     200
    ],
    "refuted_hypotheses": [
-    "FIELD_PRIVATE",
-    "PUBLIC"
+    "FIELD_PRIVATE"
    ],
    "same_tenant": false,
    "spec_requires_auth": true
@@ -2980,8 +2965,7 @@
     200
    ],
    "refuted_hypotheses": [
-    "FIELD_PRIVATE",
-    "PUBLIC"
+    "FIELD_PRIVATE"
    ],
    "same_tenant": false,
    "spec_requires_auth": true
@@ -3031,8 +3015,7 @@
     200
    ],
    "refuted_hypotheses": [
-    "FIELD_PRIVATE",
-    "PUBLIC"
+    "FIELD_PRIVATE"
    ],
    "same_tenant": false,
    "spec_requires_auth": true
@@ -3082,8 +3065,7 @@
     200
    ],
    "refuted_hypotheses": [
-    "FIELD_PRIVATE",
-    "PUBLIC"
+    "FIELD_PRIVATE"
    ],
    "same_tenant": false,
    "spec_requires_auth": true
@@ -3133,7 +3115,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],
@@ -3189,7 +3170,6 @@
    ],
    "refuted_hypotheses": [
     "FIELD_PRIVATE",
-    "PUBLIC",
     "ROLE_ENTITLED",
     "TENANT_SHARED"
    ],

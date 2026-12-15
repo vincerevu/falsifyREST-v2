@@ -7,6 +7,7 @@ FIREWALL RULE (enforced by tests/test_architecture_smoke.py):
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from falsifyrest.global_oracles.object_exposure import ObjectExposureEvent
@@ -16,6 +17,7 @@ from falsifyrest.grid.axes import Action, ActorSlot, CellOutcome
 from falsifyrest.grid.hypotheses import ALLOWED_HYPOTHESES, IntentHypothesis
 from falsifyrest.grid.resolver_support import GridEvidence
 from falsifyrest.substrate.models import (
+    Anchor,
     CaseResult,
     EvidenceTier,
     ScopeEvidenceSource,
@@ -284,3 +286,86 @@ def adjudicate_object_exposure(event: ObjectExposureEvent) -> CaseResult:
         },
     )
 
+
+
+@dataclass(frozen=True)
+class StageProbeEvidence:
+    """One stage-level experiment outside the 4-axis grid, as the verdict rule sees it.
+
+    The stages run the requests and record what they measured; only this module turns that into a verdict.
+    ``kind`` is NOAUTH, CROSS_PARENT_SWAP, QUERY_FK_READ or FK_INJECTION.
+    """
+
+    kind: str
+    case_id: str
+    operation: str
+    tester: str
+    reproduced: bool  # the treatment effect held on every repetition (and matched the owner control, if any)
+    owner: str | None = None
+    resource_id: str | None = None
+    anchor: Anchor | None = None  # refusal speaking for the tester's standing (unused for NOAUTH)
+    spec_requires_auth: bool | None = None
+    explicit_security: bool = False  # NOAUTH: the operation itself states its security requirement
+    uniform_non_subject: bool = False  # NOAUTH: anonymous saw what every actor saw, with no seeded id or identity
+    statuses: tuple[int, ...] = ()
+    measurements: dict[str, Any] = field(default_factory=dict)
+
+
+_STAGE_REASONS: dict[str, str] = {
+    "CROSS_PARENT_SWAP": "REFUSAL_ANCHORED_CROSS_PARENT_SWAP",
+    "QUERY_FK_READ": "REFUSAL_ANCHORED_QUERY_FK_READ",
+    "FK_INJECTION": "REFUSAL_ANCHORED_CROSS_SCOPE_FK_INJECTION",
+}
+
+
+def _noauth_verdict(ev: StageProbeEvidence, base: dict[str, Any]) -> CaseResult | None:
+    if ev.spec_requires_auth is not True:
+        return None
+    # Sent to review, on evidence alone: the security requirement is inherited, not stated, and every caller,
+    # anonymous or not, got the same content, which carries no record or principal. Such content may be a public
+    # service page or a leak; the path name does not decide which.
+    if not ev.explicit_security and ev.uniform_non_subject:
+        return CaseResult(**base, verdict=Verdict.SUSPECTED, reason="ANONYMOUS_UNIFORM_NON_SUBJECT_CONTENT")
+    anchor = Anchor(
+        kind="SPEC_AUTHENTICATION",
+        source=None,
+        operation=ev.operation,
+        actor=ev.tester,
+        statuses=ev.statuses,
+        detail="Anonymous 2xx effect on OpenAPI auth-required endpoint",
+    )
+    return CaseResult(
+        **base,
+        verdict=Verdict.VIOLATED,
+        reason="SPEC_AUTHENTICATION_VIOLATION",
+        violation_basis=ViolationBasis.SPEC_AUTHENTICATION,
+        evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+        anchors=[anchor],
+    )
+
+
+def adjudicate_stage_probe(ev: StageProbeEvidence) -> CaseResult | None:
+    """Verdict for one stage-level experiment; ``None`` when the measurement supports no case at all."""
+    if not ev.reproduced:
+        return None
+    base: dict[str, Any] = {
+        "case_id": ev.case_id,
+        "operation": ev.operation,
+        "tester": ev.tester,
+        "owner": ev.owner,
+        "resource_id": ev.resource_id,
+        "measurements": dict(ev.measurements),
+    }
+    if ev.kind == "NOAUTH":
+        return _noauth_verdict(ev, base)
+    reason = _STAGE_REASONS.get(ev.kind)
+    if reason is None or ev.anchor is None or ev.anchor.source not in _STRONG_ANCHOR_SOURCES:
+        return None
+    return CaseResult(
+        **base,
+        verdict=Verdict.VIOLATED,
+        reason=reason,
+        violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
+        evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
+        anchors=[ev.anchor],
+    )

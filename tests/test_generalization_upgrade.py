@@ -42,6 +42,13 @@ def test_normalize_stem_and_seed_pool_index() -> None:
     assert normalize_stem("model_id") == "model"
     assert normalize_stem("/api/v1/categories") == "category"
     assert normalize_stem("status_id") == "status"
+    # Plurals in "-ses": the singular keeps its "e" unless the stem itself ends in a sibilant.
+    for plural, singular in (
+        ("/api/v2/meta/bases", "base"), ("cases", "case"), ("releases", "release"), ("houses", "house"),
+        ("addresses", "address"), ("statuses", "status"), ("processes", "process"),
+    ):
+        assert normalize_stem(plural) == singular
+        assert normalize_stem(f"{singular}Id") == singular
 
     pool = SeedPool()
     pool.record_container_id("/v1/projects/", "alice", "proj-alice")

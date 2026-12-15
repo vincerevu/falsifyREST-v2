@@ -4,8 +4,9 @@
       --base-url http://127.0.0.1:4260 --env-ps1 <load-env.ps1> --llm-cache-from <old run>/llm-cache \
       --state-reset "lab-state restore of C:/.../gt-kimai-250 into clone-kimai"
 
-The reference config is copied unchanged except for base_url, output_dir, llm.cache_dir and state_reset, so a
-behaviour-preserving code change with the same LLM cache must reproduce the reference run's verdicts.
+The reference config is copied except for base_url, output_dir, llm.cache_dir and state_reset. Sections the
+scanner now fixes in code (budget, grid, global_oracles, priors, llm.max_calls) and keys it never read are dropped
+and listed in dropped-config-keys.json, so every lab runs the one fixed method.
 """
 from __future__ import annotations
 
@@ -38,8 +39,8 @@ def _drop_unknown(cfg: dict) -> list[str]:
     sys.path.insert(0, str(REPO / "src"))
     from falsifyrest import config as c
 
-    dropped = [k for k in list(cfg) if k not in c._TOP_KEYS]
-    for k in dropped:
+    dropped = [f"{k}={cfg[k]!r}" for k in list(cfg) if k not in c._TOP_KEYS]
+    for k in [k for k in list(cfg) if k not in c._TOP_KEYS]:
         del cfg[k]
     for section, allowed in c._SECTION_KEYS.items():
         sec = cfg.get(section)
@@ -58,8 +59,7 @@ def main() -> None:
     ap.add_argument("--llm-cache-from", type=Path)
     ap.add_argument("--state-reset", required=True)
     ap.add_argument("--actors-json", type=Path, help="replace the config's actors (e.g. a clone's fresh tokens)")
-    ap.add_argument("--drop-unknown-keys", action="store_true",
-                    help="drop keys the scanner never read (older configs), so the run keeps their effective settings")
+    ap.add_argument("--lab", help="lab name: sets target.spec_authoritative from benchmarks/spec_provenance.json")
     a = ap.parse_args()
 
     out = a.out
@@ -71,13 +71,15 @@ def main() -> None:
 
     cfg = yaml.safe_load(a.ref_config.read_text(encoding="utf-8"))
     cfg["target"]["base_url"] = a.base_url
+    if a.lab:
+        prov = json.loads((Path(__file__).resolve().parent / "spec_provenance.json").read_text(encoding="utf-8"))
+        cfg["target"]["spec_authoritative"] = bool(prov[a.lab]["authoritative"])
     cfg["output_dir"] = (out / "artifacts").as_posix()
     cfg.setdefault("llm", {})["cache_dir"] = cache.as_posix()
     if a.actors_json:
         cfg["actors"] = json.loads(a.actors_json.read_text(encoding="utf-8"))
-    if a.drop_unknown_keys:
-        dropped = _drop_unknown(cfg)
-        (out / "dropped-config-keys.json").write_text(json.dumps(dropped, indent=1), encoding="utf-8")
+    dropped = _drop_unknown(cfg)
+    (out / "dropped-config-keys.json").write_text(json.dumps(dropped, indent=1), encoding="utf-8")
     cfg["state_reset"] = {"method": a.state_reset, "at": datetime.now(UTC).isoformat(timespec="seconds")}
     cfg_path = out / "config.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
@@ -91,6 +93,11 @@ def main() -> None:
             env["FALSIFYREST_LLM_API_KEY"] = str(key)
     env["PYTHONPATH"] = str(REPO / "src")
     commit = subprocess.check_output(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], text=True).strip()
+    dirty = subprocess.check_output(["git", "-C", str(REPO), "status", "--porcelain", "--", "src"], text=True).strip()
+    if dirty:
+        commit += "-dirty"
+        diff = subprocess.check_output(["git", "-C", str(REPO), "diff", "HEAD", "--", "src"], text=True)
+        (out / "code-diff.patch").write_text(diff, encoding="utf-8")
     (out / "code-commit.txt").write_text(commit, encoding="utf-8")
 
     t0 = time.time()

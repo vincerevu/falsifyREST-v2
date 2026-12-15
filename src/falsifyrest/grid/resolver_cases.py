@@ -14,13 +14,14 @@ from falsifyrest.grid.axes import (
     StateChange,
 )
 from falsifyrest.grid.hypotheses import ALLOWED_HYPOTHESES, IntentHypothesis, initial_hypotheses
+from falsifyrest.grid.predictions import predict, refutes
 from falsifyrest.grid.primitives_support import CellMeasurement, resolve_actor_slots
 from falsifyrest.grid.resolver_scope import ScopeResolver
 from falsifyrest.grid.resolver_support import (
     GridEvidence,
     is_admin_actor,
 )
-from falsifyrest.grid.support import supported_hypotheses
+from falsifyrest.grid.support import lower_role_refused, supported_hypotheses
 from falsifyrest.substrate.models import Actor, Anchor, Resource, ScopeEvidenceSource
 
 _METHOD_OF = {Action.READ: "GET", Action.WRITE: "PATCH", Action.DELETE: "DELETE"}
@@ -149,7 +150,9 @@ class CaseResolver(ScopeResolver):
     ) -> GridEvidence:
         """An anonymous success: anchored by the spec's auth requirement, or by a refusal on the collection."""
         spec_requires_auth = evidence.spec_requires_auth
-        evidence.alive_hypotheses = initial_hypotheses(owner_actor, tester_actor, spec_requires_auth=spec_requires_auth)
+        evidence.alive_hypotheses = initial_hypotheses(
+            owner_actor, tester_actor, spec_requires_auth=spec_requires_auth, action=evidence.action
+        )
         evidence.refuted_hypotheses = set()
         resource = evidence.resource
         if spec_requires_auth is True:
@@ -229,6 +232,8 @@ class CaseResolver(ScopeResolver):
             evidence.alive_hypotheses.add(IntentHypothesis.ROLE_ENTITLED)
             evidence.refuted_hypotheses.discard(IntentHypothesis.ROLE_ENTITLED)
         evidence.relevant_actors = self._relevant_actors(owner_actor, tester_actor)
+        if not admin_entitled:
+            self._measure_tester_listing_for_role_line(evidence, tester_actor)
         evidence.supported_hypotheses = supported_hypotheses(evidence, admin_entitled=admin_entitled)
         if admin_entitled:
             return [evidence]
@@ -249,6 +254,26 @@ class CaseResolver(ScopeResolver):
             declared_channels=declared_channels,
         )
         return [evidence] if leak is None else [evidence, leak]
+
+    def _measure_tester_listing_for_role_line(self, evidence: GridEvidence, tester_actor: Actor) -> None:
+        """A role line (a lower role refused) entitles the tester only to items in the tester's scope: measure the
+        tester's own listing when the scope step did not, so the item itself shows whether it is in that scope."""
+        resource = evidence.resource
+        if not resource.collection_path or not lower_role_refused(evidence):
+            return
+        if any(m.cell.actor_slot == ActorSlot.TESTER and m.cell.channel == Channel.LISTING.value
+               for m in evidence.measurements):
+            return
+        cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.LISTING.value, state=StateChange.DEFAULT,
+                    action=Action.READ)
+        m = self.executor.execute(cell, resource=resource, actor_name=tester_actor.name)
+        evidence.measurements.append(m)
+        if m.anchor is not None:
+            evidence.anchors.append(m.anchor)
+        for hyp in list(evidence.alive_hypotheses):
+            if refutes(predict(cell, hyp, spec_requires_auth=evidence.spec_requires_auth), m.outcome):
+                evidence.alive_hypotheses.discard(hyp)
+                evidence.refuted_hypotheses.add(hyp)
 
     def _admin_entitled(self, evidence: GridEvidence, owner_actor: Actor, tester_actor: Actor) -> bool:
         """Privilege direction: inside one tenant, an admin reaching a non-admin's object is expected
@@ -278,7 +303,7 @@ class CaseResolver(ScopeResolver):
         through its own collection listing instead: ``(cell, measurement, "GET <listing template>")``."""
         path = resource.collection_path
         listing_op = self.executor.openapi.match_path("GET", path) if path else None
-        if listing_op is None or listing_op.path == resource.operation_path:
+        if not path or listing_op is None or listing_op.path == resource.operation_path:
             return None
         cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.LISTING.value, state=StateChange.DEFAULT,
                     action=Action.READ)

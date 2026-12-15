@@ -14,7 +14,10 @@ from falsifyrest.engine.fixture_payloads import (
     clone_seed_body_for_create,
     coerce_fk_value,
     is_fk_field,
+    rejected_fields,
     repair_payload_from_error,
+    sanitize_named_identifier,
+    unique_violation_fields,
 )
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.routes import extract_resource_id, find_item_operation
@@ -59,6 +62,23 @@ class FixtureManager:
         self._llm_repair_fn: Any = None
         self._create_winners: dict[str, str] = {}
         self._rejected_bodies: dict[tuple[str, str, str], Any] = {}
+        # Fields the server reported as duplicate values; copied records get these suffixed on the next create.
+        self._learned_unique: set[str] = set()
+        # Write fields an owner's own update was refused for, by update operation: never picked again as a canary.
+        self._rejected_write: dict[str, set[str]] = {}
+
+    def rejected_write_fields(self, op_key: str) -> frozenset[str]:
+        """Fields the server named when it refused an update on ``op_key`` (learned from its own messages)."""
+        return frozenset(self._rejected_write.get(op_key, ()))
+
+    def _note_write_rejection(self, op_key: str, changes: dict[str, Any], obs: Observation) -> None:
+        if not (obs.status_code in (400, 422) or is_soft_error_obs(obs)):
+            return
+        if unique_violation_fields(obs.body_json):
+            return
+        named = rejected_fields(changes, obs.body_json, obs.body_text)
+        if named:
+            self._rejected_write.setdefault(op_key, set()).update(named)
 
     def register_value_dictionary(self, values: dict[str, Any]) -> None:
         """Register DeepREST-style domain value defaults for untyped/string schema fields."""
@@ -142,6 +162,7 @@ class FixtureManager:
             # or an observed real scalar value.
             if (
                 key.lower() not in UNIQUE_LIKE_KEYS
+                and key not in self._learned_unique
                 and isinstance(filled[key], str)
                 and filled[key].endswith("-val")
             ):
@@ -210,7 +231,8 @@ class FixtureManager:
                 )
                 if _rejected_body(obs):
                     self._rejected_bodies[memo_key] = obs.body_json
-                    last_error = obs.body_json
+                    self._learned_unique |= unique_violation_fields(obs.body_json, obs.body_text)
+                    last_error = obs.body_json if obs.body_json is not None else {"message": obs.body_text}
                 elif obs.is_2xx:
                     self._create_winners[post_op.key] = stage
                     if stage == "create_llm_repair":
@@ -234,12 +256,16 @@ class FixtureManager:
             body = ctx.payload(self)
         elif stage == "create_repair":
             body = repair_payload_from_error(ctx.payload(self), last_error, op.request_schema, self.seed_pool, owner, seed)
+            if body is None:
+                body = sanitize_named_identifier(ctx.payload(self), json.dumps(last_error, default=str))
         elif stage == "create_retry":
             template = self._seed_templates.get(ctx.lookup.rstrip("/"))
             if not template:
                 return None
             base = ctx.base if isinstance(ctx.base, dict) else {}
-            body = {**base, **clone_seed_body_for_create(template, overrides=overrides, seed=seed)}
+            body = {**base, **clone_seed_body_for_create(
+                template, overrides=overrides, seed=seed, unique_keys=self._learned_unique
+            )}
         elif stage == "create_sample":
             sample = self._sample_payloads.get(op.key)
             body = {**sample, **(overrides or {})} if sample else None
@@ -318,7 +344,7 @@ class FixtureManager:
             return None
         item_path = item_path_for(collection_path, item_op.path, rid)
         if not isinstance(created_body, dict):
-            # The server answered with the new identifier alone ("my-recipe-2"): the item read-back must confirm it.
+            # The server answered with the new identifier alone ("my-item-2"): the item read-back must confirm it.
             created_body = self._read_back(owner, item_op, item_path)
             if created_body is None:
                 return None
@@ -510,6 +536,10 @@ class FixtureManager:
                             tag=tag,
                         )
                     )
+            if actor == fixture.resource.owner:
+                # Only the owner's own refusal says the field cannot be written; a tester's refusal is the very
+                # authorization check later testers must still meet.
+                self._note_write_rejection(op.key, changes, obs)
             return obs
         except ProtectedOperationError:
             return None
@@ -582,8 +612,9 @@ _STAGES_NEEDING_ERROR = frozenset({"create_repair", "create_llm_repair"})
 
 
 def _rejected_body(obs: Observation) -> bool:
-    """The server refused the body itself (validation), so another body may succeed."""
-    return obs.status_code in (400, 422) or is_soft_error_obs(obs)
+    """The server refused the body itself (validation, or an internal error such as a uniqueness clash surfacing
+    as a 500), so another body may succeed. Gateway errors (502-504) are transient and say nothing about the body."""
+    return obs.status_code in (400, 409, 422, 500) or is_soft_error_obs(obs)
 
 
 def _canonical(body: Any) -> str:

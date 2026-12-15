@@ -180,9 +180,13 @@ class IdentityBinder:
                 return k
         return None
 
-    @property
-    def has_principal_collision(self) -> bool:
-        return self._collision_detected
+    def known_identity_values(self) -> set[str]:
+        """Principals and unique scalar values of every identity verified so far (no requests are sent)."""
+        values: set[str] = set()
+        for ident in self._cache.values():
+            values.add(ident.principal)
+            values.update(ident.unique_values)
+        return {v for v in values if v}
 
     def verify(self, actor_name: str, *, refresh: bool = False) -> ActorIdentity | None:
         """Return verified ``ActorIdentity`` for ``actor_name`` (or None if unverified/colliding)."""

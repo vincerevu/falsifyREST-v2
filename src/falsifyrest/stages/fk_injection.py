@@ -29,14 +29,12 @@ from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
     Anchor,
     CaseResult,
-    EvidenceTier,
     Resource,
     ScopeEvidenceSource,
-    Verdict,
-    ViolationBasis,
     unwrap_object,
 )
 from falsifyrest.substrate.openapi import OpenAPISpec
+from falsifyrest.verdict.adjudicator import StageProbeEvidence, adjudicate_stage_probe
 
 
 def collect_tenant_exclusive_ids(
@@ -126,6 +124,31 @@ def resolve_fk_parent_resources(
             break
     return selected
 
+
+
+def _fk_case(
+    op_key: str, fk_field: str, parent: Resource, tester: str, anchor: Anchor, out: Any
+) -> CaseResult | None:
+    """Hand one FK injection measurement to the verdict rule."""
+    return adjudicate_stage_probe(
+        StageProbeEvidence(
+            kind="FK_INJECTION",
+            case_id=f"fk:{op_key}:{fk_field}:{parent.resource_id}:{tester}",
+            operation=op_key,
+            tester=tester,
+            reproduced=bool(out.reproduced_effect),
+            owner=parent.owner,
+            resource_id=parent.resource_id,
+            anchor=anchor,
+            measurements={
+                "action": "WRITE",
+                "fk_field": fk_field,
+                "foreign_parent_id": parent.resource_id,
+                "primary_statuses": list(out.treatment_statuses),
+                "evidence": list(out.evidence_tags),
+            },
+        )
+    )
 
 def stage_fk_injection(
     *,
@@ -282,29 +305,10 @@ def stage_fk_injection(
                             repetitions=2,
                             disposable=True,
                         )
-                        if create_out.reproduced_effect:
+                        fk_case = _fk_case(post_op.key, fk_field, parent, tester.name, parent_anchor, create_out)
+                        if fk_case is not None:
                             violated_ops.add(post_op.key)
-                            cases.append(
-                                CaseResult(
-                                    case_id=f"fk:{post_op.key}:{fk_field}:{parent.resource_id}:{tester.name}",
-                                    operation=post_op.key,
-                                    tester=tester.name,
-                                    owner=parent.owner,
-                                    resource_id=parent.resource_id,
-                                    verdict=Verdict.VIOLATED,
-                                    reason="REFUSAL_ANCHORED_CROSS_SCOPE_FK_INJECTION",
-                                    violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
-                                    evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-                                    anchors=[parent_anchor],
-                                    measurements={
-                                        "action": "WRITE",
-                                        "fk_field": fk_field,
-                                        "foreign_parent_id": parent.resource_id,
-                                        "primary_statuses": list(create_out.treatment_statuses),
-                                        "evidence": list(create_out.evidence_tags),
-                                    },
-                                )
-                            )
+                            cases.append(fk_case)
 
                     for m_name, m_op in mut_ops:
                         if m_op is None or m_op.key in violated_ops or not budget.can_afford(12):
@@ -327,26 +331,7 @@ def stage_fk_injection(
                             repetitions=2,
                             disposable=True,
                         )
-                        if upd_out.reproduced_effect:
+                        fk_case = _fk_case(m_op.key, fk_field, parent, tester.name, parent_anchor, upd_out)
+                        if fk_case is not None:
                             violated_ops.add(m_op.key)
-                            cases.append(
-                                CaseResult(
-                                    case_id=f"fk:{m_op.key}:{fk_field}:{parent.resource_id}:{tester.name}",
-                                    operation=m_op.key,
-                                    tester=tester.name,
-                                    owner=parent.owner,
-                                    resource_id=parent.resource_id,
-                                    verdict=Verdict.VIOLATED,
-                                    reason="REFUSAL_ANCHORED_CROSS_SCOPE_FK_INJECTION",
-                                    violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
-                                    evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-                                    anchors=[parent_anchor],
-                                    measurements={
-                                        "action": "WRITE",
-                                        "fk_field": fk_field,
-                                        "foreign_parent_id": parent.resource_id,
-                                        "primary_statuses": list(upd_out.treatment_statuses),
-                                        "evidence": list(upd_out.evidence_tags),
-                                    },
-                                )
-                            )
+                            cases.append(fk_case)

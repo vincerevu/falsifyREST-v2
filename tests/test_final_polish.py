@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from falsifyrest.config import (
     BudgetConfig,
@@ -530,18 +531,21 @@ def test_ablation_summary_exact_counts_and_config_parsing(tmp_path: Path) -> Non
         "O_spec_only": {"positive_cases": 1, "unique_endpoints": 1},
     }
 
-    # Verify YAML parsing of grid.allow_non_refusal_owner_field
+    # The owner-field tier is part of the fixed method: on by default, and a run file cannot turn it off
     oa_path = tmp_path / "oa.json"
     oa_path.write_text('{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{}}', encoding="utf-8")
     cfg_path = tmp_path / "run.yaml"
     cfg_path.write_text(
         "target:\n  base_url: http://x.local\n  openapi: oa.json\n"
-        "actors:\n  - name: alice\n    role: user\n"
-        "grid:\n  allow_non_refusal_owner_field: true\n",
+        "actors:\n  - name: alice\n    role: user\n",
         encoding="utf-8",
     )
     loaded = load_config(cfg_path)
     assert loaded.grid.allow_non_refusal_owner_field is True
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8") + "grid:\n  allow_non_refusal_owner_field: false\n",
+                        encoding="utf-8")
+    with pytest.raises(ValueError, match="fixed in code"):
+        load_config(cfg_path)
 
 
 def test_public_item_zero_fp_private_seed_priority_clean_fixture_and_mutation_flip(tmp_path: Path) -> None:

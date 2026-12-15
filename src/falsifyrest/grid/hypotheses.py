@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+from falsifyrest.grid.axes import Action
 from falsifyrest.substrate.models import Actor
 
 
@@ -29,11 +30,16 @@ def initial_hypotheses(
     tester: Actor,
     *,
     spec_requires_auth: bool | None = None,
+    action: Action | None = None,
 ) -> set[IntentHypothesis]:
-    """Return the initial competing hypotheses given actor relation and OpenAPI auth."""
+    """Return the initial competing hypotheses given actor relation, OpenAPI auth and the action.
+
+    PUBLIC is an intent about reading: a resource meant for everyone to read does not mean that anyone may change
+    or delete another user's copy of it, so PUBLIC is no candidate for an authenticated write or delete.
+    """
     if tester.anonymous:
-        if spec_requires_auth is True:
-            # OpenAPI explicitly forbids anonymous access; no allowed hypothesis applies.
+        if spec_requires_auth is True or action in (Action.WRITE, Action.DELETE):
+            # OpenAPI forbids anonymous access, or the action changes data: no allowed hypothesis applies.
             return {IntentHypothesis.OWNER_PRIVATE}
         return {IntentHypothesis.OWNER_PRIVATE, IntentHypothesis.PUBLIC}
 
@@ -43,8 +49,9 @@ def initial_hypotheses(
     hypotheses: set[IntentHypothesis] = {
         IntentHypothesis.OWNER_PRIVATE,
         IntentHypothesis.FIELD_PRIVATE,
-        IntentHypothesis.PUBLIC,
     }
+    if action not in (Action.WRITE, Action.DELETE):
+        hypotheses.add(IntentHypothesis.PUBLIC)
     if not different_tenant:
         hypotheses.add(IntentHypothesis.TENANT_SHARED)
         hypotheses.add(IntentHypothesis.ROLE_ENTITLED)

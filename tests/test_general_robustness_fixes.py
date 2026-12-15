@@ -546,7 +546,7 @@ def test_level1_cross_parent_swap_and_query_fk_read(tmp_path: Path, monkeypatch:
             "/api/comments": {
                 "get": {
                     "parameters": [
-                        {"name": "fk_model_id", "in": "query", "schema": {"type": "string"}},
+                        {"name": "fk_table_id", "in": "query", "schema": {"type": "string"}},
                         {"name": "row_id", "in": "query", "schema": {"type": "string"}},
                     ],
                     "responses": {"200": {"description": "ok"}},
@@ -575,7 +575,7 @@ def test_level1_cross_parent_swap_and_query_fk_read(tmp_path: Path, monkeypatch:
         if p == "/api/tables/tbl-vault":
             return httpx.Response(200, json={"id": "tbl-vault"}) if is_adm else httpx.Response(403)
         if p == "/api/comments":
-            if request.url.params.get("fk_model_id") == "tbl-vault":
+            if request.url.params.get("fk_table_id") == "tbl-vault":
                 return httpx.Response(200, json={"list": [{"id": "c1", "comment": "SECRET_BASE_COMMENT_771"}]})
             return httpx.Response(200, json={"list": []})
         return httpx.Response(404)

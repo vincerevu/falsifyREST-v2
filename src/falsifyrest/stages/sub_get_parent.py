@@ -1,6 +1,6 @@
 """Pick the parent seed whose sub-read (``GET <item>/<word>``) is not empty for its owner.
 
-An owner's first project may have no webhooks while another of the owner's projects does: an empty owner
+An owner's first parent may have no children while another of the owner's parents does: an empty owner
 control leaves the case without evidence, so a few other parents of the same owner are tried first."""
 from __future__ import annotations
 

@@ -29,9 +29,13 @@ console = Console()
 def scan_command(
     config: Annotated[Path, typer.Option("--config", "-c", help="Path to run YAML config.")],
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Override output directory.")] = None,
+    max_requests: Annotated[int | None, typer.Option("--max-requests", help="Request budget (default 20000).")] = None,
+    timeout_seconds: Annotated[
+        float | None, typer.Option("--timeout-seconds", help="Wall-clock limit in seconds (default 1800).")
+    ] = None,
 ) -> None:
     """Run the 5-stage black-box authorization scan and save sanitized results."""
-    cfg = load_config(config, output_override=output)
+    cfg = load_config(config, output_override=output, max_requests=max_requests, timeout_seconds=timeout_seconds)
     summary = run_scan(cfg)
 
     table = Table(title="falsifyREST v2 — Findings Summary")
@@ -71,7 +75,7 @@ def setup_command(
         console.print("[red]Refusing setup: target.disposable must be true in config.[/red]")
         raise typer.Exit(code=1)
 
-    openapi = load_openapi(cfg.target.openapi)
+    openapi = load_openapi(cfg.target.openapi, trust_security=cfg.target.spec_authoritative)
     with HTTPClient(
         base_url=cfg.target.base_url,
         actors=list(cfg.actors),

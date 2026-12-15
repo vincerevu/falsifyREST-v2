@@ -1,0 +1,29 @@
+# Held-out v3 base config for kavita (written 2026-12-15, before any frozen-tool run on this lab).
+# Protected operations end the actors' sessions or the lab itself; GT endpoints are never protected.
+# openapi sha256: 4cf47ff74d3ba433d6d5447126682817059b430336c42f257f6765a1e2c97533
+target:
+  base_url: set-by-runner
+  openapi: C:/falsifyREST-runs/v2-heldout-v3-03e8c66-luna-20261213/specs/kavita.openapi.json
+  disposable: true
+output_dir: set-by-runner
+actors: []
+llm:
+  enabled: true
+  provider: openai_responses
+  model: gpt-6-luna
+  base_url: https://lab-project-001.openai.azure.com/openai/v1/responses
+  api_key_env: FALSIFYREST_LLM_API_KEY
+  cache_dir: set-by-runner
+safety:
+  protected_operations:
+  - POST /api/Account/reset-password
+  - POST /api/Account/update/username
+  - POST /api/Account/update/email
+  - POST /api/Account/rotate-auth-key
+  - DELETE /api/Account/auth-key
+  - DELETE /api/Users/delete-user
+  - POST /api/Settings
+  - POST /api/Settings/reset
+  - POST /api/Settings/reset-ip-addresses
+  - POST /api/Settings/reset-base-url
+  - POST /api/License/reset

@@ -75,8 +75,11 @@ def test_full_pipeline_e2e_on_mini_synthlab_7_bugs_and_0_fp_traps(tmp_path: Path
     ops_and_bases = {(f.operation, f.violation_basis, f.evidence_tier) for f in violated}
 
     # --- 7 Real Vulnerabilities MUST all be caught as VIOLATED ---
-    # V1: NoAuth on GET /api/metrics
-    assert ("GET /api/metrics", ViolationBasis.SPEC_AUTHENTICATION, EvidenceTier.REFUSAL_ANCHORED) in ops_and_bases
+    # V1: NoAuth on GET /api/metrics. The spec inherits its security requirement and every caller, anonymous or
+    # not, gets the same record-free content, so without a name prior the evidence matches a public service page:
+    # it is sent to review (SUSPECTED), never exonerated.
+    suspected = {(c.operation, c.reason) for c in summary.cases if c.verdict == Verdict.SUSPECTED}
+    assert ("GET /api/metrics", "ANONYMOUS_UNIFORM_NON_SUBJECT_CONTENT") in suspected
     # V2: BOLA Read on GET /api/docs/{id}
     assert ("GET /api/docs/{id}", ViolationBasis.BEHAVIORAL_SCOPE, EvidenceTier.REFUSAL_ANCHORED) in ops_and_bases
     # V3: BOLA Cross-Channel P2 leak via parent project /api/projects/proj-1
@@ -149,13 +152,14 @@ def test_llm_proposer_validates_against_spec_and_uses_disk_cache(tmp_path: Path)
     )
     proposer = LLMProposer(cfg, transport=httpx.MockTransport(fake_llm_handler))
 
-    first = proposer.propose_declared_channels(spec)
+    first = proposer.propose_from_structural_graph(spec).declared_channels
     assert len(first) == 1  # Hallucinated path dropped!
     assert first[0].name == "DECL_PROJ"
     assert calls["n"] == 1 and proposer.cache_hits == 0
 
-    # Second call hits disk cache with 0 network calls!
-    second = proposer.propose_declared_channels(spec)
+    # A second proposer over the same cache answers from disk with 0 network calls!
+    proposer = LLMProposer(cfg, transport=httpx.MockTransport(fake_llm_handler))
+    second = proposer.propose_from_structural_graph(spec).declared_channels
     assert second == first
     assert calls["n"] == 1 and proposer.cache_hits == 1
 

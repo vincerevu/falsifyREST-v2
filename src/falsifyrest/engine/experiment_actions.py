@@ -9,6 +9,7 @@ from falsifyrest.engine.experiment_support import (
     ExperimentOutcome,
     summarize_trials,
 )
+from falsifyrest.engine.fixture_payloads import repair_rejected_body
 from falsifyrest.engine.observer import EffectResult
 from falsifyrest.substrate.http_client import ProtectedOperationError
 from falsifyrest.substrate.models import Observation, Probe, is_soft_error_obs
@@ -95,6 +96,25 @@ class ActionExperiments(DeleteExperiments):
                     tag="control",
                 )
             )
+            # The owner's own request was refused for named body fields: drop them (same body for every actor).
+            for _ in range(2):
+                if not (post_ctrl.status_code in (400, 422) or is_soft_error_obs(post_ctrl)):
+                    break
+                repaired = repair_rejected_body(send_body, post_ctrl.body_json, post_ctrl.body_text)
+                if repaired is None:
+                    break
+                send_body = repaired
+                post_ctrl = self.client.send(
+                    Probe(
+                        self._next_id("pa_ctrl_repair"),
+                        owner,
+                        verb,
+                        ctrl_action_path,
+                        query=owner_action_query,
+                        body=send_body,
+                        tag="control",
+                    )
+                )
             after_ctrl = self.client.send(
                 Probe(
                     self._next_id("pa_ctrl_after"),
@@ -238,8 +258,10 @@ class ActionExperiments(DeleteExperiments):
         def _is_clean_2xx(obs: Observation) -> bool:
             return obs.is_2xx and not obs.is_html and not is_soft_error_obs(obs)
 
+        sent_body: list[dict[str, Any] | None] = [body]
+
         def _send_safe(actor_name: str, http_method: str, target_path: str, label: str, req_tag: str) -> Observation:
-            req_body = body if http_method == "POST" else None
+            req_body = sent_body[0] if http_method == "POST" else None
             return self.client.send(
                 Probe(self._next_id(label), actor_name, http_method, target_path, body=req_body, tag=req_tag)
             )
@@ -255,6 +277,17 @@ class ActionExperiments(DeleteExperiments):
                 if not _is_clean_2xx(ctrl_obs) and m == "POST":
                     _send_safe(owner, "DELETE", cand_path, "assoc_detach", "control")
                     ctrl_obs = _send_safe(owner, m, cand_path, "assoc_ctrl_retry", "control")
+                # The owner's own request was refused for named body fields: drop them (same body for every actor).
+                for _ in range(2):
+                    if _is_clean_2xx(ctrl_obs) or m != "POST" or not (
+                        ctrl_obs.status_code in (400, 422) or is_soft_error_obs(ctrl_obs)
+                    ):
+                        break
+                    repaired = repair_rejected_body(sent_body[0], ctrl_obs.body_json, ctrl_obs.body_text)
+                    if repaired is None:
+                        break
+                    sent_body[0] = repaired
+                    ctrl_obs = _send_safe(owner, m, cand_path, "assoc_ctrl_repair", "control")
                 if _is_clean_2xx(ctrl_obs):
                     active_path = cand_path
                     if m == "POST":

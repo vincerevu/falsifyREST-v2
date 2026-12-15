@@ -107,7 +107,7 @@ def test_load_example_config_and_collect_secrets(monkeypatch: pytest.MonkeyPatch
     assert cfg.target.base_url == "http://127.0.0.1:8888"
     assert cfg.target.disposable is True
     assert len(cfg.actors) == 3
-    assert cfg.budget.max_requests == 1500
+    assert cfg.budget.max_requests == 20000
     assert "POST /api/auth/logout" in cfg.safety.protected_operations
     secrets = cfg.collect_secrets()
     assert "alice-secret-value-99" in secrets
@@ -140,11 +140,34 @@ def test_load_config_rejects_unknown_keys(tmp_path) -> None:
     cfg.write_text(
         "target: {base_url: 'http://x', openapi: spec.json}\n"
         "actors: [{name: alice}]\n"
-        "grid: {max_seeds_per_type: 5}\n",
+        "safety: {protected_ops: []}\n",
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="max_seeds_per_type"):
+    with pytest.raises(ValueError, match="protected_ops"):
         load_config(cfg)
+
+
+def test_method_sections_are_fixed_and_only_the_budget_is_overridable(tmp_path) -> None:
+    import pytest
+
+    from falsifyrest.config import load_config
+
+    (tmp_path / "spec.json").write_text("{}", encoding="utf-8")
+    base = "target: {base_url: 'http://x', openapi: spec.json}\nactors: [{name: alice}]\n"
+    for section in ("grid: {max_cells_per_case: 4}", "budget: {max_requests: 5}", "priors: {enable_name_priors: false}",
+                    "global_oracles: {role_lattice: false}"):
+        cfg = tmp_path / "fixed.yaml"
+        cfg.write_text(base + section + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="fixed in code"):
+            load_config(cfg)
+    cfg = tmp_path / "plain.yaml"
+    cfg.write_text(base, encoding="utf-8")
+    loaded = load_config(cfg, max_requests=50, timeout_seconds=9.0)
+    assert (loaded.budget.max_requests, loaded.budget.timeout_seconds) == (50, 9.0)
+    default = load_config(cfg)
+    assert (default.budget.max_requests, default.budget.timeout_seconds) == (20000, 1800.0)
+    assert default.grid.allow_non_refusal_owner_field and default.grid.enable_lifecycle_revoke
+    assert default.llm.max_calls == 1
 
 
 def test_load_config_records_state_reset_and_effective_settings(tmp_path) -> None:
@@ -156,10 +179,9 @@ def test_load_config_records_state_reset_and_effective_settings(tmp_path) -> Non
     cfg.write_text(
         "target: {base_url: 'http://x', openapi: spec.json}\n"
         "actors: [{name: alice}]\n"
-        "grid: {max_seeds_per_operation: 5}\n"
         "state_reset: {status: RESET, method: compose-down-up-seed}\n",
         encoding="utf-8",
     )
     loaded = load_config(cfg)
     assert loaded.state_reset == {"status": "RESET", "method": "compose-down-up-seed"}
-    assert loaded.effective_settings()["grid"]["max_seeds_per_operation"] == 5
+    assert loaded.effective_settings()["grid"]["max_seeds_per_operation"] == 3

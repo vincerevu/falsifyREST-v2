@@ -5,10 +5,6 @@ target:
 
 output_dir: "./output/run-01"
 
-budget:
-  max_requests: 1500
-  timeout_seconds: 1800
-
 actors:
   - name: "alice"
     role: "member"
@@ -29,19 +25,6 @@ actors:
       type: "bearer"
       env: "FALSIFYREST_ADMIN_A_TOKEN"
 
-grid:
-  enable_write_delete: true
-  enable_state_axis: true
-  enable_lifecycle_revoke: false
-  max_cells_per_case: 12
-
-global_oracles:
-  role_lattice: true
-  subject_exposure: true
-
-priors:
-  enable_name_priors: true
-
 llm:
   enabled: false
   provider: "openai-compatible"
@@ -49,7 +32,6 @@ llm:
   base_url: ""
   api_key_env: "FALSIFYREST_LLM_API_KEY"
   cache_dir: "./output/llm-cache"
-  max_calls: 32
 
 safety:
   protected_operations:

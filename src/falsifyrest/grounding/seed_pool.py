@@ -30,7 +30,10 @@ def normalize_stem(raw: str) -> str:
     if snake.endswith("ies") and len(snake) > 4:
         snake = snake[:-3] + "y"
     elif snake.endswith("ses") and len(snake) > 4:
-        snake = snake[:-2]
+        # "-es" belongs to the plural only after a sibilant stem (addresses, aliases, statuses);
+        # otherwise the singular ends in "e" (bases, cases, releases, licenses, houses).
+        sibilant = snake.endswith(("sses", "iases")) or (snake.endswith("uses") and snake[-5] not in "aeiou")
+        snake = snake[:-2] if sibilant else snake[:-1]
     elif snake.endswith("s") and not snake.endswith(("ss", "us", "is")) and len(snake) > 3:
         snake = snake[:-1]
     return snake.replace("_", "")
@@ -114,9 +117,6 @@ class SeedPool:
 
     def for_operation(self, operation_path: str) -> list[Resource]:
         return [self._by_key[k] for k in self._order if k[0] == operation_path]
-
-    def by_owner(self, owner: str) -> list[Resource]:
-        return [self._by_key[k] for k in self._order if self._by_key[k].owner == owner]
 
     def find(self, resource_id: str, *, operation_path: str | None = None) -> Resource | None:
         if operation_path is not None:

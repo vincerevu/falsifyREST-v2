@@ -1,0 +1,28 @@
+# Held-out v3 base config for ghost (written 2026-12-15, before any frozen-tool run on this lab).
+# Protected operations end the actors' sessions or the lab itself; GT endpoints are never protected.
+# openapi sha256: 42283b6d99148cb710939b14d234ebefcd4408579bf9c020bf7cabf0d932c0da
+target:
+  base_url: set-by-runner
+  openapi: C:/falsifyREST-runs/v2-heldout-v3-03e8c66-luna-20261213/specs/ghost.openapi.json
+  disposable: true
+output_dir: set-by-runner
+actors: []
+llm:
+  enabled: true
+  provider: openai_responses
+  model: gpt-6-luna
+  base_url: https://lab-project-001.openai.azure.com/openai/v1/responses
+  api_key_env: FALSIFYREST_LLM_API_KEY
+  cache_dir: set-by-runner
+safety:
+  protected_operations:
+  - DELETE /ghost/api/admin/session/
+  - PUT /ghost/api/admin/users/password/
+  - PUT /ghost/api/admin/users/owner/
+  - DELETE /ghost/api/admin/users/{id}/
+  - DELETE /ghost/api/admin/db/
+  - POST /ghost/api/admin/authentication/setup/
+  - PUT /ghost/api/admin/authentication/setup/
+  - POST /ghost/api/admin/authentication/reset/
+  - POST /ghost/api/admin/authentication/password_reset/
+  - PUT /ghost/api/admin/authentication/password_reset/

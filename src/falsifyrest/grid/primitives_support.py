@@ -118,6 +118,10 @@ def resolve_actor_slots(
     }
     tester_rank = role_rank(tester.role)
     lowest_rank: int | None = None
+    # No actor declares a tenant: the deployment is the only scope there is, so a lower role in it still tests
+    # whether the server draws a role line. A same-rank peer is bound only inside a declared tenant, because its
+    # refusal speaks for the tester's standing.
+    untenanted = all(a.tenant is None for a in actors.values() if not a.anonymous)
     for name, candidate in actors.items():
         if candidate.anonymous or name in (owner.name, tester.name):
             continue
@@ -125,11 +129,11 @@ def resolve_actor_slots(
         diff_tenant = owner.tenant is not None and candidate.tenant is not None and candidate.tenant != owner.tenant
         if diff_tenant and ActorSlot.OUTSIDER not in slots:
             slots[ActorSlot.OUTSIDER] = name
-        elif same_tenant:
+        elif same_tenant or untenanted:
             cand_rank = role_rank(candidate.role)
             if cand_rank < tester_rank and (lowest_rank is None or cand_rank < lowest_rank):
                 lowest_rank = cand_rank
                 slots[ActorSlot.LOWER_ROLE] = name
-            elif cand_rank == tester_rank and ActorSlot.PEER not in slots:
+            elif same_tenant and cand_rank == tester_rank and ActorSlot.PEER not in slots:
                 slots[ActorSlot.PEER] = name
     return slots

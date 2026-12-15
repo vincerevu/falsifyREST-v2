@@ -1,6 +1,7 @@
 """Probe of parameter-free GET and safe POST operations for the role lattice and missing authentication."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from falsifyrest.engine.fixtures import FixtureManager
@@ -9,23 +10,73 @@ from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
-from falsifyrest.priors.vocabulary import (
-    AUTH_FLOW_PATH_RE,
-    PUBLIC_META_PATH_RE,
-)
+from falsifyrest.priors.vocabulary import AUTH_FLOW_PATH_RE
 from falsifyrest.stages.selection import is_soft_capped
 from falsifyrest.substrate.budget import BudgetExhaustedError
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import (
-    Anchor,
+    PRIMARY_ID_KEYS,
     CaseResult,
-    EvidenceTier,
+    Observation,
     Probe,
-    Verdict,
-    ViolationBasis,
     is_soft_error_obs,
 )
 from falsifyrest.substrate.openapi import OpenAPISpec
+from falsifyrest.verdict.adjudicator import StageProbeEvidence, adjudicate_stage_probe
+
+# Identifier-like values shorter than this (small integers, single letters) also occur as ordinary data.
+_MIN_MARKER_LEN = 4
+
+
+def _content(obs: Observation) -> Any:
+    return obs.body_json if obs.body_json is not None else obs.body_text
+
+
+def _canonical(content: Any) -> str:
+    return json.dumps(content, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _has_record_collection(content: Any) -> bool:
+    """A list of identified objects: reference data (locales, currencies) carries no record id and is not one."""
+    if isinstance(content, list):
+        return any(_is_identified(x) for x in content) or any(_has_record_collection(x) for x in content)
+    if isinstance(content, dict):
+        return any(_has_record_collection(v) for v in content.values())
+    return False
+
+
+def _is_identified(item: Any) -> bool:
+    return isinstance(item, dict) and any(str(k).lower() in PRIMARY_ID_KEYS for k in item)
+
+
+def _scalars(content: Any) -> set[str]:
+    if isinstance(content, dict):
+        return set().union(*(_scalars(v) for v in content.values())) if content else set()
+    if isinstance(content, list):
+        return set().union(*(_scalars(v) for v in content)) if content else set()
+    return {str(content)} if content not in (None, "") else set()
+
+
+def _subject_markers(seed_pool: SeedPool | None, identity: IdentityBinder) -> set[str]:
+    markers = set(identity.known_identity_values())
+    if seed_pool is not None:
+        markers.update(str(r.resource_id) for r in seed_pool.all_resources())
+    return {m for m in markers if len(m) >= _MIN_MARKER_LEN}
+
+
+def uniform_non_subject(anon: list[Any], authenticated: list[Any], markers: set[str]) -> bool:
+    """True when anonymous content equals every authenticated caller's and names no record, object or principal."""
+    if not anon or not authenticated:
+        return False
+    reference = _canonical(anon[0])
+    if any(_canonical(c) != reference for c in [*anon, *authenticated]):
+        return False
+    if _has_record_collection(anon[0]):
+        return False
+    text = anon[0] if isinstance(anon[0], str) else None
+    if text is not None:
+        return not any(m in text for m in markers)
+    return not (_scalars(anon[0]) & markers)
 
 
 def probe_zero_param_functions(
@@ -71,6 +122,8 @@ def probe_zero_param_functions(
     for op, concrete_path in get_targets:
         if is_soft_capped(client.deadline, fraction=0.25):
             break
+        auth_contents: list[Any] = []
+        every_auth_served = True  # every authenticated caller got a 2xx: the content is the same for all
         for actor in client.actors.values():
             if actor.anonymous or not client.budget.can_afford(1) or is_soft_capped(client.deadline, fraction=0.25):
                 continue
@@ -86,7 +139,12 @@ def probe_zero_param_functions(
                 except (ProtectedOperationError, BudgetExhaustedError):
                     break
                 if obs.error or (obs.status_code is not None and obs.status_code >= 500):
+                    every_auth_served = False
                     break
+                if obs.is_2xx and not is_soft_error_obs(obs):
+                    auth_contents.append(_content(obs))
+                else:
+                    every_auth_served = False
 
         if op.path_params or not client.budget.can_afford(2) or is_soft_capped(client.deadline, fraction=0.25):
             continue
@@ -100,37 +158,32 @@ def probe_zero_param_functions(
                 )
             except (ProtectedOperationError, BudgetExhaustedError):
                 break
-        explicit_sec = isinstance(op.raw, dict) and "security" in op.raw
-        is_inherited_public_meta = (not explicit_sec) and bool(PUBLIC_META_PATH_RE.search(op.path))
-        if (
-            len(anon_obs) == 2
-            and all(observer.observe_read(o).has_effect for o in anon_obs)
-            and op.requires_auth is True
-            and not is_inherited_public_meta
-        ):
-            statuses = tuple(o.status_code for o in anon_obs if o.status_code is not None)
-            cases.append(
-                CaseResult(
-                    case_id=f"noauth:{op.key}:anonymous",
-                    operation=op.key,
-                    tester="anonymous",
-                    verdict=Verdict.VIOLATED,
-                    reason="SPEC_AUTHENTICATION_VIOLATION",
-                    violation_basis=ViolationBasis.SPEC_AUTHENTICATION,
-                    evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-                    anchors=[
-                        Anchor(
-                            kind="SPEC_AUTHENTICATION",
-                            source=None,
-                            operation=op.key,
-                            actor="anonymous",
-                            statuses=statuses,
-                            detail="Anonymous 2xx effect on OpenAPI auth-required endpoint",
-                        )
-                    ],
-                    measurements={"primary_statuses": list(statuses), "spec_requires_auth": True},
-                )
+        reproduced = len(anon_obs) == 2 and all(observer.observe_read(o).has_effect for o in anon_obs)
+        statuses = tuple(o.status_code for o in anon_obs if o.status_code is not None)
+        uniform = reproduced and every_auth_served and uniform_non_subject(
+            [_content(o) for o in anon_obs], auth_contents, _subject_markers(seed_pool, identity)
+        )
+        noauth = adjudicate_stage_probe(
+            StageProbeEvidence(
+                kind="NOAUTH",
+                case_id=f"noauth:{op.key}:anonymous",
+                operation=op.key,
+                tester="anonymous",
+                reproduced=reproduced,
+                spec_requires_auth=op.requires_auth,
+                explicit_security=isinstance(op.raw, dict) and "security" in op.raw,
+                uniform_non_subject=uniform,
+                statuses=statuses,
+                measurements={
+                    "primary_statuses": list(statuses),
+                    "spec_requires_auth": op.requires_auth,
+                    "uniform_non_subject": uniform,
+                    "authenticated_samples": len(auth_contents),
+                },
             )
+        )
+        if noauth is not None:
+            cases.append(noauth)
 
     if disposable and fixtures is not None:
         auth_actor_names = [a.name for a in client.actors.values() if not a.anonymous]

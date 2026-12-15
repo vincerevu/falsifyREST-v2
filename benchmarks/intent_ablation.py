@@ -221,7 +221,8 @@ def main() -> None:
             entry = {"lab": lab}
             for rule in RULES:
                 s = _score(lab, art, results, rule, gt_rows, Path(tmp))
-                entry[rule] = {k: s[k] for k in ("valid_rows", "strict_tp", "lenient_tp", "strict_ids",
+                entry[rule] = {k: s[k] for k in ("valid_rows", "strict_tp", "strict_actor_tp", "lenient_tp",
+                                                 "strict_ids", "strict_actor_ids",
                                                  "reported_endpoints", "violated_endpoints")}
             summary.append(entry)
             actors = load_actors(_config(art))
@@ -257,21 +258,21 @@ def _print_c2(rows: list[dict]) -> None:
 
 def _print(summary: list[dict], exon: list[dict]) -> None:
     print(f"{'lab':10} " + " | ".join(f"{r:>34}" for r in RULES))
-    print(f"{'':10} " + " | ".join(f"{'strict lenient viol lbl_fp unlab':>34}" for _ in RULES))
+    print(f"{'':10} " + " | ".join(f"{'strict actor viol lbl_fp unlab':>34}" for _ in RULES))
     tot = defaultdict(lambda: defaultdict(int))
     for e in summary:
         cells = []
         for r in RULES:
             s = e[r]
             rep = s["reported_endpoints"]
-            vals = (s["strict_tp"], s["lenient_tp"], s["violated_endpoints"],
+            vals = (s["strict_tp"], s["strict_actor_tp"], s["violated_endpoints"],
                     rep.get("labelled_not_a_bug", 0), rep.get("unlabelled", 0))
-            for k, v in zip(("strict", "lenient", "viol", "fp", "unlab"), vals, strict=True):
+            for k, v in zip(("strict", "actor", "viol", "fp", "unlab"), vals, strict=True):
                 tot[r][k] += v
-            cells.append(f"{vals[0]:>6} {vals[1]:>7} {vals[2]:>4} {vals[3]:>6} {vals[4]:>5}")
+            cells.append(f"{vals[0]:>6} {vals[1]:>5} {vals[2]:>4} {vals[3]:>6} {vals[4]:>5}")
         print(f"{e['lab']:10} " + " | ".join(f"{c:>34}" for c in cells))
     print(f"{'TOTAL':10} " + " | ".join(
-        f"{tot[r]['strict']:>6} {tot[r]['lenient']:>7} {tot[r]['viol']:>4} {tot[r]['fp']:>6} {tot[r]['unlab']:>5}"
+        f"{tot[r]['strict']:>6} {tot[r]['actor']:>5} {tot[r]['viol']:>4} {tot[r]['fp']:>6} {tot[r]['unlab']:>5}"
         for r in RULES))
     for rule in ("anchor_only", "default_private"):
         mine = [x for x in exon if rule in x["reported_by"]]

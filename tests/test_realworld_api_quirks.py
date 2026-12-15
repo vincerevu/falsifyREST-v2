@@ -298,6 +298,8 @@ def test_realworld_quirks_balanced_coverage_non_enum_patch_delete_500_and_post_o
             enable_write_delete=True,
             enable_state_axis=True,
             enable_lifecycle_revoke=False,
+            # This test checks refusal anchoring; the owner-field tier (on in the fixed method) is tested elsewhere.
+            allow_non_refusal_owner_field=False,
             max_cells_per_case=8,
             max_seeds_per_operation=2,
             max_write_fields=3,

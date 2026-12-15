@@ -97,7 +97,7 @@ def harvest_query_scoped_collections(
         qp_names: list[str] = []
         for qp in col_op.query_params:
             name = str(qp.get("name", "")).strip()
-            # A flag never carries an object id (withSharedAlbums=<uuid> is a 400).
+            # A flag never carries an object id (a boolean flag given a uuid is a 400).
             if name and name not in qp_names and _schema_type(qp) != "boolean":
                 qp_names.append(name)
         for (cop, pname) in explicit_producers:

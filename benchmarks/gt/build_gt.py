@@ -17,6 +17,8 @@ V1 = Path(r"D:\Research\falsifyREST")
 Q4_GT = Path(r"D:\Research\GT-heldout-Q4-2024-REST-Authorization.md")
 OUT = Path(__file__).with_name("dev9.json")
 sys.path.insert(0, str(V1))
+sys.path.insert(0, str(Path(__file__).parent))
+import attackers  # noqa: E402
 from benchmarks.evaluation import oracle_ablation as oa  # noqa: E402
 
 V1_SOURCES = {
@@ -99,6 +101,7 @@ def _q4_rows() -> list[dict]:
 
 def main() -> None:
     rows = _v1_rows() + _q4_rows()
+    attackers.apply(rows)
     OUT.write_text(json.dumps({"rows": rows}, indent=1, ensure_ascii=False), encoding="utf-8")
     from collections import Counter
     print(Counter((r["lab"], r["status"]) for r in rows))

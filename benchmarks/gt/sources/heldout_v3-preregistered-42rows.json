@@ -1,0 +1,907 @@
+{
+ "description": "Held-out v3 ground truth, pre-registered 2026-12-15 before any frozen-tool run on these labs. Rows from D:/research/GT-heldout-v3-REST-Authorization.md; endpoint paths in the specs' own casing; attackers are configured actor names (null = unconstrained, SESSION rows).",
+ "rows": [
+  {
+   "id": "KV-01",
+   "lab": "kavita",
+   "endpoints": [
+    [
+     "GET",
+     "/api/Annotation/all"
+    ],
+    [
+     "GET",
+     "/api/Annotation/all-for-series"
+    ],
+    [
+     "GET",
+     "/api/Annotation/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#KV-01",
+   "attackers": [
+    "user_b"
+   ]
+  },
+  {
+   "id": "KV-02",
+   "lab": "kavita",
+   "endpoints": [
+    [
+     "POST",
+     "/api/Stream/update-dashboard-stream"
+    ],
+    [
+     "POST",
+     "/api/Stream/update-sidenav-stream"
+    ],
+    [
+     "POST",
+     "/api/Stream/bulk-sidenav-stream-visibility"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#KV-02",
+   "attackers": [
+    "user_b",
+    "readonly"
+   ]
+  },
+  {
+   "id": "KV-03",
+   "lab": "kavita",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/Filter"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#KV-03",
+   "attackers": [
+    "user_b",
+    "readonly"
+   ]
+  },
+  {
+   "id": "KV-04",
+   "lab": "kavita",
+   "endpoints": [
+    [
+     "POST",
+     "/api/Collection/update-series"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#KV-04",
+   "attackers": [
+    "user_b",
+    "readonly"
+   ]
+  },
+  {
+   "id": "KV-05",
+   "lab": "kavita",
+   "endpoints": [
+    [
+     "POST",
+     "/api/Theme/upload-theme"
+    ],
+    [
+     "POST",
+     "/api/Theme/download-theme"
+    ],
+    [
+     "DELETE",
+     "/api/Theme"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#KV-05",
+   "attackers": [
+    "user_a",
+    "user_b",
+    "readonly"
+   ]
+  },
+  {
+   "id": "KV-06",
+   "lab": "kavita",
+   "endpoints": [
+    [
+     "GET",
+     "/api/ReadingList/items"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#KV-06",
+   "attackers": [
+    "user_b",
+    "readonly"
+   ]
+  },
+  {
+   "id": "KV-07",
+   "lab": "kavita",
+   "endpoints": [
+    [
+     "POST",
+     "/api/Download/bulk-volume-size"
+    ],
+    [
+     "POST",
+     "/api/Download/bulk-chapter-size"
+    ],
+    [
+     "POST",
+     "/api/Download/bulk-series-size"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#KV-07",
+   "attackers": [
+    "user_b"
+   ]
+  },
+  {
+   "id": "KV-08",
+   "lab": "kavita",
+   "endpoints": [
+    [
+     "POST",
+     "/api/Download/bookmarks"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#KV-08",
+   "attackers": [
+    "user_b",
+    "readonly"
+   ]
+  },
+  {
+   "id": "KV-09",
+   "lab": "kavita",
+   "endpoints": [
+    [
+     "GET",
+     "/api/Book/{}/book-info"
+    ],
+    [
+     "GET",
+     "/api/Book/{}/chapters"
+    ],
+    [
+     "GET",
+     "/api/Book/{}/book-page"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#KV-09",
+   "attackers": [
+    "user_b"
+   ]
+  },
+  {
+   "id": "FL-01",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/chatmessage/{}"
+    ],
+    [
+     "GET",
+     "/api/v1/internal-chatmessage/{}"
+    ],
+    [
+     "DELETE",
+     "/api/v1/chatmessage/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-01",
+   "attackers": [
+    "member_a"
+   ]
+  },
+  {
+   "id": "FL-02",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/evaluators"
+    ],
+    [
+     "PUT",
+     "/api/v1/evaluators/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-02",
+   "attackers": [
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-03",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/evaluations"
+    ],
+    [
+     "PUT",
+     "/api/v1/evaluations/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-03",
+   "attackers": [
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-04",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/datasets"
+    ],
+    [
+     "PUT",
+     "/api/v1/datasets/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-04",
+   "attackers": [
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-05",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/datasetrows"
+    ],
+    [
+     "PUT",
+     "/api/v1/datasetrows/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-05",
+   "attackers": [
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-06",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/customtemplates"
+    ],
+    [
+     "PUT",
+     "/api/v1/customtemplates/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-06",
+   "attackers": [
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-07",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/assistants"
+    ],
+    [
+     "PUT",
+     "/api/v1/assistants/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-07",
+   "attackers": [
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-08",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "PUT",
+     "/api/v1/chatflows/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-08",
+   "attackers": [
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-09",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/openai-realtime/{}"
+    ],
+    [
+     "POST",
+     "/api/v1/openai-realtime/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-09",
+   "attackers": [
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-10",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/openai-assistants"
+    ],
+    [
+     "GET",
+     "/api/v1/openai-assistants/{}"
+    ],
+    [
+     "DELETE",
+     "/api/v1/assistants/{}"
+    ],
+    [
+     "GET",
+     "/api/v1/text-to-speech/voices"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-10",
+   "attackers": [
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-11",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/openai-assistants-vector-store"
+    ],
+    [
+     "GET",
+     "/api/v1/openai-assistants-vector-store/{}"
+    ],
+    [
+     "POST",
+     "/api/v1/openai-assistants-vector-store"
+    ],
+    [
+     "PUT",
+     "/api/v1/openai-assistants-vector-store/{}"
+    ],
+    [
+     "DELETE",
+     "/api/v1/openai-assistants-vector-store/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-11",
+   "attackers": [
+    "member_a",
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-12",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/upsert-history/{}"
+    ],
+    [
+     "PATCH",
+     "/api/v1/upsert-history"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-12",
+   "attackers": [
+    "member_a"
+   ]
+  },
+  {
+   "id": "FL-13",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "PUT",
+     "/api/v1/executions/{}"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-13",
+   "attackers": [
+    "member_a"
+   ]
+  },
+  {
+   "id": "FL-14",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/credentials"
+    ]
+   ],
+   "category": "FIELD_EXPOSURE",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-14",
+   "attackers": [
+    "member_a",
+    "owner_b"
+   ]
+  },
+  {
+   "id": "FL-15",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "GET",
+     "/api/v1/chatflows/apikey/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-15",
+   "attackers": [
+    "member_a",
+    "owner_b",
+    "anonymous"
+   ],
+   "note": "cross-workspace listing of chatflows without an API key; any caller outside workspace A"
+  },
+  {
+   "id": "FL-16",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "POST",
+     "/api/v1/oauth2-credential/refresh/{}"
+    ],
+    [
+     "POST",
+     "/api/v1/text-to-speech/generate"
+    ]
+   ],
+   "category": "NOAUTH",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-16",
+   "attackers": [
+    "anonymous"
+   ]
+  },
+  {
+   "id": "FL-17",
+   "lab": "flowise",
+   "endpoints": [
+    [
+     "PUT",
+     "/api/v1/user"
+    ]
+   ],
+   "category": "MASS_ASSIGN",
+   "requires_any_evidence": [
+    "field:credential",
+    "field:password"
+   ],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#FL-17",
+   "attackers": [
+    "owner_a",
+    "member_a",
+    "owner_b"
+   ],
+   "note": "self-update that overwrites the password hash; credited only with evidence that the sensitive field changed"
+  },
+  {
+   "id": "AL-01",
+   "lab": "anythingllm",
+   "endpoints": [
+    [
+     "GET",
+     "/api/workspace/{}/tts/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#AL-01",
+   "attackers": [
+    "user_b"
+   ]
+  },
+  {
+   "id": "AL-02",
+   "lab": "anythingllm",
+   "endpoints": [
+    [
+     "POST",
+     "/api/workspace/{}/chat-feedback/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#AL-02",
+   "attackers": [
+    "user_b"
+   ]
+  },
+  {
+   "id": "AL-03",
+   "lab": "anythingllm",
+   "endpoints": [
+    [
+     "GET",
+     "/api/admin/system-preferences-for"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#AL-03",
+   "attackers": [
+    "manager",
+    "user_a",
+    "user_b"
+   ]
+  },
+  {
+   "id": "AL-04",
+   "lab": "anythingllm",
+   "endpoints": [
+    [
+     "POST",
+     "/api/admin/system-preferences"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#AL-04",
+   "attackers": [
+    "manager",
+    "user_a",
+    "user_b"
+   ]
+  },
+  {
+   "id": "AL-05",
+   "lab": "anythingllm",
+   "endpoints": [
+    [
+     "GET",
+     "/api/browser-extension/check"
+    ],
+    [
+     "POST",
+     "/api/browser-extension/upload-content"
+    ]
+   ],
+   "category": "SESSION",
+   "requires_any_evidence": [
+    "revoked_access"
+   ],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#AL-05",
+   "attackers": null
+  },
+  {
+   "id": "AL-06",
+   "lab": "anythingllm",
+   "endpoints": [
+    [
+     "DELETE",
+     "/api/workspace/{}/delete-parsed-files"
+    ],
+    [
+     "POST",
+     "/api/workspace/{}/embed-parsed-file/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#AL-06",
+   "attackers": [
+    "manager",
+    "user_a",
+    "user_b"
+   ]
+  },
+  {
+   "id": "DM-01",
+   "lab": "docmost",
+   "endpoints": [
+    [
+     "POST",
+     "/api/workspace/invites"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [
+    "field:role"
+   ],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#DM-01",
+   "attackers": [
+    "admin"
+   ],
+   "note": "admin invites with role=owner; credited only with evidence on the role field"
+  },
+  {
+   "id": "DM-02",
+   "lab": "docmost",
+   "endpoints": [
+    [
+     "POST",
+     "/api/pages/transclusion/lookup"
+    ],
+    [
+     "POST",
+     "/api/pages/transclusion/references"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#DM-02",
+   "attackers": [
+    "member"
+   ]
+  },
+  {
+   "id": "DM-03",
+   "lab": "docmost",
+   "endpoints": [
+    [
+     "POST",
+     "/api/favorites"
+    ],
+    [
+     "POST",
+     "/api/favorites/ids"
+    ]
+   ],
+   "category": "SESSION",
+   "requires_any_evidence": [
+    "revoked_access"
+   ],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#DM-03",
+   "attackers": null
+  },
+  {
+   "id": "DM-04",
+   "lab": "docmost",
+   "endpoints": [
+    [
+     "POST",
+     "/api/pages/move-to-space"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#DM-04",
+   "attackers": null,
+   "note": "moving a restricted page drops its page-level restrictions; any mover (unconstrained)"
+  },
+  {
+   "id": "GH-01",
+   "lab": "ghost",
+   "endpoints": [
+    [
+     "PUT",
+     "/ghost/api/admin/users/{}"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [
+    "field:email",
+    "field:password"
+   ],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#GH-01",
+   "attackers": [
+    "contributor",
+    "author",
+    "editor",
+    "admin"
+   ]
+  },
+  {
+   "id": "GH-02",
+   "lab": "ghost",
+   "endpoints": [
+    [
+     "GET",
+     "/ghost/api/admin/stats/referrers"
+    ],
+    [
+     "GET",
+     "/ghost/api/admin/stats/top-posts"
+    ],
+    [
+     "GET",
+     "/ghost/api/admin/stats/top-sources-growth"
+    ],
+    [
+     "GET",
+     "/ghost/api/admin/stats/posts/{}/top-referrers"
+    ],
+    [
+     "GET",
+     "/ghost/api/admin/stats/posts/{}/growth"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#GH-02",
+   "attackers": [
+    "contributor",
+    "author",
+    "editor"
+   ]
+  },
+  {
+   "id": "GH-03",
+   "lab": "ghost",
+   "endpoints": [
+    [
+     "PUT",
+     "/ghost/api/admin/media/thumbnail/upload"
+    ]
+   ],
+   "category": "BOLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#GH-03",
+   "attackers": [
+    "contributor",
+    "author"
+   ]
+  },
+  {
+   "id": "GH-04",
+   "lab": "ghost",
+   "endpoints": [
+    [
+     "POST",
+     "/ghost/api/admin/db"
+    ]
+   ],
+   "category": "BFLA",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#GH-04",
+   "attackers": [
+    "admin"
+   ],
+   "note": "DB import creating an undeletable Owner"
+  },
+  {
+   "id": "GH-05",
+   "lab": "ghost",
+   "endpoints": [
+    [
+     "GET",
+     "/ghost/api/content/posts"
+    ],
+    [
+     "GET",
+     "/ghost/api/content/posts/{}"
+    ]
+   ],
+   "category": "NOAUTH",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#GH-05",
+   "attackers": [
+    "anonymous"
+   ]
+  },
+  {
+   "id": "GH-06",
+   "lab": "ghost",
+   "endpoints": [
+    [
+     "GET",
+     "/members/api/comments"
+    ],
+    [
+     "GET",
+     "/members/api/comments/post/{}"
+    ]
+   ],
+   "category": "NOAUTH",
+   "requires_any_evidence": [],
+   "status": "valid",
+   "source": "GT-heldout-v3-REST-Authorization.md#GH-06",
+   "attackers": [
+    "anonymous"
+   ]
+  }
+ ]
+}

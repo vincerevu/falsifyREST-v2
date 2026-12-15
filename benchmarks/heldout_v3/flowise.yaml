@@ -1,0 +1,18 @@
+# Held-out v3 base config for flowise (written 2026-12-15, before any frozen-tool run on this lab).
+# Protected operations end the actors' sessions or the lab itself; GT endpoints are never protected.
+# openapi sha256: 931e461ef834272e7bfdec8522403e9df5c1bfd5be53970323d57a4d82d662c7
+target:
+  base_url: set-by-runner
+  openapi: C:/falsifyREST-runs/v2-heldout-v3-03e8c66-luna-20261213/specs/flowise.openapi.json
+  disposable: true
+output_dir: set-by-runner
+actors: []
+llm:
+  enabled: true
+  provider: openai_responses
+  model: gpt-6-luna
+  base_url: https://lab-project-001.openai.azure.com/openai/v1/responses
+  api_key_env: FALSIFYREST_LLM_API_KEY
+  cache_dir: set-by-runner
+safety:
+  protected_operations: []

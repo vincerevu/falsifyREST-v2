@@ -75,7 +75,7 @@ def find_listing_alias_item_operation(openapi: OpenAPISpec, collection_path: str
 
 
 def _find_keyed_item_operation(openapi: OpenAPISpec, base: str) -> Operation | None:
-    """``GET <base>/<word>/{param}`` as the item route when no ``<base>/{param}`` exists (``/tools/id/{id}``).
+    """``GET <base>/<word>/{param}`` as the item route when no ``<base>/{param}`` exists (``/widgets/id/{id}``).
 
     Taken when exactly one such route has an identifier word (``id``, ``uuid``, ``key``, ``slug``)."""
     keyed: list[tuple[str, Operation]] = []

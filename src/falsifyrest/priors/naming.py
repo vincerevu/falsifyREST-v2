@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-PROVENANCE_NAME_PRIOR = "NAME_PRIOR"
-
 SELF_IDENTITY_PATH_MARKERS: tuple[str, ...] = (
     "/me",
     "/self",

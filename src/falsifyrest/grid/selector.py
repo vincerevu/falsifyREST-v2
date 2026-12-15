@@ -47,6 +47,10 @@ def build_candidate_cells(
                 continue
             if exclude_by_id_tester and ch == Channel.BY_ID.value and slot == ActorSlot.TESTER:
                 continue
+            # Whether another actor may change or remove the record is measured by that same action on it,
+            # never by what that actor can read.
+            if action != Action.READ and slot != ActorSlot.TESTER and ch != Channel.BY_ID.value:
+                continue
             # Non-BY_ID channels apply to READ observations (cross-channel read leaks & listing contrasts).
             cell_action = action if ch == Channel.BY_ID.value else Action.READ
             cells.append(Cell(actor_slot=slot, channel=ch, state=StateChange.DEFAULT, action=cell_action))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -18,6 +19,14 @@ SOFT_REFUSAL_PHRASES: tuple[str, ...] = (
     "access denied",
     "not allowed",
 )
+# A client-error message that refuses access rather than rejecting the input ("no read access",
+# "You do not have permission ..."): some servers answer an authorization failure with 400.
+_REFUSAL_MESSAGE_RE = re.compile(
+    r"(?i)(?:\bno [\w.:-]* ?access\b|\bdo(?:es)? not have (?:the )?(?:required )?permission|\bno permission\b|"
+    + "|".join(re.escape(p) for p in SOFT_REFUSAL_PHRASES)
+    + ")"
+)
+_META_REFRESH_RE = re.compile(r"(?i)http-equiv=[\"']refresh[\"'][^>]*url=[\"']?([^\"'>]+)")
 
 
 def unwrap_object(body_json: Any) -> dict[str, Any] | None:
@@ -220,7 +229,32 @@ class Observation:
 
     @property
     def is_refusal(self) -> bool:
-        return self.status_code in (401, 403)
+        return self.status_code in (401, 403) or self._client_error_refuses_access or self._redirects_away
+
+    @property
+    def _client_error_refuses_access(self) -> bool:
+        if self.status_code not in (400, 422) or not isinstance(self.body_json, dict):
+            return False
+        parts = [self.body_json.get(k) for k in ("message", "detail", "error", "msg")]
+        text = " ".join(p for p in parts if isinstance(p, str))
+        return bool(text) and _REFUSAL_MESSAGE_RE.search(text) is not None
+
+    @property
+    def _redirects_away(self) -> bool:
+        """A redirect to another page (a sign-in form, a home page) delivers no resource: the server turned the
+        request away. A redirect to the same path with or without a trailing slash is only canonicalisation."""
+        if self.status_code not in (301, 302, 303, 307, 308):
+            return False
+        target = next((v for k, v in self.headers.items() if k.lower() == "location"), None)
+        if target is None:
+            m = _META_REFRESH_RE.search(self.body_text or "")
+            target = m.group(1) if m else None
+        if not target:
+            return False
+        path = re.sub(r"^[a-z][a-z0-9+.-]*://[^/]+", "", target.strip(), flags=re.I).split("?")[0].rstrip("/")
+        own = (self.probe.path or "").split("?")[0].rstrip("/")
+        # The probe path is relative to base_url, which may carry a prefix (/api/v1): same page if it ends the same.
+        return not (path == own or (own.startswith("/") and path.endswith(own)))
 
     @property
     def is_not_found(self) -> bool:
@@ -228,7 +262,7 @@ class Observation:
 
     @property
     def is_denied(self) -> bool:
-        return self.status_code in (401, 403, 404, 410)
+        return self.status_code in (401, 403, 404, 410) or self.is_refusal
 
     @property
     def is_json(self) -> bool:

@@ -6,9 +6,14 @@ A ground-truth row counts as found only when a VIOLATED case on one of its endpo
     and a lifecycle case never credits any other row;
   * write and delete rows (other than FIELD_EXPOSURE) are not credited by a disclosure (SUBJECT_SCOPE) case;
   * rows with requires_any_evidence need one of those evidence tags (field:<name>, deleted, response_leak, ...).
+The actor-aware strict score also needs the VIOLATED case's tester to hold the row's attacker standing (the row's
+``attackers``, configured actor names from gt/attackers.py); a row whose attackers is null is not constrained.
 The lenient score (method + path only, as in the earlier scripts) is printed next to it for comparison.
 
   python benchmarks/score_strict.py <lab>=<artifacts dir> [<lab>=<artifacts dir> ...] [--json out.json]
+      [--gt benchmarks/gt/heldout_v3.json] [--with-suspected]
+
+--with-suspected also credits SUSPECTED cases (the review tier), under the same per-row rules.
 """
 from __future__ import annotations
 
@@ -45,7 +50,9 @@ def case_tags(case: dict, anonymous: set[str]) -> dict:
     }
 
 
-def row_matched(row: dict, cases: list[dict]) -> bool:
+def row_matched(row: dict, cases: list[dict], *, actor_aware: bool = False) -> bool:
+    if actor_aware and row.get("attackers") is not None:
+        cases = [c for c in cases if c["tester"] in row["attackers"]]
     cat = row["category"]
     if cat == "SESSION":
         cases = [c for c in cases if c["revoked"]]
@@ -79,7 +86,7 @@ def _spec_ops(config_path: Path) -> set[tuple[str, str]] | None:
             for m in item if m.lower() in {"get", "post", "put", "patch", "delete", "head"}}
 
 
-def score_lab(lab: str, art: Path, gt_rows: list[dict]) -> dict:
+def score_lab(lab: str, art: Path, gt_rows: list[dict], *, with_suspected: bool = False) -> dict:
     results = json.loads((art / "results.json").read_text(encoding="utf-8"))
     config = art / "config.yaml" if (art / "config.yaml").exists() else art.parent / "config.yaml"
     anonymous = {"anonymous"}
@@ -93,18 +100,20 @@ def score_lab(lab: str, art: Path, gt_rows: list[dict]) -> dict:
     tested = {op_key(c["operation"]) for c in results}
     violated: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for c in results:
-        if c.get("verdict") == "VIOLATED":
+        if c.get("verdict") == "VIOLATED" or (with_suspected and c.get("verdict") == "SUSPECTED"):
             violated[op_key(c["operation"])].append(case_tags(c, anonymous))
 
     rows = [r for r in gt_rows if r["lab"] == lab]
     valid = [r for r in rows if r["status"] == "valid"]
-    strict, lenient, fn = [], [], Counter()
+    strict, strict_actor, lenient, fn = [], [], [], Counter()
     fn_rows = {}
     for r in valid:
         keys = [tuple(e) for e in r["endpoints"]]
         cases = [c for k in keys for c in violated.get(k, [])]
         if any(k in violated for k in keys):
             lenient.append(r["id"])
+        if row_matched(r, cases, actor_aware=True):
+            strict_actor.append(r["id"])
         if row_matched(r, cases):
             strict.append(r["id"])
             continue
@@ -139,7 +148,8 @@ def score_lab(lab: str, art: Path, gt_rows: list[dict]) -> dict:
         else:
             reported["unlabelled"] += 1
     return {"lab": lab, "valid_rows": len(valid), "strict_tp": len(strict), "lenient_tp": len(lenient),
-            "strict_ids": sorted(strict), "lenient_only_ids": sorted(set(lenient) - set(strict)),
+            "strict_ids": sorted(strict), "strict_actor_tp": len(strict_actor),
+            "strict_actor_ids": sorted(strict_actor), "lenient_only_ids": sorted(set(lenient) - set(strict)),
             "fn_reasons": dict(fn), "fn_rows": fn_rows, "reported_endpoints": dict(reported),
             "violated_endpoints": len(violated)}
 
@@ -148,22 +158,26 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("runs", nargs="+", help="lab=artifacts_dir")
     ap.add_argument("--json", type=Path)
+    ap.add_argument("--gt", type=Path, default=GT_PATH)
+    ap.add_argument("--with-suspected", action="store_true")
     a = ap.parse_args()
-    gt = json.loads(GT_PATH.read_text(encoding="utf-8"))["rows"]
+    gt = json.loads(a.gt.read_text(encoding="utf-8"))["rows"]
     out = []
     for spec in a.runs:
         lab, _, path = spec.partition("=")
-        out.append(score_lab(lab, Path(path), gt))
+        out.append(score_lab(lab, Path(path), gt, with_suspected=a.with_suspected))
     tot = Counter()
-    print(f"{'lab':10s} {'strict':>8s} {'lenient':>8s}  reported(gt/notbug/unlab)  FN reasons")
+    print(f"{'lab':10s} {'strict':>8s} {'actor':>8s} {'lenient':>8s}  reported(gt/notbug/unlab)  FN reasons")
     for r in out:
         rep = r["reported_endpoints"]
-        print(f"{r['lab']:10s} {r['strict_tp']:3d}/{r['valid_rows']:<4d} {r['lenient_tp']:3d}/{r['valid_rows']:<4d}"
+        print(f"{r['lab']:10s} {r['strict_tp']:3d}/{r['valid_rows']:<4d} {r['strict_actor_tp']:3d}/{r['valid_rows']:<4d}"
+              f" {r['lenient_tp']:3d}/{r['valid_rows']:<4d}"
               f"  {rep.get('on_gt_endpoint', 0):3d}/{rep.get('labelled_not_a_bug', 0):2d}/{rep.get('unlabelled', 0):3d}"
               f"          {r['fn_reasons']}")
-        for k in ("valid_rows", "strict_tp", "lenient_tp"):
+        for k in ("valid_rows", "strict_tp", "strict_actor_tp", "lenient_tp"):
             tot[k] += r[k]
-    print(f"{'TOTAL':10s} {tot['strict_tp']:3d}/{tot['valid_rows']:<4d} {tot['lenient_tp']:3d}/{tot['valid_rows']:<4d}")
+    print(f"{'TOTAL':10s} {tot['strict_tp']:3d}/{tot['valid_rows']:<4d} {tot['strict_actor_tp']:3d}/{tot['valid_rows']:<4d}"
+          f" {tot['lenient_tp']:3d}/{tot['valid_rows']:<4d}")
     if a.json:
         a.json.write_text(json.dumps(out, indent=1), encoding="utf-8")
 

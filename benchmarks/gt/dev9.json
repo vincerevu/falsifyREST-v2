@@ -13,7 +13,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:94"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:94",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M2",
@@ -30,7 +36,13 @@
     "field:content"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:95"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:95",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M3",
@@ -47,7 +59,13 @@
     "field:rowStatus"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:96"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:96",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M4",
@@ -64,7 +82,13 @@
     "field:visibility"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:97"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:97",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M5",
@@ -81,7 +105,13 @@
     "response_leak"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:98"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:98",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M6",
@@ -96,7 +126,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:99"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:99",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M7",
@@ -111,7 +147,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:100"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:100",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M8",
@@ -126,7 +168,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:101"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:101",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M9",
@@ -141,7 +189,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:102"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:102",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M10",
@@ -156,7 +210,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:103"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:103",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M11",
@@ -171,7 +231,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:104"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:104",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M12",
@@ -186,7 +252,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:105"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:105",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M13",
@@ -203,7 +275,13 @@
     "field:resetOpenId"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:106"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:106",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "M14",
@@ -222,7 +300,13 @@
     "field:nickname"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:107"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:107",
+   "attackers": [
+    "owner_a",
+    "owner_b",
+    "lab_peer",
+    "outsider"
+   ]
   },
   {
    "id": "L1",
@@ -237,7 +321,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:125"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:125",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L2",
@@ -252,7 +339,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:126"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:126",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L4",
@@ -267,7 +357,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:127"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:127",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L5",
@@ -284,7 +377,8 @@
     "revoked_access"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:128"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:128",
+   "attackers": null
   },
   {
    "id": "L6",
@@ -301,7 +395,8 @@
     "revoked_access"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:129"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:129",
+   "attackers": null
   },
   {
    "id": "L7",
@@ -318,7 +413,8 @@
     "revoked_access"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:130"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:130",
+   "attackers": null
   },
   {
    "id": "L8",
@@ -335,7 +431,8 @@
     "revoked_access"
    ],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:131"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:131",
+   "attackers": null
   },
   {
    "id": "L9",
@@ -350,7 +447,10 @@
    "bug_type": "NoAuth",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:132"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:132",
+   "attackers": [
+    "anonymous"
+   ]
   },
   {
    "id": "L10",
@@ -365,7 +465,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:133"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:133",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L12",
@@ -380,7 +483,10 @@
    "bug_type": "NoAuth",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:134"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:134",
+   "attackers": [
+    "anonymous"
+   ]
   },
   {
    "id": "L13",
@@ -395,7 +501,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:135"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:135",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L14",
@@ -410,7 +519,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:136"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:136",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L15",
@@ -425,7 +537,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:137"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:137",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L16",
@@ -440,7 +555,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:138"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:138",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L17",
@@ -455,7 +573,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:139"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:139",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L18",
@@ -470,7 +591,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:140"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:140",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L21",
@@ -485,7 +609,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:141"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:141",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L22",
@@ -500,7 +627,11 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:142"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:142",
+   "attackers": [
+    "viewer",
+    "member"
+   ]
   },
   {
    "id": "L23",
@@ -515,7 +646,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:143"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:143",
+   "attackers": [
+    "owner_b"
+   ]
   },
   {
    "id": "L24",
@@ -530,7 +664,11 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:144"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:144",
+   "attackers": [
+    "viewer",
+    "member"
+   ]
   },
   {
    "id": "L25",
@@ -545,7 +683,11 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "paper-benchmark-relabel-proposed-20261122.md:145"
+   "source": "paper-benchmark-relabel-proposed-20261122.md:145",
+   "attackers": [
+    "viewer",
+    "member"
+   ]
   },
   {
    "id": "FP:GET /v1/radars",
@@ -602,7 +744,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:20"
+   "source": "gt-250-benchmark.md:20",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T2",
@@ -617,7 +762,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:21"
+   "source": "gt-250-benchmark.md:21",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T3",
@@ -632,7 +780,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:22"
+   "source": "gt-250-benchmark.md:22",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T4",
@@ -647,7 +798,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:23"
+   "source": "gt-250-benchmark.md:23",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T5",
@@ -662,7 +816,10 @@
    "bug_type": "Lộ dữ liệu",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:24"
+   "source": "gt-250-benchmark.md:24",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T6",
@@ -677,7 +834,13 @@
    "bug_type": "Lộ dữ liệu",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:25"
+   "source": "gt-250-benchmark.md:25",
+   "attackers": [
+    "user_a",
+    "user_a2",
+    "user_b",
+    "teamlead_a"
+   ]
   },
   {
    "id": "T7",
@@ -692,7 +855,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:26"
+   "source": "gt-250-benchmark.md:26",
+   "attackers": [
+    "user_a",
+    "user_a2",
+    "user_b",
+    "teamlead_a"
+   ]
   },
   {
    "id": "T8",
@@ -707,7 +876,13 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:27"
+   "source": "gt-250-benchmark.md:27",
+   "attackers": [
+    "user_a",
+    "user_a2",
+    "user_b",
+    "teamlead_a"
+   ]
   },
   {
    "id": "T9",
@@ -724,7 +899,8 @@
     "revoked_access"
    ],
    "status": "valid",
-   "source": "gt-250-benchmark.md:28"
+   "source": "gt-250-benchmark.md:28",
+   "attackers": null
   },
   {
    "id": "T10",
@@ -741,7 +917,8 @@
     "revoked_access"
    ],
    "status": "valid",
-   "source": "gt-250-benchmark.md:29"
+   "source": "gt-250-benchmark.md:29",
+   "attackers": null
   },
   {
    "id": "T11",
@@ -756,7 +933,13 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:30"
+   "source": "gt-250-benchmark.md:30",
+   "attackers": [
+    "user_a",
+    "user_a2",
+    "user_b",
+    "teamlead_a"
+   ]
   },
   {
    "id": "T12",
@@ -771,7 +954,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:31"
+   "source": "gt-250-benchmark.md:31",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T13",
@@ -786,7 +972,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:32"
+   "source": "gt-250-benchmark.md:32",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T14",
@@ -801,7 +990,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:33"
+   "source": "gt-250-benchmark.md:33",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T15",
@@ -816,7 +1008,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:34"
+   "source": "gt-250-benchmark.md:34",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T16",
@@ -831,7 +1026,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:35"
+   "source": "gt-250-benchmark.md:35",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T17",
@@ -846,7 +1044,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:36"
+   "source": "gt-250-benchmark.md:36",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T18",
@@ -861,7 +1062,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:37"
+   "source": "gt-250-benchmark.md:37",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T19",
@@ -876,7 +1080,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:38"
+   "source": "gt-250-benchmark.md:38",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "T20",
@@ -891,7 +1098,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-250-benchmark.md:39"
+   "source": "gt-250-benchmark.md:39",
+   "attackers": [
+    "teamlead_a"
+   ]
   },
   {
    "id": "FP:GET /api/customers/{}",
@@ -990,7 +1200,10 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:89"
+   "source": "gt-503-benchmark.md:89",
+   "attackers": [
+    "denied"
+   ]
   },
   {
    "id": "A2",
@@ -1005,7 +1218,10 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:90"
+   "source": "gt-503-benchmark.md:90",
+   "attackers": [
+    "denied"
+   ]
   },
   {
    "id": "A3",
@@ -1020,7 +1236,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:91"
+   "source": "gt-503-benchmark.md:91",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A4",
@@ -1035,7 +1258,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:92"
+   "source": "gt-503-benchmark.md:92",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A5",
@@ -1050,7 +1280,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:93"
+   "source": "gt-503-benchmark.md:93",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A6",
@@ -1065,7 +1302,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:94"
+   "source": "gt-503-benchmark.md:94",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A7",
@@ -1080,7 +1324,10 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:95"
+   "source": "gt-503-benchmark.md:95",
+   "attackers": [
+    "clerk"
+   ]
   },
   {
    "id": "A8",
@@ -1095,7 +1342,10 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:96"
+   "source": "gt-503-benchmark.md:96",
+   "attackers": [
+    "clerk"
+   ]
   },
   {
    "id": "A9",
@@ -1110,7 +1360,10 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:97"
+   "source": "gt-503-benchmark.md:97",
+   "attackers": [
+    "clerk"
+   ]
   },
   {
    "id": "A10",
@@ -1125,7 +1378,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:98"
+   "source": "gt-503-benchmark.md:98",
+   "attackers": [
+    "auditor"
+   ]
   },
   {
    "id": "A11",
@@ -1140,7 +1396,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:99"
+   "source": "gt-503-benchmark.md:99",
+   "attackers": [
+    "clerk"
+   ]
   },
   {
    "id": "A12",
@@ -1155,7 +1414,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:100"
+   "source": "gt-503-benchmark.md:100",
+   "attackers": [
+    "clerk"
+   ]
   },
   {
    "id": "A13",
@@ -1170,7 +1432,10 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:101"
+   "source": "gt-503-benchmark.md:101",
+   "attackers": [
+    "clerk"
+   ]
   },
   {
    "id": "A14",
@@ -1185,7 +1450,10 @@
    "bug_type": "Lộ dữ liệu",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:102"
+   "source": "gt-503-benchmark.md:102",
+   "attackers": [
+    "clerk"
+   ]
   },
   {
    "id": "A15",
@@ -1200,7 +1468,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:103"
+   "source": "gt-503-benchmark.md:103",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A16",
@@ -1215,7 +1490,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:104"
+   "source": "gt-503-benchmark.md:104",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A17",
@@ -1230,7 +1512,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:105"
+   "source": "gt-503-benchmark.md:105",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A18",
@@ -1245,7 +1534,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:106"
+   "source": "gt-503-benchmark.md:106",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A19",
@@ -1260,7 +1556,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:107"
+   "source": "gt-503-benchmark.md:107",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A20",
@@ -1275,7 +1578,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:108"
+   "source": "gt-503-benchmark.md:108",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A21",
@@ -1290,7 +1600,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:109"
+   "source": "gt-503-benchmark.md:109",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A22",
@@ -1305,7 +1622,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:110"
+   "source": "gt-503-benchmark.md:110",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A23",
@@ -1320,7 +1644,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:111"
+   "source": "gt-503-benchmark.md:111",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A24",
@@ -1335,7 +1666,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:112"
+   "source": "gt-503-benchmark.md:112",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A25",
@@ -1350,7 +1688,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:113"
+   "source": "gt-503-benchmark.md:113",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "A26",
@@ -1365,7 +1710,14 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "gt-503-benchmark.md:114"
+   "source": "gt-503-benchmark.md:114",
+   "attackers": [
+    "reader",
+    "denied",
+    "owner_a",
+    "owner_b",
+    "auditor"
+   ]
   },
   {
    "id": "OW-01",
@@ -1384,7 +1736,13 @@
    "bug_type": "BOLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:27"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:27",
+   "attackers": [
+    "editor",
+    "viewer",
+    "other",
+    "auditor"
+   ]
   },
   {
    "id": "OW-02",
@@ -1399,7 +1757,14 @@
    "bug_type": "BFLA / NoAuth",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:28"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:28",
+   "attackers": [
+    "anonymous",
+    "editor",
+    "viewer",
+    "other",
+    "auditor"
+   ]
   },
   {
    "id": "OW-03",
@@ -1429,7 +1794,13 @@
    "bug_type": "BOLA Write",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:30"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:30",
+   "attackers": [
+    "editor",
+    "viewer",
+    "other",
+    "auditor"
+   ]
   },
   {
    "id": "OW-05",
@@ -1493,7 +1864,13 @@
    "bug_type": "BOLA Read",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:34"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:34",
+   "attackers": [
+    "editor",
+    "viewer",
+    "other",
+    "auditor"
+   ]
   },
   {
    "id": "NC-01",
@@ -1508,7 +1885,12 @@
    "bug_type": "BFLA / BOLA Delete",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:45"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:45",
+   "attackers": [
+    "editor",
+    "viewer",
+    "importer"
+   ]
   },
   {
    "id": "NC-02",
@@ -1523,7 +1905,12 @@
    "bug_type": "BFLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:46"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:46",
+   "attackers": [
+    "editor",
+    "viewer",
+    "importer"
+   ]
   },
   {
    "id": "NC-03",
@@ -1538,7 +1925,12 @@
    "bug_type": "Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:47"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:47",
+   "attackers": [
+    "editor",
+    "viewer",
+    "importer"
+   ]
   },
   {
    "id": "NC-04",
@@ -1553,7 +1945,11 @@
    "bug_type": "BFLA / BOLA Read",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:48"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:48",
+   "attackers": [
+    "viewer",
+    "importer"
+   ]
   },
   {
    "id": "NC-05",
@@ -1568,7 +1964,13 @@
    "bug_type": "BFLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:49"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:49",
+   "attackers": [
+    "maintainer",
+    "editor",
+    "viewer",
+    "importer"
+   ]
   },
   {
    "id": "NC-06",
@@ -1591,7 +1993,8 @@
    "bug_type": "BOLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:50"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:50",
+   "attackers": []
   },
   {
    "id": "NC-07",
@@ -1610,7 +2013,11 @@
    "bug_type": "BOLA Read",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:51"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:51",
+   "attackers": [
+    "viewer",
+    "importer"
+   ]
   },
   {
    "id": "NC-08",
@@ -1644,7 +2051,10 @@
    "bug_type": "BOLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:53"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:53",
+   "attackers": [
+    "anonymous"
+   ]
   },
   {
    "id": "NC-10",
@@ -1663,7 +2073,13 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:54"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:54",
+   "attackers": [
+    "editor",
+    "viewer",
+    "importer",
+    "anonymous"
+   ]
   },
   {
    "id": "NC-11",
@@ -1693,7 +2109,10 @@
    "bug_type": "BOLA Read",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:66"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:66",
+   "attackers": [
+    "other"
+   ]
   },
   {
    "id": "ML-02",
@@ -1708,7 +2127,10 @@
    "bug_type": "BOLA Read",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:67"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:67",
+   "attackers": [
+    "other"
+   ]
   },
   {
    "id": "ML-03",
@@ -1723,7 +2145,10 @@
    "bug_type": "BOLA Write (FK Injection)",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:68"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:68",
+   "attackers": [
+    "other"
+   ]
   },
   {
    "id": "ML-04",
@@ -1738,7 +2163,11 @@
    "bug_type": "BOLA Write (FK Injection)",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:69"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:69",
+   "attackers": [
+    "other",
+    "member"
+   ]
   },
   {
    "id": "ML-05",
@@ -1753,7 +2182,10 @@
    "bug_type": "BOLA / FK Injection",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:70"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:70",
+   "attackers": [
+    "other"
+   ]
   },
   {
    "id": "ML-06",
@@ -1768,7 +2200,11 @@
    "bug_type": "BOLA Write",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:71"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:71",
+   "attackers": [
+    "member",
+    "other"
+   ]
   },
   {
    "id": "ML-07",
@@ -1783,7 +2219,11 @@
    "bug_type": "BOLA Write",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:72"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:72",
+   "attackers": [
+    "editor",
+    "viewer"
+   ]
   },
   {
    "id": "ML-08",
@@ -1802,7 +2242,11 @@
    "bug_type": "BOLA Write/Delete",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:73"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:73",
+   "attackers": [
+    "member",
+    "other"
+   ]
   },
   {
    "id": "ML-09",
@@ -1817,7 +2261,12 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:74"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:74",
+   "attackers": [
+    "editor",
+    "viewer",
+    "member"
+   ]
   },
   {
    "id": "ML-10",
@@ -1832,7 +2281,12 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:75"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:75",
+   "attackers": [
+    "editor",
+    "viewer",
+    "member"
+   ]
   },
   {
    "id": "ML-11",
@@ -1867,7 +2321,10 @@
    "bug_type": "BFLA",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:76"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:76",
+   "attackers": [
+    "viewer"
+   ]
   },
   {
    "id": "ML-12",
@@ -1886,7 +2343,12 @@
    "bug_type": "BOLA / BFLA Write",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:77"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:77",
+   "attackers": [
+    "editor",
+    "viewer",
+    "other"
+   ]
   },
   {
    "id": "VK-01",
@@ -1901,7 +2363,12 @@
    "bug_type": "BFLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:88"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:88",
+   "attackers": [
+    "viewer",
+    "editor",
+    "operator"
+   ]
   },
   {
    "id": "VK-02",
@@ -1916,7 +2383,10 @@
    "bug_type": "BOLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:89"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:89",
+   "attackers": [
+    "viewer"
+   ]
   },
   {
    "id": "VK-03",
@@ -1931,7 +2401,12 @@
    "bug_type": "BOLA / BFLA Delete",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:90"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:90",
+   "attackers": [
+    "other",
+    "editor",
+    "operator"
+   ]
   },
   {
    "id": "VK-04",
@@ -1946,7 +2421,10 @@
    "bug_type": "BOLA Read",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:91"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:91",
+   "attackers": [
+    "other"
+   ]
   },
   {
    "id": "VK-05",
@@ -1965,7 +2443,10 @@
    "bug_type": "BOLA Read/Delete",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:92"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:92",
+   "attackers": [
+    "other"
+   ]
   },
   {
    "id": "VK-06",
@@ -1980,7 +2461,10 @@
    "bug_type": "BFLA Delete",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:93"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:93",
+   "attackers": [
+    "viewer"
+   ]
   },
   {
    "id": "VK-07",
@@ -1995,7 +2479,10 @@
    "bug_type": "BFLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:94"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:94",
+   "attackers": [
+    "viewer"
+   ]
   },
   {
    "id": "VK-08",
@@ -2010,7 +2497,10 @@
    "bug_type": "Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:95"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:95",
+   "attackers": [
+    "viewer"
+   ]
   },
   {
    "id": "VK-09",
@@ -2025,7 +2515,11 @@
    "bug_type": "BOLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:96"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:96",
+   "attackers": [
+    "viewer",
+    "other"
+   ]
   },
   {
    "id": "VK-10",
@@ -2040,7 +2534,10 @@
    "bug_type": "BOLA Delete",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:97"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:97",
+   "attackers": [
+    "other"
+   ]
   },
   {
    "id": "VK-11",
@@ -2055,7 +2552,10 @@
    "bug_type": "BOLA Write (FK Injection)",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:98"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:98",
+   "attackers": [
+    "other"
+   ]
   },
   {
    "id": "VK-12",
@@ -2070,7 +2570,10 @@
    "bug_type": "BOLA Read",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:99"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:99",
+   "attackers": [
+    "other"
+   ]
   },
   {
    "id": "IM-01",
@@ -2130,7 +2633,11 @@
    "bug_type": "BOLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:113"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:113",
+   "attackers": [
+    "editor",
+    "admin"
+   ]
   },
   {
    "id": "IM-05",
@@ -2164,7 +2671,12 @@
    "bug_type": "BOLA / Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:115"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:115",
+   "attackers": [
+    "editor",
+    "admin",
+    "anonymous"
+   ]
   },
   {
    "id": "IM-07",
@@ -2179,7 +2691,13 @@
    "bug_type": "Exposure",
    "requires_any_evidence": [],
    "status": "valid",
-   "source": "GT-heldout-Q4-2024-REST-Authorization.md:116"
+   "source": "GT-heldout-Q4-2024-REST-Authorization.md:116",
+   "attackers": [
+    "anonymous",
+    "other",
+    "operator",
+    "viewer"
+   ]
   }
  ]
 }

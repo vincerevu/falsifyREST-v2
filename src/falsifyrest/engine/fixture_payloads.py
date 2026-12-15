@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
+from falsifyrest.priors.vocabulary import UNIQUE_COLUMN_RES, UNIQUE_LIKE_KEYS, UNIQUE_VIOLATION_RE
 from falsifyrest.substrate.models import (
     Resource,
     unwrap_object,
@@ -37,9 +38,101 @@ def coerce_fk_value(raw_id: str, prop_schema: dict[str, Any] | None) -> Any:
     return str(raw_id)
 
 
-UNIQUE_LIKE_KEYS: frozenset[str] = frozenset(
-    {"slug", "email", "username", "serial", "asset_tag", "tag", "code", "key"}
-)
+_ENVELOPE_KEYS = frozenset({"detail", "message", "error", "statusCode", "code"})
+
+
+def _field_messages(error_body: Any) -> list[tuple[str, str]]:
+    """(field, message) pairs from FastAPI, NestJS, DRF, Laravel and Symfony-form style error bodies."""
+    pairs: list[tuple[str, str]] = []
+    if not isinstance(error_body, dict):
+        return pairs
+    detail = error_body.get("detail")
+    if isinstance(detail, list):
+        for err in detail:
+            if isinstance(err, dict) and isinstance(err.get("loc"), list) and err["loc"]:
+                pairs.append((str(err["loc"][-1]), str(err.get("msg", ""))))
+    messages = error_body.get("message")
+    raw_messages = messages if isinstance(messages, list) else [messages] if isinstance(messages, str) else []
+    for raw in raw_messages:
+        m = NESTJS_FIELD_RE.match(raw.strip()) if isinstance(raw, str) else None
+        if m:
+            pairs.append((m.group(1), m.group(3)))
+
+    def _walk(fmap: dict[str, Any], depth: int) -> None:
+        for k, v in fmap.items():
+            if k in _ENVELOPE_KEYS:
+                continue
+            if isinstance(v, list) and v and isinstance(v[0], str):
+                pairs.append((str(k), v[0]))
+            elif isinstance(v, dict) and depth < 4:
+                errs = v.get("errors")
+                if isinstance(errs, list) and errs and isinstance(errs[0], str):
+                    pairs.append((str(k), errs[0]))
+                _walk(v, depth + 1)
+
+    _walk(error_body, 0)
+    return pairs
+
+
+def rejected_fields(body: dict[str, Any], error_body: Any, error_text: str) -> set[str]:
+    """Keys of ``body`` the server's rejection names, or whose sent text value it echoes back."""
+    named = {f for f, _msg in _field_messages(error_body)}
+    out = {k for k in body if k in named}
+    text = error_text or ""
+    for k, v in body.items():
+        if k in out:
+            continue
+        if named:
+            continue  # the server named the fields it rejects; an echoed value elsewhere does not add more
+        echoed = isinstance(v, str) and len(v) >= 6 and v in text
+        if echoed or re.search(rf"(?<![A-Za-z0-9_]){re.escape(k)}(?![A-Za-z0-9_])", text):
+            out.add(k)
+    return out
+
+
+def repair_rejected_body(
+    body: dict[str, Any] | None, error_body: Any, error_text: str, *, keep: frozenset[str] = frozenset()
+) -> dict[str, Any] | None:
+    """Drop the fields a rejection names (never those in ``keep``); None when nothing can be repaired."""
+    if not isinstance(body, dict) or not body:
+        return None
+    if unique_violation_fields(error_body):
+        return None
+    drop = rejected_fields(body, error_body, error_text) - keep
+    if not drop:
+        return None
+    return {k: v for k, v in body.items() if k not in drop}
+
+
+def unique_violation_fields(error_body: Any, error_text: str = "") -> set[str]:
+    """Fields a rejected body names as duplicate values (from the server's validation message or the database
+    integrity error it passes through)."""
+    fields = {f for f, msg in _field_messages(error_body) if UNIQUE_VIOLATION_RE.search(msg)}
+    for rx in UNIQUE_COLUMN_RES:
+        for m in rx.finditer(error_text or ""):
+            for col in m.group(1).split(","):
+                name = col.strip().split(".")[-1]
+                if name:
+                    fields.add(name)
+    return fields
+
+
+_CHARSET_MSG_RE = re.compile(r"(?i)\b(?:alphanumeric|only (?:letters|characters)|allowed characters|invalid characters?)\b")
+
+
+def sanitize_named_identifier(payload: Any, error_text: str) -> dict[str, Any] | None:
+    """A rejection that restricts a named field to identifier characters: rewrite that field's text value."""
+    if not isinstance(payload, dict) or not _CHARSET_MSG_RE.search(error_text or ""):
+        return None
+    out = dict(payload)
+    changed = False
+    for k, v in payload.items():
+        if isinstance(v, str) and re.search(rf"(?<![A-Za-z0-9_]){re.escape(k)}(?![A-Za-z0-9_])", error_text):
+            clean = re.sub(r"[^A-Za-z0-9_]", "_", v)
+            if clean != v:
+                out[k] = clean
+                changed = True
+    return out if changed else None
 
 
 def is_fk_field(field_name: str, prop_schema: dict[str, Any] | None, known_stems: set[str]) -> bool:
@@ -65,6 +158,7 @@ def clone_seed_body_for_create(
     *,
     overrides: dict[str, Any] | None = None,
     seed: str = "",
+    unique_keys: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, Any]:
     """Build a sanitized payload from an observed valid resource body (strips read-only IDs)."""
     source = unwrap_object(seed_body) or {}
@@ -73,7 +167,7 @@ def clone_seed_body_for_create(
         if k.lower() in STRIP_CLONE_KEYS or v is None:
             continue
         if isinstance(v, (str, int, float, bool)):
-            if seed and isinstance(v, str) and k.lower() in (UNIQUE_LIKE_KEYS | {"name", "title"}):
+            if seed and isinstance(v, str) and k.lower() in (UNIQUE_LIKE_KEYS | {"name", "title"} | {u.lower() for u in unique_keys}):
                 cloned[k] = f"{v[:32]}-{seed}" if k.lower() != "email" else f"{seed}@example.test"
             else:
                 cloned[k] = v
@@ -111,6 +205,8 @@ def repair_payload_from_error(
 
     def _guess_value(fname: str, msg: str) -> Any:
         low_msg = msg.lower()
+        if UNIQUE_VIOLATION_RE.search(msg):
+            return f"{str(repaired.get(fname) or fname)[:32]}-{seed}"
         choices = QUOTED_CHOICE_RE.findall(msg)
         if choices and ("should be" in low_msg or "one of" in low_msg or "enum" in low_msg or "valid" in low_msg):
             return choices[0]
@@ -185,13 +281,15 @@ def repair_payload_from_error(
 
     # 3. DRF / field-map: {"field_name": ["This field is required."]}
     if not changed:
-        for k, v in error_body.items():
-            if k in ("detail", "message", "error", "statusCode", "code") or not isinstance(v, list) or not v:
-                continue
-            if isinstance(v[0], str):
-                new_val = _guess_value(k, v[0])
-                if repaired.get(k) != new_val:
-                    repaired[k] = new_val
-                    changed = True
+        maps = [error_body, *(v for v in error_body.values() if isinstance(v, dict))]
+        for fmap in maps:
+            for k, v in fmap.items():
+                if k in _ENVELOPE_KEYS or not isinstance(v, list) or not v:
+                    continue
+                if isinstance(v[0], str):
+                    new_val = _guess_value(k, v[0])
+                    if repaired.get(k) != new_val:
+                        repaired[k] = new_val
+                        changed = True
 
     return repaired if changed else None

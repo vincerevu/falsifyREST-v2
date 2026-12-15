@@ -19,21 +19,20 @@ from falsifyrest.grid.primitives import CellExecutor
 from falsifyrest.grid.resolver_support import is_admin_actor
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
+from falsifyrest.priors.vocabulary import NON_FK_QUERY_PARAMS
 from falsifyrest.substrate.budget import Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
     Anchor,
     CaseResult,
-    EvidenceTier,
     Probe,
     Resource,
     ScopeEvidenceSource,
-    Verdict,
-    ViolationBasis,
     extract_collection_list,
     is_soft_error_obs,
 )
 from falsifyrest.substrate.openapi import OpenAPISpec
+from falsifyrest.verdict.adjudicator import StageProbeEvidence, adjudicate_stage_probe
 
 
 def non_empty_json_obs(obs: Any) -> bool:
@@ -66,14 +65,7 @@ def obs_shares_content(ctrl_body: Any, treat_body: Any, *, anchor_id: str = "") 
     return any(s in dumped for s in ctrl_strs)
 
 
-QUERY_FK_SKIP: frozenset[str] = frozenset(
-    {"id", "userid", "user_id", "ownerid", "owner_id", "creatorid", "creator_id", "authorid", "author_id"}
-)
 
-
-QUERY_FK_EXTRA: frozenset[str] = frozenset(
-    {"fk_model_id", "model_id", "table_id", "base_id", "parent_id", "resource_id", "knowledge_id", "channel_id"}
-)
 
 
 def stage_cross_parent_and_fk_read(
@@ -196,7 +188,6 @@ def stage_cross_parent_and_fk_read(
                     and obs_shares_content(ctrl.body_json, t1.body_json, anchor_id=child.resource_id)
                     and obs_shares_content(ctrl.body_json, t2.body_json, anchor_id=child.resource_id)
                 ):
-                    violated_swap.add((op.key, tester.name))
                     ref_statuses = tuple(s for s in (ref1.status_code, ref2.status_code) if s is not None)
                     t_statuses = [s for s in (t1.status_code, t2.status_code) if s is not None]
                     anchor = Anchor(
@@ -210,18 +201,16 @@ def stage_cross_parent_and_fk_read(
                             f"but read child {child.resource_id} via swapped parent {alt_parent.resource_id}"
                         ),
                     )
-                    cases.append(
-                        CaseResult(
+                    swap_case = adjudicate_stage_probe(
+                        StageProbeEvidence(
+                            kind="CROSS_PARENT_SWAP",
                             case_id=f"swap:{op.key}:{child.resource_id}:{tester.name}",
                             operation=op.key,
                             tester=tester.name,
+                            reproduced=True,
                             owner=child.owner,
                             resource_id=child.resource_id,
-                            verdict=Verdict.VIOLATED,
-                            reason="REFUSAL_ANCHORED_CROSS_PARENT_SWAP",
-                            violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
-                            evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-                            anchors=[anchor],
+                            anchor=anchor,
                             measurements={
                                 "action": "READ",
                                 "direct_parent": child.parent_id,
@@ -230,6 +219,9 @@ def stage_cross_parent_and_fk_read(
                             },
                         )
                     )
+                    if swap_case is not None:
+                        violated_swap.add((op.key, tester.name))
+                        cases.append(swap_case)
 
     # 4B. Query-Param FK Read on zero-param GET operations with FK-like query params.
     known_stems = set(pool.stems().keys())
@@ -266,24 +258,20 @@ def stage_cross_parent_and_fk_read(
         fk_qparams = [
             qp
             for qp in qp_names
-            if qp.lower() not in QUERY_FK_SKIP
-            and (qp.lower() in QUERY_FK_EXTRA or is_fk_field(qp, None, known_stems))
+            if qp.lower() not in NON_FK_QUERY_PARAMS
+            and is_fk_field(qp, None, known_stems)
         ]
         if not fk_qparams:
             continue
         for qparam in fk_qparams[:2]:
-            # Match candidate parent seeds by stem similarity (or tables/models for fk_model_id).
+            # Match candidate parent seeds by stem similarity.
             q_stem = normalize_stem(re.sub(r"(?i)^(fk_)?|_?id$", "", qparam))
             cand_parents: list[Resource] = []
             for r in all_seeds:
                 r_stem = normalize_stem(r.collection_path or r.operation_path)
                 if not r_stem:
                     continue
-                if q_stem and (
-                    q_stem == r_stem
-                    or r_stem.endswith(q_stem)
-                    or (q_stem == "model" and r_stem in ("table", "model"))
-                ):
+                if q_stem and (q_stem == r_stem or r_stem.endswith(q_stem)):
                     cand_parents.append(r)
             for parent in cand_parents[:3]:
                 for tester in auth_actors:
@@ -296,9 +284,6 @@ def stage_cross_parent_and_fk_read(
                     if qfk_anchor is None:
                         continue
                     q_dict: dict[str, Any] = {qparam: parent.resource_id}
-                    for extra_qp in qp_names:
-                        if extra_qp.lower() in ("row_id", "rowid", "record_id", "recordid"):
-                            q_dict[extra_qp] = "1"
                     ctrl = client.send(Probe(f"qfk_ctrl:{parent.owner}:{op.path}", parent.owner, "GET", op.path, query=q_dict, tag="control"))
                     if not non_empty_json_obs(ctrl):
                         continue
@@ -310,20 +295,17 @@ def stage_cross_parent_and_fk_read(
                         and obs_shares_content(ctrl.body_json, t1.body_json)
                         and obs_shares_content(ctrl.body_json, t2.body_json)
                     ):
-                        violated_qfk.add((op.key, tester.name))
                         t_statuses = [s for s in (t1.status_code, t2.status_code) if s is not None]
-                        cases.append(
-                            CaseResult(
+                        qfk_case = adjudicate_stage_probe(
+                            StageProbeEvidence(
+                                kind="QUERY_FK_READ",
                                 case_id=f"qfk:{op.key}:{qparam}:{parent.resource_id}:{tester.name}",
                                 operation=op.key,
                                 tester=tester.name,
+                                reproduced=True,
                                 owner=parent.owner,
                                 resource_id=parent.resource_id,
-                                verdict=Verdict.VIOLATED,
-                                reason="REFUSAL_ANCHORED_QUERY_FK_READ",
-                                violation_basis=ViolationBasis.BEHAVIORAL_SCOPE,
-                                evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-                                anchors=[qfk_anchor],
+                                anchor=qfk_anchor,
                                 measurements={
                                     "action": "READ",
                                     "fk_query_param": qparam,
@@ -332,3 +314,6 @@ def stage_cross_parent_and_fk_read(
                                 },
                             )
                         )
+                        if qfk_case is not None:
+                            violated_qfk.add((op.key, tester.name))
+                            cases.append(qfk_case)

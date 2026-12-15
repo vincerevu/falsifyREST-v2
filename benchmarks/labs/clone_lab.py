@@ -7,11 +7,15 @@ are rewritten to the clone's port. Use it to run an experiment while another job
 
   python clone_lab.py up   --project falsifyrest-gt-kimai-250 --clone clone-kimai --port-offset 1000
   python clone_lab.py down --clone clone-kimai          # removes the clone containers, network and volumes
+  python clone_lab.py up   --project <running project> --clone clone-memos --fresh-volumes
+      # reads only container metadata (image, env, mounts) and starts the clone on new, empty volumes; the
+      # caller restores the clone's data from a snapshot. The original's volumes are never opened.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import time
 
@@ -44,8 +48,12 @@ def _copy_volume(src: str, dst: str) -> None:
             "sh", "-c", "cp -a /from/. /to/")
 
 
-def up(project: str, clone: str, port_offset: int, allow_running: bool) -> dict:
-    if _running(project) and not allow_running:
+def up(project: str, clone: str, port_offset: int, allow_running: bool, fresh_volumes: bool = False,
+       fresh_if_running: bool = False, overlay_dir: str | None = None) -> dict:
+    # A stopped original is copied whole (application state outside the database, e.g. signing keys, comes
+    # along); a running one is never opened and the clone starts on empty volumes for a snapshot restore.
+    fresh_volumes = fresh_volumes or (fresh_if_running and _running(project))
+    if _running(project) and not (allow_running or fresh_volumes):
         raise SystemExit(f"{project} has running containers; refusing to copy live volumes")
     containers = _project_containers(project)
     network = f"{clone}-net"
@@ -58,6 +66,7 @@ def up(project: str, clone: str, port_offset: int, allow_running: bool) -> dict:
     # Services without published ports (databases, caches) start first.
     containers.sort(key=lambda c: bool(c["HostConfig"].get("PortBindings")))
     started = []
+    overlays: list[tuple[str, str, str]] = []  # (overlay dir, clone container, mount destination)
     for c in containers:
         service = c["Config"]["Labels"][LABEL_SERVICE]
         name = f"{clone}-{service}"
@@ -66,7 +75,14 @@ def up(project: str, clone: str, port_offset: int, allow_running: bool) -> dict:
         for m in c["Mounts"]:
             if m["Type"] == "volume":
                 dst = f"{clone}_{m['Name']}"
-                _copy_volume(m["Name"], dst)
+                if fresh_volumes:
+                    _docker("volume", "create", "--label", f"{CLONE_LABEL}=1", dst)
+                    # Files kept outside the database (e.g. signing keys) a fresh volume lacks: a prepared copy.
+                    ovl = os.path.join(overlay_dir, m["Name"]) if overlay_dir else None
+                    if ovl and os.path.isdir(ovl):
+                        overlays.append((ovl, name, m["Destination"]))
+                else:
+                    _copy_volume(m["Name"], dst)
                 args += ["-v", f"{dst}:{m['Destination']}"]
             elif m["Type"] == "bind":
                 args += ["-v", f"{m['Source']}:{m['Destination']}{'' if m['RW'] else ':ro'}"]
@@ -84,6 +100,15 @@ def up(project: str, clone: str, port_offset: int, allow_running: bool) -> dict:
             args += c["Config"]["Entrypoint"][1:]
         args += c["Config"].get("Cmd") or []
         _docker(*args)
+        for ovl, cname, dest in [o for o in overlays if o[1] == name]:
+            # Copied files keep the owner the image gave that entry (the service's user) and owner-only access,
+            # as key files require.
+            owners = {e: _docker("exec", cname, "sh", "-c", f"stat -c %u:%g '{dest}/{e}' 2>/dev/null || "
+                                 f"stat -c %u:%g '{dest}'").strip() for e in os.listdir(ovl)}
+            _docker("cp", f"{ovl}{os.sep}.", f"{cname}:{dest}")
+            for e, owner in owners.items():
+                _docker("exec", "-u", "0", cname, "sh", "-c",
+                        f"chown -R {owner} '{dest}/{e}' && find '{dest}/{e}' -type f -exec chmod 600 {{}} +")
         started.append({"service": service, "original": c["Name"].lstrip("/"), "clone": name})
         time.sleep(8 if not c["HostConfig"].get("PortBindings") else 1)
     return {"clone": clone, "network": network, "ports": port_map, "containers": started}
@@ -104,9 +129,15 @@ def main() -> None:
     ap.add_argument("--clone", required=True)
     ap.add_argument("--port-offset", type=int, default=1000)
     ap.add_argument("--allow-running", action="store_true")
+    ap.add_argument("--fresh-volumes", action="store_true",
+                    help="new empty volumes instead of copies (safe while the original runs; restore a snapshot)")
+    ap.add_argument("--overlay-dir", help="per-volume folders copied into fresh volumes (<dir>/<volume name>/...)")
+    ap.add_argument("--fresh-volumes-if-running", action="store_true",
+                    help="copy the volumes of a stopped original; use --fresh-volumes only while it runs")
     a = ap.parse_args()
     if a.action == "up":
-        print(json.dumps(up(a.project, a.clone, a.port_offset, a.allow_running), indent=2))
+        print(json.dumps(up(a.project, a.clone, a.port_offset, a.allow_running, a.fresh_volumes,
+                            a.fresh_volumes_if_running, a.overlay_dir), indent=2))
     else:
         down(a.clone)
 

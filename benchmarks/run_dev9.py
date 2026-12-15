@@ -36,16 +36,25 @@ def sh(*cmd: str, cwd: Path | None = None) -> None:
     subprocess.run([str(c) for c in cmd], cwd=cwd, check=True)
 
 
+
+
+# Files a fresh clone volume lacks (state kept outside the database), copied read-only from the original once.
+OVERLAYS = Path(r"C:\falsifyREST-runs\lab-overlays")
+
+
 def run_old(lab: str, out: Path) -> None:
     project, port, snap, env = OLD[lab]
     clone = f"clone-{lab}"
     sh(PY, HERE / "labs/clone_lab.py", "down", "--clone", clone)
-    sh(PY, HERE / "labs/clone_lab.py", "up", "--project", project, "--clone", clone, "--port-offset", "1000")
+    # A running original (another job uses it) is never read: the clone gets empty volumes + snapshot restore.
+    # A stopped one is copied whole, so state kept outside the database (signing keys, uploads) comes along.
+    sh(PY, HERE / "labs/clone_lab.py", "up", "--project", project, "--clone", clone, "--port-offset", "1000",
+       "--fresh-volumes-if-running", "--overlay-dir", OVERLAYS / lab)
     try:
         sh("pwsh", "-NoProfile", "-File", V1 / "scripts/lab-state.ps1", "-State", LABSTATE / lab / "lab-state.json",
            "-Action", "restore", "-Dir", SNAP / snap, cwd=V1)
         sh(PY, HERE / "run_dev_lab.py", "--ref-config", REF_DEV / lab / "config.yaml", "--out", out,
-           "--base-url", f"http://127.0.0.1:{port}", "--env-ps1", env, "--llm-cache-from", REF_DEV / lab / "llm-cache",
+           "--base-url", f"http://127.0.0.1:{port}", "--env-ps1", env, "--lab", lab, "--llm-cache-from", REF_DEV / lab / "llm-cache",
            "--state-reset", f"lab-state.ps1 restore of {SNAP / snap} into {clone} (fresh clone)")
     finally:
         sh(PY, HERE / "labs/clone_lab.py", "down", "--clone", clone)
@@ -57,8 +66,8 @@ def run_q4(lab: str, out: Path) -> None:
         sh(PY, HERE / "labs/q4_clone.py", "tokens", lab)
         ref = REF_Q4 / lab / "rep2"
         sh(PY, HERE / "run_dev_lab.py", "--ref-config", ref / "config.yaml", "--out", out,
-           "--base-url", f"http://127.0.0.1:{Q4[lab]}", "--env-ps1", Q4LAB / f"tokens-{lab}.ps1",
-           "--actors-json", Q4LAB / f"actors-{lab}.json", "--llm-cache-from", ref / "llm-cache", "--drop-unknown-keys",
+           "--base-url", f"http://127.0.0.1:{Q4[lab]}", "--env-ps1", Q4LAB / f"tokens-{lab}.ps1", "--lab", lab,
+           "--actors-json", Q4LAB / f"actors-{lab}.json", "--llm-cache-from", ref / "llm-cache",
            "--state-reset", f"q4_clone.py reset {lab}: compose rm -v + up + seed_q4_2024.py on asset-q4-clone")
     finally:
         sh(PY, HERE / "labs/q4_clone.py", "down", lab)

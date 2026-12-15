@@ -1,4 +1,11 @@
-"""Minimal YAML run configuration loader and typed dataclasses."""
+"""YAML run configuration: the target, its actors, safety list and state reset.
+
+The method itself is fixed. Grid, global-oracle, prior and LLM-call settings are the defaults of the dataclasses
+below and a run file cannot change them (a section that tries is rejected), so every lab, dev or held-out, runs
+the same scanner. The request budget and wall-clock limit default to the values below and can only be changed on
+the command line (``--max-requests``, ``--timeout-seconds``). The dataclasses stay constructible in code so unit
+tests can shrink a scan.
+"""
 from __future__ import annotations
 
 import os
@@ -17,11 +24,14 @@ class TargetConfig:
     openapi: Path
     disposable: bool = False
     trace_path: Path | None = None
+    # False when the spec was not published by the application (hand-written, scanned or generated): its
+    # security declarations then say nothing about what the server requires.
+    spec_authoritative: bool = True
 
 
 @dataclass(frozen=True)
 class BudgetConfig:
-    max_requests: int = 1500
+    max_requests: int = 20000
     timeout_seconds: float | None = 1800.0
 
 
@@ -29,8 +39,8 @@ class BudgetConfig:
 class GridConfig:
     enable_write_delete: bool = True
     enable_state_axis: bool = True
-    enable_lifecycle_revoke: bool = False
-    allow_non_refusal_owner_field: bool = False
+    enable_lifecycle_revoke: bool = True
+    allow_non_refusal_owner_field: bool = True
     max_cells_per_case: int = 12
     max_seeds_per_operation: int = 3
     max_write_fields: int = 4
@@ -56,7 +66,7 @@ class LLMConfig:
     base_url: str = ""
     api_key_env: str | None = None
     cache_dir: Path | None = None
-    max_calls: int = 32
+    max_calls: int = 1
 
     def resolve_api_key(self) -> str | None:
         if not self.api_key_env:
@@ -110,16 +120,12 @@ class RunConfig:
         return secrets
 
 
-_TOP_KEYS = frozenset(
-    {"target", "output_dir", "actors", "budget", "grid", "global_oracles", "priors", "llm", "safety", "state_reset"}
-)
+_TOP_KEYS = frozenset({"target", "output_dir", "actors", "llm", "safety", "state_reset"})
+# Sections that once tuned the method. They are fixed in code now; a run file naming one is rejected.
+FIXED_SECTIONS = frozenset({"budget", "grid", "global_oracles", "priors"})
 _SECTION_KEYS: dict[str, frozenset[str]] = {
-    "target": frozenset({"base_url", "openapi", "disposable", "trace_path"}),
-    "budget": frozenset({"max_requests", "timeout_seconds"}),
-    "grid": frozenset(GridConfig.__dataclass_fields__),
-    "global_oracles": frozenset(GlobalOraclesConfig.__dataclass_fields__),
-    "priors": frozenset(PriorsConfig.__dataclass_fields__),
-    "llm": frozenset({"enabled", "provider", "model", "base_url", "api_key_env", "cache_dir", "max_calls"}),
+    "target": frozenset({"base_url", "openapi", "disposable", "trace_path", "spec_authoritative"}),
+    "llm": frozenset({"enabled", "provider", "model", "base_url", "api_key_env", "cache_dir"}),
     "safety": frozenset(SafetyConfig.__dataclass_fields__),
 }
 _ACTOR_KEYS = frozenset({"name", "auth", "role", "tenant", "anonymous"})
@@ -134,6 +140,12 @@ def _reject_unknown_keys(where: str, raw: dict[str, Any], allowed: frozenset[str
 
 
 def _validate_keys(raw: dict[str, Any]) -> None:
+    fixed = sorted(FIXED_SECTIONS & set(raw))
+    if fixed:
+        raise ValueError(
+            f"Config section(s) {', '.join(fixed)} are fixed in code and cannot be set in a run file; "
+            "change the request budget with --max-requests / --timeout-seconds"
+        )
     _reject_unknown_keys("<root>", raw, _TOP_KEYS)
     for section, allowed in _SECTION_KEYS.items():
         value = raw.get(section)
@@ -182,8 +194,14 @@ def _parse_actor(item: dict[str, Any]) -> Actor:
     )
 
 
-def load_config(path: str | Path, *, output_override: str | Path | None = None) -> RunConfig:
-    """Parse a YAML config file into a validated ``RunConfig``."""
+def load_config(
+    path: str | Path,
+    *,
+    output_override: str | Path | None = None,
+    max_requests: int | None = None,
+    timeout_seconds: float | None = None,
+) -> RunConfig:
+    """Parse a YAML config file into a validated ``RunConfig``; only the budget can be overridden here."""
     cfg_path = Path(path).resolve()
     if not cfg_path.is_file():
         raise FileNotFoundError(f"Config file not found: {cfg_path}")
@@ -206,6 +224,7 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
         openapi=_resolve_path(openapi_raw, base_dir),
         disposable=bool(target_raw.get("disposable", False)),
         trace_path=_resolve_path(str(trace_raw), base_dir) if trace_raw else None,
+        spec_authoritative=bool(target_raw.get("spec_authoritative", True)),
     )
 
     actors_raw = raw.get("actors")
@@ -218,32 +237,11 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
     out_raw = output_override if output_override is not None else raw.get("output_dir", "./output/run")
     output_dir = Path(out_raw).resolve() if isinstance(out_raw, Path) else _resolve_path(str(out_raw), base_dir)
 
-    b_raw = raw.get("budget") or {}
+    default_budget = BudgetConfig()
     budget = BudgetConfig(
-        max_requests=int(b_raw.get("max_requests", 1500)),
-        timeout_seconds=float(b_raw["timeout_seconds"]) if b_raw.get("timeout_seconds") is not None else None,
+        max_requests=max_requests if max_requests is not None else default_budget.max_requests,
+        timeout_seconds=timeout_seconds if timeout_seconds is not None else default_budget.timeout_seconds,
     )
-
-    g_raw = raw.get("grid") or {}
-    grid = GridConfig(
-        enable_write_delete=bool(g_raw.get("enable_write_delete", True)),
-        enable_state_axis=bool(g_raw.get("enable_state_axis", True)),
-        enable_lifecycle_revoke=bool(g_raw.get("enable_lifecycle_revoke", False)),
-        allow_non_refusal_owner_field=bool(g_raw.get("allow_non_refusal_owner_field", False)),
-        max_cells_per_case=int(g_raw.get("max_cells_per_case", 12)),
-        max_seeds_per_operation=int(g_raw.get("max_seeds_per_operation", 3)),
-        max_write_fields=int(g_raw.get("max_write_fields", 4)),
-    )
-
-    go_raw = raw.get("global_oracles") or {}
-    global_oracles = GlobalOraclesConfig(
-        role_lattice=bool(go_raw.get("role_lattice", True)),
-        subject_exposure=bool(go_raw.get("subject_exposure", True)),
-        object_exposure=bool(go_raw.get("object_exposure", True)),
-    )
-
-    p_raw = raw.get("priors") or {}
-    priors = PriorsConfig(enable_name_priors=bool(p_raw.get("enable_name_priors", True)))
 
     l_raw = raw.get("llm") or {}
     cache_raw = l_raw.get("cache_dir")
@@ -254,7 +252,6 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
         base_url=str(l_raw.get("base_url", "")),
         api_key_env=l_raw.get("api_key_env"),
         cache_dir=_resolve_path(str(cache_raw), base_dir) if cache_raw else None,
-        max_calls=int(l_raw.get("max_calls", 32)),
     )
 
     s_raw = raw.get("safety") or {}
@@ -267,9 +264,6 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
         output_dir=output_dir,
         actors=actors,
         budget=budget,
-        grid=grid,
-        global_oracles=global_oracles,
-        priors=priors,
         llm=llm,
         safety=safety,
         state_reset=raw.get("state_reset"),

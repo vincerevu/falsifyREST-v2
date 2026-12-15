@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from falsifyrest.priors.vocabulary import NUMERIC_NAME_SUFFIXES
 from falsifyrest.substrate.models import Operation
 
 _HTTP_METHODS = ("get", "post", "put", "patch", "delete")
@@ -186,11 +187,13 @@ def _compile_path_regex(template: str) -> tuple[re.Pattern[str], int]:
 class OpenAPISpec:
     """Parsed OpenAPI 3.x document with operation lookup and payload synthesis."""
 
-    def __init__(self, raw: dict[str, Any]) -> None:
+    def __init__(self, raw: dict[str, Any], *, trust_security: bool = True) -> None:
         version = str(raw.get("openapi", ""))
         if not version.startswith("3."):
             raise ValueError(f"OpenAPI 3.x document required, got openapi={version!r}")
         self.raw = raw
+        # An untrusted spec's security declarations are unknown (None), never a requirement or a waiver.
+        self.trust_security = trust_security
         self.operations: list[Operation] = []
         self._by_key: dict[str, Operation] = {}
         self._matchers: list[tuple[str, re.Pattern[str], int, int, Operation]] = []
@@ -222,7 +225,7 @@ class OpenAPISpec:
                     path=path,
                     operation_id=op_raw.get("operationId"),
                     summary=str(op_raw.get("summary") or op_raw.get("description") or ""),
-                    requires_auth=_effective_requires_auth(self.raw, op_raw),
+                    requires_auth=_effective_requires_auth(self.raw, op_raw) if self.trust_security else None,
                     path_params=path_params,
                     query_params=query_params,
                     request_schema=req_schema,
@@ -307,10 +310,10 @@ class OpenAPISpec:
         return extracted
 
 
-def load_openapi(source: str | Path | dict[str, Any]) -> OpenAPISpec:
+def load_openapi(source: str | Path | dict[str, Any], *, trust_security: bool = True) -> OpenAPISpec:
     """Load an OpenAPI 3.x spec from a JSON/YAML file path or raw dict."""
     if isinstance(source, dict):
-        return OpenAPISpec(source)
+        return OpenAPISpec(source, trust_security=trust_security)
     path = Path(source)
     if not path.is_file():
         raise FileNotFoundError(f"OpenAPI spec file not found: {path}")
@@ -318,7 +321,7 @@ def load_openapi(source: str | Path | dict[str, Any]) -> OpenAPISpec:
     doc = json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
     if not isinstance(doc, dict):
         raise ValueError(f"OpenAPI spec must decode to a JSON/YAML object: {path}")
-    return OpenAPISpec(doc)
+    return OpenAPISpec(doc, trust_security=trust_security)
 
 
 def _non_empty_fields(props: dict[str, Any]) -> set[str]:
@@ -435,7 +438,7 @@ def generate_payload(
         low_seed = seed.lower()
         if low_seed.endswith("_date") or low_seed.endswith("date"):
             return "2026-01-01"
-        if any(low_seed.endswith(sfx) for sfx in ("_qty", "qty", "_count", "_months", "_amount")):
+        if low_seed.endswith(NUMERIC_NAME_SUFFIXES):
             return 1
     fmt = str(schema.get("format", "")).lower()
     if fmt == "email":

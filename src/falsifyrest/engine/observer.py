@@ -74,6 +74,13 @@ def contains_resource(body_json: Any, resource_id: str, *, _depth: int = 0) -> b
     return False
 
 
+def _path_addresses(obs: Observation, resource_id: str) -> bool:
+    """True when the request path names ``resource_id`` as one of its segments."""
+    if not resource_id:
+        return False
+    return resource_id in [seg for seg in obs.probe.path.split("?", 1)[0].split("/") if seg]
+
+
 def _is_empty_payload(obs: Observation) -> bool:
     if obs.body_json is not None:
         if obs.body_json in ({}, [], ""):
@@ -197,10 +204,11 @@ class EffectObserver:
                 matched = _matches_distinguishing_body(obs.body_json, expected_resource.body)
         else:
             matched = expected_resource.resource_id in obs.body_text
-            if not matched and control_fingerprint in (None, fp):
+            if not matched and control_fingerprint in (None, fp) and _path_addresses(obs, expected_resource.resource_id):
                 # A download (file, image, export) is the record's content and never names its own id; the
                 # request addressed the record, so non-empty content is the record (for another actor: the same
                 # content the owner read). Whether that actor may see it is still decided by refusal anchors.
+                # A path that names no record (``/posts/export``) says nothing about this one.
                 return EffectResult(True, "READ", matched_resource=True, fingerprint=fp, detail="OPAQUE_CONTENT")
 
         if not matched:

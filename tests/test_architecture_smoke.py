@@ -132,7 +132,9 @@ def test_src_files_stay_under_line_limit() -> None:
 def test_zero_lab_hardcoding_in_src() -> None:
     forbidden_re = re.compile(
         r"(?i)(memos|lunary|kimai|snipe|crapi|paperless|selectlist|timesheet|shortcut|organizer"
-        r"|open-?webui|nocodb|mealie|vikunja|immich|gitea)"
+        r"|open-?webui|nocodb|mealie|vikunja|immich|gitea"
+        # Field and route vocabulary of individual development labs (generic rules only in src/).
+        r"|recipe|cookbook|household|album|asset_tag|fk_model|knowledge_id|channel_id|warranty|webhook)"
     )
     hits: list[str] = []
     for py_file in sorted(SRC_ROOT.rglob("*.py")):
@@ -194,3 +196,39 @@ def test_functions_stay_under_line_limit() -> None:
                 if n > MAX_FUNCTION_LINES and f"{rel}::{node.name}" not in LONG_FUNCTION_ALLOWLIST:
                     too_long.append(f"{rel}::{node.name}: {n} lines")
     assert not too_long, "Functions over the line limit: " + ", ".join(too_long)
+
+
+def test_only_the_adjudicator_assigns_verdicts() -> None:
+    """Stages measure; only verdict/adjudicator.py turns evidence into a Verdict (the one-rule firewall)."""
+    hits: list[str] = []
+    for py_file in sorted(SRC_ROOT.rglob("*.py")):
+        rel = py_file.relative_to(SRC_ROOT).as_posix()
+        if rel == "verdict/adjudicator.py":
+            continue
+        for node in ast.walk(ast.parse(py_file.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.keyword)
+                and node.arg == "verdict"
+                and isinstance(node.value, ast.Attribute)
+                and isinstance(node.value.value, ast.Name)
+                and node.value.value.id == "Verdict"
+            ):
+                hits.append(f"{rel}:{node.lineno}")
+    assert not hits, "Verdicts assigned outside the adjudicator: " + ", ".join(hits)
+
+
+def test_no_module_level_word_lists_outside_priors_reach_stages() -> None:
+    """Stage modules hold no word lists of their own: every name prior they use comes from priors/."""
+    hits: list[str] = []
+    for py_file in sorted((SRC_ROOT / "stages").glob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                value = node.value
+                if isinstance(value, ast.Call) and value.args:
+                    value = value.args[0]
+                if isinstance(value, (ast.Set, ast.Tuple, ast.List)) and len(value.elts) >= 3 and all(
+                    isinstance(e, ast.Constant) and isinstance(e.value, str) for e in value.elts
+                ):
+                    hits.append(f"stages/{py_file.name}:{node.lineno}")
+    assert not hits, "Word lists defined in stages/ instead of priors/vocabulary.py: " + ", ".join(hits)

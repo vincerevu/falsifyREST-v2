@@ -1,0 +1,24 @@
+# Held-out v3 base config for docmost (written 2026-12-15, before any frozen-tool run on this lab).
+# Protected operations end the actors' sessions or the lab itself; GT endpoints are never protected.
+# openapi sha256: c1470143699d3875ad406f9814f45c9045cd14395bdf6824e023c8f46f64dbef
+target:
+  base_url: set-by-runner
+  openapi: C:/falsifyREST-runs/v2-heldout-v3-03e8c66-luna-20261213/specs/docmost.openapi.json
+  disposable: true
+output_dir: set-by-runner
+actors: []
+llm:
+  enabled: true
+  provider: openai_responses
+  model: gpt-6-luna
+  base_url: https://lab-project-001.openai.azure.com/openai/v1/responses
+  api_key_env: FALSIFYREST_LLM_API_KEY
+  cache_dir: set-by-runner
+safety:
+  protected_operations:
+  - POST /api/auth/logout
+  - POST /api/auth/change-password
+  - POST /api/auth/password-reset
+  - POST /api/auth/setup
+  - POST /api/sessions/revoke
+  - POST /api/sessions/revoke-all
