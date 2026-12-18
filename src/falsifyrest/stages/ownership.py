@@ -1,4 +1,4 @@
-"""Stage 2b: ownership-complete state synthesis.
+"""Stage 2b: ownership-complete state synthesis (with state-complete and sharing-aware extensions).
 
 After identity binding and seed harvesting the pool says who owns what. Authorization grids need every principal to
 own an object at every level of the resource tree; a harvest only finds what the target happened to hold. This stage
@@ -6,6 +6,11 @@ creates the missing objects *as the principal that must own them*, parents first
 machinery, and records them as seeds owned by that principal. It is opt-in (``GridConfig.ownership_budget_share``),
 disposable targets only, bounded by a share of the request budget, and it never creates protected, auth-flow,
 membership or principal (user/account) objects. Created objects are returned so the caller removes them at the end.
+
+Two further dimensions share that budget (cumulative thresholds of the cap: ownership 60%, sharing 80%, state 100%;
+unspent budget carries forward): ``state_synthesis`` creates, per owner, extra objects in reachable non-default
+lifecycle states (``ownership_state``), and ``sharing`` creates objects an owner shared with a peer
+(``ownership_sharing``). Both tag the seeds in the pool (``state`` / ``relation``) and report their cells.
 """
 from __future__ import annotations
 
@@ -23,6 +28,9 @@ from falsifyrest.stages.ownership_matrix import (
     cell_counts,
     compute_matrix,
 )
+from falsifyrest.stages.ownership_plans import choose_peer, discover_share_routes, discover_state_transitions
+from falsifyrest.stages.ownership_sharing import revoke_grant, run_sharing_synthesis
+from falsifyrest.stages.ownership_state import run_state_synthesis
 from falsifyrest.stages.selection import is_soft_capped
 from falsifyrest.substrate.budget import Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
@@ -54,6 +62,8 @@ class OwnershipReport:
     matrix_after: dict[str, Any] = field(default_factory=dict)
     cleaned: int = 0
     not_cleaned: int = 0
+    state: dict[str, Any] = field(default_factory=dict)
+    sharing: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         def ratio(n: int) -> float:
@@ -76,6 +86,8 @@ class OwnershipReport:
             "not_cleaned": self.not_cleaned,
             "matrix_before": self.matrix_before,
             "matrix_after": self.matrix_after,
+            "state_synthesis": self.state,
+            "sharing_synthesis": self.sharing,
         }
 
 
@@ -89,12 +101,15 @@ class _Synthesizer:
     def __init__(
         self, *, client: HTTPClient, openapi: OpenAPISpec, pool: SeedPool, fixtures: FixtureManager,
         types: dict[str, ResourceType], report: OwnershipReport, deadline: Deadline, budget: RequestBudget, cap_used: int,
+        priors: NamePriors,
     ) -> None:
         self.client, self.openapi, self.pool, self.fixtures = client, openapi, pool, fixtures
         self.types, self.report, self.deadline, self.budget = types, report, deadline, budget
         self.cap_used = cap_used  # absolute budget.used value at which the stage stops
         self.dead: set[tuple[str, str]] = set()
         self.created: list[ProvisionedFixture] = []
+        self.actor_names: list[str] = []
+        self.priors = priors
 
     def out_of_budget(self) -> bool:
         return (
@@ -104,7 +119,13 @@ class _Synthesizer:
         )
 
     def _owned(self, actor: str, template: str) -> Resource | None:
-        return next((r for r in self.pool.for_operation(template) if r.owner == actor), None)
+        """The actor's default object of the type: a plain owned seed, not one synthesised for a state or a share."""
+        return self.default_owned(actor, template)
+
+    def default_owned(self, actor: str, template: str) -> Resource | None:
+        return next(
+            (r for r in self.pool.for_operation(template) if r.owner == actor and not self.pool.tags_for(r)), None
+        )
 
     def _visible(self, actor: str, template: str) -> list[Resource]:
         """Objects of ``template`` that ``actor`` lists without owning (a shared parent it may create under)."""
@@ -168,9 +189,14 @@ def synthesize_ownership(
     protected: tuple[str, ...] = (),
     budget_share: float = 0.0,
     disposable: bool = False,
+    state_synthesis: bool = False,
+    max_states: int = 2,
+    sharing: bool = False,
+    identity: Any = None,
 ) -> tuple[OwnershipReport, list[ProvisionedFixture]]:
     """Fill the missing (principal, resource type) cells the budget share allows. Returns the report and the
-    created fixtures (children last), which the caller must clean up."""
+    created fixtures (children last), which the caller must clean up. ``state_synthesis`` (at most ``max_states``
+    non-default states per type) and ``sharing`` (needs ``identity``, the identity binder) spend the same share."""
     report = OwnershipReport()
     if budget_share <= 0:
         report.skipped = "disabled"
@@ -190,7 +216,7 @@ def synthesize_ownership(
     report.budget_cap = int(budget.limit * budget_share)
     synth = _Synthesizer(
         client=client, openapi=openapi, pool=pool, fixtures=fixtures, types=types, report=report,
-        deadline=deadline, budget=budget, cap_used=start + report.budget_cap,
+        deadline=deadline, budget=budget, cap_used=start + report.budget_cap, priors=priors,
     )
     # Shallow types first, and every principal for one type before the next type: a cap then cuts the deep end of
     # the tree, never a whole principal.
@@ -198,10 +224,19 @@ def synthesize_ownership(
         ((a, t) for a in actors for t, rt in types.items() if rt.creatable and not before.owns(a, t)),
         key=lambda c: (types[c[1]].depth, c[1], actors.index(c[0])),
     )
+    synth.actor_names = actors
+    extras = state_synthesis or sharing
+    synth.cap_used = start + int(report.budget_cap * (0.6 if extras else 1.0))
     for actor, template in cells:
         if synth.out_of_budget():
             break
         synth.ensure(actor, template)
+    if sharing:
+        synth.cap_used = start + int(report.budget_cap * (0.8 if state_synthesis else 1.0))
+        _run_sharing(synth, protected, identity)
+    if state_synthesis:
+        synth.cap_used = start + report.budget_cap
+        _run_states(synth, protected, max_states)
     after = compute_matrix(types, pool, actors)
     report.cells_filled_after = cell_counts(types, after)["filled"]
     report.matrix_after = after.to_dict()
@@ -209,9 +244,41 @@ def synthesize_ownership(
     return report, synth.created
 
 
+def _run_states(synth: _Synthesizer, protected: tuple[str, ...], max_states: int) -> None:
+    plan = discover_state_transitions(synth.openapi, synth.priors, synth.types, protected, max_states)
+    section = synth.report.state = {
+        "enabled": True, "max_states_per_type": max_states,
+        "planned": {t: [tr.state for tr in trs] for t, trs in plan.items()},
+        "cells_creatable": len(synth.actor_names) * sum(len(v) for v in plan.values()),
+    }
+    run_state_synthesis(synth, synth.actor_names, plan, section)
+    section["cells_filled"] = sum(1 for c in section.get("cells", []) if c["status"] == "filled")
+
+
+def _run_sharing(synth: _Synthesizer, protected: tuple[str, ...], identity: Any) -> None:
+    routes, skipped = discover_share_routes(synth.openapi, synth.priors, synth.types, protected)
+    actors = synth.client.actors
+    eligible = sum(
+        1 for o in synth.actor_names for t in routes if choose_peer(actors[o], [actors[a] for a in synth.actor_names])
+    )
+    section = synth.report.sharing = {
+        "enabled": True, "routes": {t: r.grant_path for t, r in routes.items()}, "skipped_routes": skipped,
+        "cells_creatable": eligible, "revoked": 0, "not_revoked": 0,
+    }
+    if identity is None:
+        section["skipped"] = "identity_unavailable"
+        return
+    run_sharing_synthesis(synth, routes, identity, section)
+    section["cells_filled"] = sum(1 for c in section.get("cells", []) if c["status"] == "filled")
+
+
 def cleanup_synthesized(fixtures: FixtureManager, created: list[ProvisionedFixture], report: OwnershipReport | None = None) -> None:
     """Delete the created objects, children before parents (reverse creation order)."""
     for fx in reversed(created):
+        revoked = revoke_grant(fixtures, fx)  # a grant is taken back before the object it points at is deleted
+        if report is not None and revoked is not None:
+            report.sharing["revoked" if revoked else "not_revoked"] = report.sharing.get(
+                "revoked" if revoked else "not_revoked", 0) + 1
         gone = fixtures.cleanup(fx)
         if report is not None:
             if gone:
