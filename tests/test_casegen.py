@@ -669,3 +669,48 @@ def test_seed_selection_prefers_objects_private_by_a_nested_flag_or_an_empty_sha
     assert off == {"p-open", "r-shared"}  # neither flag is read without deep grounding: insertion order
     assert on == {"p-closed", "r-private"}
 
+
+# --- user filters on listings pointing at another owner ---------------------------------------------------------
+
+FILTER_SPEC = _spec({
+    "/docs": {"get": {"parameters": [{"name": "owner_id", "in": "query", "schema": {"type": "integer"}}],
+                      "responses": _OK}},
+    "/docs/{id}": {"get": {"responses": _OK}},
+})
+
+
+def _doc_server():
+    uid = {"alice": "7", "bob": "8"}
+    docs = [{"id": "d1", "owner_id": 7, "title": "alice private"}, {"id": "d2", "owner_id": 8, "title": "bob private"}]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        actor = req.headers.get("x-actor", "")
+        parts = [p for p in req.url.path.split("/") if p]
+        if len(parts) == 2:
+            doc = next((d for d in docs if d["id"] == parts[1] and str(d["owner_id"]) == uid.get(actor)), None)
+            return httpx.Response(200, json=doc) if doc else httpx.Response(404)
+        wanted = req.url.params.get("owner_id") or uid.get(actor)  # the filter is trusted as given
+        return httpx.Response(200, json=[d for d in docs if str(d["owner_id"]) == wanted])
+    return handler
+
+
+def test_owner_filter_on_a_listing_points_at_another_owner() -> None:
+    from types import SimpleNamespace
+
+    from falsifyrest.stages.cross_parent import stage_cross_parent_and_fk_read
+    from falsifyrest.substrate.budget import Deadline
+
+    found: dict[bool, list[Any]] = {}
+    for deep in (False, True):
+        client, budget, pool, _f, executor, _r = _stack(FILTER_SPEC, _doc_server(), deep=deep)
+        executor.identity.verify = lambda name: SimpleNamespace(  # type: ignore[method-assign]
+            principal={"alice": "7", "bob": "8"}[name], unique_values=())
+        pool.add(Resource("d1", "alice", "/docs/{id}", "/docs/d1", "/docs", body={"id": "d1", "owner_id": 7}))
+        pool.add(Resource("d2", "bob", "/docs/{id}", "/docs/d2", "/docs", body={"id": "d2", "owner_id": 8}))
+        cases: list[Any] = []
+        stage_cross_parent_and_fk_read(client=client, openapi=FILTER_SPEC, budget=budget,
+                                       deadline=Deadline(timeout_seconds=60.0), pool=pool, executor=executor,
+                                       priors=executor.priors, cases=cases, reference_ids=deep, multi_level=deep)
+        found[deep] = cases
+    assert not found[False]
+    assert {c.case_id for c in found[True]} == {"qfk:GET /docs:owner_id:d1:bob", "qfk:GET /docs:owner_id:d2:alice"}

@@ -22,6 +22,7 @@ from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.vocabulary import NON_FK_QUERY_PARAMS
 from falsifyrest.stages.cross_parent_levels import scoped_admin_outside, stage_multi_level_swap
+from falsifyrest.stages.owner_filter import stage_owner_filter_reads
 from falsifyrest.substrate.budget import Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
@@ -88,7 +89,8 @@ def stage_cross_parent_and_fk_read(
     With ``reference_ids`` (deep grounding) a query filter names the parent by its id (a slug-addressed parent by
     the id its body carries), and a value that is not id-shaped for the parameter's schema is not sent. With
     ``multi_level`` (deep grounding) the swap also runs at every parent level of deeper reads and for testers whose
-    admin role is scoped to another parent (``stage_multi_level_swap``)."""
+    admin role is scoped to another parent (``stage_multi_level_swap``), and user filters on listings are pointed at
+    another owner (``stage_owner_filter_reads``)."""
     auth_actors = [a for a in client.actors.values() if not a.anonymous]
     if len(auth_actors) < 2:
         return
@@ -339,3 +341,10 @@ def stage_cross_parent_and_fk_read(
                         if qfk_case is not None:
                             violated_qfk.add((op.key, tester.name))
                             cases.append(qfk_case)
+
+    if multi_level:
+        stage_owner_filter_reads(
+            client=client, openapi=openapi, budget=budget, deadline=deadline, seeds=all_seeds,
+            identity=getattr(executor, "identity", None), priors=priors, refusal_anchor_for=_refusal_anchor_for,
+            is_admin=is_admin_actor, cases=cases,
+        )

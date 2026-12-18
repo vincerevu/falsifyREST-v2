@@ -86,3 +86,5 @@ NON_FK_QUERY_PARAMS: frozenset[str] = frozenset({"id"}) | OWNER_FIELD_KEYS
 FILE_PATH_FIELD_TOKENS: frozenset[str] = frozenset(
     {"path", "file", "filename", "filepath", "image", "avatar", "attachment", "document", "upload", "photo", "picture"}
 )
+# Query-parameter words of a filter that takes a user (the owner filter of a listing), not an org or tenant.
+USER_FILTER_PARAM_MARKERS: tuple[str, ...] = ("owner", "user", "creator", "author", "account", "member")
