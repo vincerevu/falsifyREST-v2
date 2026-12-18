@@ -142,7 +142,9 @@ def run_scan(
     deadline = Deadline(timeout_seconds=config.budget.timeout_seconds)
     sanitizer = Sanitizer(config.collect_secrets())
     priors = NamePriors(enabled=config.priors.enable_name_priors)
-    observer = EffectObserver(sub_read_content=config.grid.deep_grounding)
+    observer = EffectObserver(
+        sub_read_content=config.grid.deep_grounding, sub_read_owner_control=config.grid.sub_read_content
+    )
     queries = QueryCarrier()
     cases: list[CaseResult] = []
     stopped_early: str | None = None
@@ -160,7 +162,8 @@ def run_scan(
         identity = IdentityBinder(client=client, openapi=openapi, priors=priors)
         pool = SeedPool()
         fixtures = FixtureManager(
-            client=client, openapi=openapi, seed_pool=pool, queries=queries, deep_payloads=config.grid.deep_grounding
+            client=client, openapi=openapi, seed_pool=pool, queries=queries, deep_payloads=config.grid.deep_grounding,
+            deep_action_bodies=config.grid.deep_action_bodies,
         )
         runner = ExperimentRunner(
             client=client,
@@ -389,6 +392,7 @@ def run_scan(
                 cases=cases,
                 reference_ids=config.grid.deep_grounding,
                 multi_level=config.grid.deep_grounding,
+                owner_filters=config.grid.owner_filters,
             )
         except BudgetExhaustedError:
             stopped_early = "BUDGET_EXHAUSTED"

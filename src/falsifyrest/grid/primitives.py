@@ -82,7 +82,10 @@ class CellExecutor(MutationCells):
         suffix = action_op.path.rstrip("/").split("/")[-1]
         body = generate_payload(action_op.request_schema, seed=f"act_{suffix}") if action_op.request_schema else {}
         files = None
-        if getattr(self.fixtures, "deep_payloads", False) and action_op.request_schema:
+        if (
+            getattr(self.fixtures, "deep_payloads", False) and getattr(self.fixtures, "deep_action_bodies", True)
+            and action_op.request_schema
+        ):
             body, files = self._deep_action_body(action_op, resource.owner, body, f"act_{suffix}")
         outcome = self.runner.run_post_action(
             owner=resource.owner,

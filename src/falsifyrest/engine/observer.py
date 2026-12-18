@@ -202,11 +202,14 @@ class EffectObserver:
     ``sub_read_content`` (deep grounding): a sub-read of a record (``GET /things/{id}/summary``) whose JSON never
     names the record's id still shows the record when it is non-empty; another actor's read counts only when its
     content equals the owner's (the rule downloads already follow). A record read by its short name also matches a
-    body whose ``name`` is ``<qualifier>/<short name>``. Both off by default.
+    body whose ``name`` is ``<qualifier>/<short name>``. Both off by default. ``sub_read_owner_control``
+    (``GridConfig.sub_read_content``) switches off the first one alone: with it False a sub-read is matched on the
+    record's id as before deep grounding, and the qualified-name match stays.
     """
 
-    def __init__(self, *, sub_read_content: bool = False) -> None:
+    def __init__(self, *, sub_read_content: bool = False, sub_read_owner_control: bool = True) -> None:
         self.sub_read_content = sub_read_content
+        self.sub_read_owner_control = sub_read_owner_control
         # Sub-read content seen per route template: content fingerprint -> the parents (item paths) it was read under.
         # Content seen under two different parents is the route's static or global content, not either parent's.
         self._sub_read_seen: dict[str, dict[str, set[str]]] = {}
@@ -277,7 +280,10 @@ class EffectObserver:
             # A record addressed by its short name may carry only its qualified name (``<parent>/<name>``), the
             # same rule a listing item already gets (``collection_contains_item_id``).
             matched = _names_qualified(unwrap_object(obs.body_json), expected_resource.resource_id, obs)
-        if not matched and self.sub_read_content and obs.is_json and _is_sub_read_of(obs, expected_resource):
+        if (
+            not matched and self.sub_read_content and self.sub_read_owner_control and obs.is_json
+            and _is_sub_read_of(obs, expected_resource)
+        ):
             content = _sub_read_content(obs.body_json)
             content_fp = canonical_fingerprint(content) if content is not None else ""
             if content is not None:

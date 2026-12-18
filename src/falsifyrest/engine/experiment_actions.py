@@ -120,7 +120,10 @@ class ActionExperiments(DeleteExperiments):
                         tag="control",
                     )
                 )
-            if getattr(self.fixtures, "deep_payloads", False) and files is None:
+            if (
+                getattr(self.fixtures, "deep_payloads", False) and getattr(self.fixtures, "deep_action_bodies", True)
+                and files is None
+            ):
                 post_ctrl, send_body = self._deep_action_repair(
                     owner, verb, ctrl_action_path, owner_action_query, action_op, send_body, post_ctrl
                 )

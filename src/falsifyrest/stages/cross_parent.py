@@ -83,6 +83,7 @@ def stage_cross_parent_and_fk_read(
     cases: list[CaseResult],
     reference_ids: bool = False,
     multi_level: bool = False,
+    owner_filters: bool = True,
 ) -> None:
     """Stage 3 Pass 4: Refusal-anchored 2-ID Cross-Parent Swap and Query-Param FK Read.
 
@@ -90,7 +91,7 @@ def stage_cross_parent_and_fk_read(
     the id its body carries), and a value that is not id-shaped for the parameter's schema is not sent. With
     ``multi_level`` (deep grounding) the swap also runs at every parent level of deeper reads and for testers whose
     admin role is scoped to another parent (``stage_multi_level_swap``), and user filters on listings are pointed at
-    another owner (``stage_owner_filter_reads``)."""
+    another owner (``stage_owner_filter_reads``, only with ``owner_filters`` too)."""
     auth_actors = [a for a in client.actors.values() if not a.anonymous]
     if len(auth_actors) < 2:
         return
@@ -342,7 +343,7 @@ def stage_cross_parent_and_fk_read(
                             violated_qfk.add((op.key, tester.name))
                             cases.append(qfk_case)
 
-    if multi_level:
+    if multi_level and owner_filters:
         stage_owner_filter_reads(
             client=client, openapi=openapi, budget=budget, deadline=deadline, seeds=all_seeds,
             identity=getattr(executor, "identity", None), priors=priors, refusal_anchor_for=_refusal_anchor_for,

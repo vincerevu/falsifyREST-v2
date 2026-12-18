@@ -189,9 +189,11 @@ class _MutationPass:
         )
 
     def _reference_creates(self, resource: Resource) -> list[tuple[Operation, str, Any]]:
-        """Deep grounding: the creates whose body references this seed's collection (not protected, not an
-        identity or auth-flow route)."""
-        if not getattr(self.config.grid, "deep_grounding", False):
+        """Deep grounding with ``reference_creates``: the creates whose body references this seed's collection (not
+        protected, not an identity or auth-flow route)."""
+        if not (
+            getattr(self.config.grid, "deep_grounding", False) and getattr(self.config.grid, "reference_creates", True)
+        ):
             return []
         protected = self.config.safety.protected_operations
         return [

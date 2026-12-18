@@ -65,6 +65,7 @@ class FixtureManager(DeepPayloads):
         seed_pool: SeedPool | None = None,
         queries: QueryCarrier | None = None,
         deep_payloads: bool = False,
+        deep_action_bodies: bool = True,
     ) -> None:
         self.client = client
         self.openapi = openapi
@@ -73,6 +74,9 @@ class FixtureManager(DeepPayloads):
         # Deep grounding: create and action bodies built from the owner's own records, typed foreign keys, and
         # repairs read from the server's error (see ``fixture_payloads``). Off for a hand-built ``GridConfig``.
         self.deep_payloads = deep_payloads
+        # Of those, the sub-action bodies alone (``GridConfig.deep_action_bodies``): read by the sub-action
+        # experiment, only when ``deep_payloads`` is on too. Create fixtures do not read it.
+        self.deep_action_bodies = deep_action_bodies
         self._seq = 0
         self._seed_templates: dict[str, dict[str, Any]] = {}
         self._param_producers: dict[tuple[str, str], list[str]] = {}

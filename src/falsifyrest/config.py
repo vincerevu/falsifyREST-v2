@@ -70,6 +70,18 @@ class GridConfig:
     ownership_max_states: int = 2
     # Passive channel discovery: seed objects found in other operations' recorded responses become read channels.
     channel_discovery: bool = False
+    # Per-mechanism switches inside deep grounding. Each is one more condition on top of ``deep_grounding`` and has
+    # no effect without it; all are on, for a hand-built ``GridConfig`` and for a YAML config alike.
+    # A sub-read whose JSON never names its parent passes the owner control on its content alone
+    # (``EffectObserver``), with the static-content guard that belongs to it.
+    sub_read_content: bool = True
+    # The sub-action owner control sends the owner's own references or the declared upload, and its error repair
+    # (HAL blank-attribute fill included). Deep create fixtures do not depend on it.
+    deep_action_bodies: bool = True
+    # User filters on listings pointed at another owner (``stage_owner_filter_reads``).
+    owner_filters: bool = True
+    # Authenticated testers send creates that reference the owner's record (``mutation_grid``).
+    reference_creates: bool = True
 
 
 @dataclass(frozen=True)
@@ -301,6 +313,10 @@ def load_config(
             state_synthesis=True,
             sharing_synthesis=True,
             channel_discovery=True,
+            sub_read_content=True,
+            deep_action_bodies=True,
+            owner_filters=True,
+            reference_creates=True,
         ),
         state_reset=raw.get("state_reset"),
     )
