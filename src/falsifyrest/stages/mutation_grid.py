@@ -16,7 +16,7 @@ from falsifyrest.grounding.routes import find_association_pairs, find_item_opera
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.safety import is_protected_operation
-from falsifyrest.stages.selection import resolve_assoc_child_ids
+from falsifyrest.stages.selection import resolve_assoc_child_ids, split_tester_rounds
 from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
@@ -55,183 +55,186 @@ def stage_mutation_grid(
     def _mutation_cap_reached() -> bool:
         return mutation_request_cap is not None and budget.used >= mutation_request_cap
 
-    for resource in balanced_resources:
-        if _mutation_cap_reached():
-            return
-        if not resource.collection_path:
-            continue
-        item_op = openapi.get("GET", resource.operation_path)
-        req_auth = item_op.requires_auth if item_op else None
-        other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
-        write_method, write_mutations = executor.pick_write_mutations(resource, max_fields=config.grid.max_write_fields)
-        resolved_write = (
-            executor.fixtures.resolve_update_op(resource.item_path, method=write_method) if write_method else None
-        )
-        write_op = resolved_write[2] if resolved_write is not None else None
-        if (
-            write_method
-            and write_op is not None
-            and is_protected_operation(write_method, write_op.path, explicit_protected=config.safety.protected_operations)
-        ):
-            write_method, write_mutations, write_op = None, [], None
-        write_req_auth = write_op.requires_auth if write_op else req_auth
-        resolved_del = executor.fixtures.resolve_delete_op(resource.item_path)
-        del_op = resolved_del[1] if resolved_del is not None else None
-        if del_op is not None and is_protected_operation(
-            "DELETE", del_op.path, explicit_protected=config.safety.protected_operations
-        ):
-            del_op = None
-        del_req_auth = del_op.requires_auth if del_op else req_auth
-        post_actions = find_item_post_actions(openapi, resource.operation_path, priors=priors)
-        assoc_pairs = find_association_pairs(openapi, resource.operation_path)
-
-        if has_anon and config.grid.enable_write_delete and del_op is not None:
-            ad_key = ("DELETE_ANON", resource.operation_path, "anonymous")
-            if ad_key not in tested_mutation_ops and budget.can_afford(15):
-                tested_mutation_ops.add(ad_key)
-                for ev in resolver.resolve_case(
-                    resource=resource,
-                    tester_name="anonymous",
-                    action=Action.DELETE,
-                    spec_requires_auth=del_req_auth,
-                    declared_channels=declared_channels,
-                ):
-                    cases.append(adjudicate_grid_evidence(ev))
-
-        for tester in other_actors:
-            deadline.check()
+    # Round 0 measures one tester per (rank, tenant relation) class on every resource; round 1 measures the rest.
+    for rnd in (0, 1):
+        for resource in balanced_resources:
             if _mutation_cap_reached():
                 return
-            if config.grid.enable_write_delete:
-                w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
-                if write_method and write_mutations and w_key not in tested_mutation_ops:
-                    tested_mutation_ops.add(w_key)
-                    # Fields the owner's own update was refused for are dropped before the next tester.
-                    fresh_method, fresh_mutations = executor.pick_write_mutations(
-                        resource, max_fields=config.grid.max_write_fields, methods=(write_method,)
-                    )
-                    if fresh_method == write_method and fresh_mutations:
-                        write_mutations = fresh_mutations
-                    for idx, changes in enumerate(write_mutations):
-                        if not budget.can_afford(15):
-                            raise BudgetExhaustedError("Budget exhausted before WRITE case")
-                        field_tag = next(iter(changes.keys()), f"f{idx}")
-                        for ev in resolver.resolve_case(
-                            resource=resource,
-                            tester_name=tester.name,
-                            action=Action.WRITE,
-                            spec_requires_auth=write_req_auth,
-                            declared_channels=declared_channels,
-                            write_changes=changes,
-                            write_method=write_method,
-                            case_suffix=field_tag if len(write_mutations) > 1 else "",
-                        ):
-                            cases.append(adjudicate_grid_evidence(ev))
-                    # PUT is its own handler in many frameworks: measured next to PATCH whatever PATCH showed.
-                    if write_method == "PATCH":
-                        put_method, put_mutations = executor.pick_write_mutations(resource, max_fields=1, methods=("PUT",))
-                        if put_method == "PUT" and put_mutations and budget.can_afford(15):
-                            put_op = openapi.match_path("PUT", resource.item_path)
-                            put_req_auth = put_op.requires_auth if put_op else req_auth
-                            for ev in resolver.resolve_case(
-                                resource=resource,
-                                tester_name=tester.name,
-                                action=Action.WRITE,
-                                spec_requires_auth=put_req_auth,
-                                declared_channels=declared_channels,
-                                write_changes=put_mutations[0],
-                                write_method="PUT",
-                            ):
-                                cases.append(adjudicate_grid_evidence(ev))
+            if not resource.collection_path:
+                continue
+            item_op = openapi.get("GET", resource.operation_path)
+            req_auth = item_op.requires_auth if item_op else None
+            other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
+            first, rest = split_tester_rounds(client.actors.get(resource.owner), other_actors)
+            write_method, write_mutations = executor.pick_write_mutations(resource, max_fields=config.grid.max_write_fields)
+            resolved_write = (
+                executor.fixtures.resolve_update_op(resource.item_path, method=write_method) if write_method else None
+            )
+            write_op = resolved_write[2] if resolved_write is not None else None
+            if (
+                write_method
+                and write_op is not None
+                and is_protected_operation(write_method, write_op.path, explicit_protected=config.safety.protected_operations)
+            ):
+                write_method, write_mutations, write_op = None, [], None
+            write_req_auth = write_op.requires_auth if write_op else req_auth
+            resolved_del = executor.fixtures.resolve_delete_op(resource.item_path)
+            del_op = resolved_del[1] if resolved_del is not None else None
+            if del_op is not None and is_protected_operation(
+                "DELETE", del_op.path, explicit_protected=config.safety.protected_operations
+            ):
+                del_op = None
+            del_req_auth = del_op.requires_auth if del_op else req_auth
+            post_actions = find_item_post_actions(openapi, resource.operation_path, priors=priors)
+            assoc_pairs = find_association_pairs(openapi, resource.operation_path)
 
-                d_key = ("DELETE", resource.operation_path, f"{resource.owner}->{tester.name}")
-                if d_key not in tested_mutation_ops and del_op is not None:
-                    if not budget.can_afford(15):
-                        raise BudgetExhaustedError("Budget exhausted before DELETE case")
-                    tested_mutation_ops.add(d_key)
+            if rnd == 0 and has_anon and config.grid.enable_write_delete and del_op is not None:
+                ad_key = ("DELETE_ANON", resource.operation_path, "anonymous")
+                if ad_key not in tested_mutation_ops and budget.can_afford(15):
+                    tested_mutation_ops.add(ad_key)
                     for ev in resolver.resolve_case(
                         resource=resource,
-                        tester_name=tester.name,
+                        tester_name="anonymous",
                         action=Action.DELETE,
                         spec_requires_auth=del_req_auth,
                         declared_channels=declared_channels,
                     ):
                         cases.append(adjudicate_grid_evidence(ev))
 
-                for act_op in post_actions:
-                    p_key = (act_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
-                    if p_key in tested_mutation_ops:
-                        continue
-                    if not budget.can_afford(15):
-                        raise BudgetExhaustedError("Budget exhausted before POST sub-action case")
-                    tested_mutation_ops.add(p_key)
-                    pa_ev = resolver.resolve_post_action_case(
-                        resource=resource,
-                        tester_name=tester.name,
-                        action_op=act_op,
-                        spec_requires_auth=act_op.requires_auth,
-                        declared_channels=declared_channels,
-                    )
-                    cases.append(adjudicate_grid_evidence(pa_ev))
+            for tester in first if rnd == 0 else rest:
+                deadline.check()
+                if _mutation_cap_reached():
+                    return
+                if config.grid.enable_write_delete:
+                    w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
+                    if write_method and write_mutations and w_key not in tested_mutation_ops:
+                        tested_mutation_ops.add(w_key)
+                        # Fields the owner's own update was refused for are dropped before the next tester.
+                        fresh_method, fresh_mutations = executor.pick_write_mutations(
+                            resource, max_fields=config.grid.max_write_fields, methods=(write_method,)
+                        )
+                        if fresh_method == write_method and fresh_mutations:
+                            write_mutations = fresh_mutations
+                        for idx, changes in enumerate(write_mutations):
+                            if not budget.can_afford(15):
+                                raise BudgetExhaustedError("Budget exhausted before WRITE case")
+                            field_tag = next(iter(changes.keys()), f"f{idx}")
+                            for ev in resolver.resolve_case(
+                                resource=resource,
+                                tester_name=tester.name,
+                                action=Action.WRITE,
+                                spec_requires_auth=write_req_auth,
+                                declared_channels=declared_channels,
+                                write_changes=changes,
+                                write_method=write_method,
+                                case_suffix=field_tag if len(write_mutations) > 1 else "",
+                            ):
+                                cases.append(adjudicate_grid_evidence(ev))
+                        # PUT is its own handler in many frameworks: measured next to PATCH whatever PATCH showed.
+                        if write_method == "PATCH":
+                            put_method, put_mutations = executor.pick_write_mutations(resource, max_fields=1, methods=("PUT",))
+                            if put_method == "PUT" and put_mutations and budget.can_afford(15):
+                                put_op = openapi.match_path("PUT", resource.item_path)
+                                put_req_auth = put_op.requires_auth if put_op else req_auth
+                                for ev in resolver.resolve_case(
+                                    resource=resource,
+                                    tester_name=tester.name,
+                                    action=Action.WRITE,
+                                    spec_requires_auth=put_req_auth,
+                                    declared_channels=declared_channels,
+                                    write_changes=put_mutations[0],
+                                    write_method="PUT",
+                                ):
+                                    cases.append(adjudicate_grid_evidence(ev))
 
-                for assoc_tpl, post_assoc, del_assoc in assoc_pairs:
-                    tpl_parts = [p for p in assoc_tpl.strip("/").split("/") if p]
-                    rel_seg = tpl_parts[-2]
-                    ref_op = post_assoc or del_assoc
-                    if ref_op is None or len(ref_op.path_params) < 2:
-                        continue
-                    # The child is the route's last parameter; the parent is this resource's own concrete item path.
-                    p2_name = ref_op.path_params[-1]
-                    child_ids = resolve_assoc_child_ids(
-                        rel_seg,
-                        p2_name,
-                        pool=pool,
-                        identity=identity,
-                        actors=client.actors,
-                        owner=resource.owner,
-                        limit=2,
-                    )
-                    if not child_ids:
-                        continue
-                    concrete_paths = [
-                        match_trailing_slash(f"{resource.item_path.rstrip('/')}/{rel_seg}/{cid}", assoc_tpl)
-                        for cid in child_ids
-                    ]
-                    for a_op in (post_assoc, del_assoc):
-                        if a_op is None:
-                            continue
-                        a_key = (a_op.key, resource.resource_id, tester.name)
-                        if a_key in tested_mutation_ops:
-                            continue
-                        if not budget.can_afford(12):
-                            raise BudgetExhaustedError("Budget exhausted before association case")
-                        tested_mutation_ops.add(a_key)
-                        a_ev = resolver.resolve_association_case(
-                            parent_resource=resource,
+                    d_key = ("DELETE", resource.operation_path, f"{resource.owner}->{tester.name}")
+                    if d_key not in tested_mutation_ops and del_op is not None:
+                        if not budget.can_afford(15):
+                            raise BudgetExhaustedError("Budget exhausted before DELETE case")
+                        tested_mutation_ops.add(d_key)
+                        for ev in resolver.resolve_case(
+                            resource=resource,
                             tester_name=tester.name,
-                            assoc_op=a_op,
-                            assoc_path=concrete_paths[0],
-                            fallback_paths=tuple(concrete_paths[1:]),
-                            spec_requires_auth=a_op.requires_auth,
+                            action=Action.DELETE,
+                            spec_requires_auth=del_req_auth,
+                            declared_channels=declared_channels,
+                        ):
+                            cases.append(adjudicate_grid_evidence(ev))
+
+                    for act_op in post_actions:
+                        p_key = (act_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
+                        if p_key in tested_mutation_ops:
+                            continue
+                        if not budget.can_afford(15):
+                            raise BudgetExhaustedError("Budget exhausted before POST sub-action case")
+                        tested_mutation_ops.add(p_key)
+                        pa_ev = resolver.resolve_post_action_case(
+                            resource=resource,
+                            tester_name=tester.name,
+                            action_op=act_op,
+                            spec_requires_auth=act_op.requires_auth,
                             declared_channels=declared_channels,
                         )
-                        cases.append(adjudicate_grid_evidence(a_ev))
+                        cases.append(adjudicate_grid_evidence(pa_ev))
 
-            lc_key = ("LIFECYCLE", resource.operation_path, f"{resource.owner}->{tester.name}")
-            if (
-                config.grid.enable_lifecycle_revoke
-                and resource.operation_path in lifecycle_pairs
-                and lc_key not in tested_mutation_ops
-            ):
-                if not budget.can_afford(10):
-                    raise BudgetExhaustedError("Budget exhausted before lifecycle case")
-                tested_mutation_ops.add(lc_key)
-                lc_ev = resolver.resolve_lifecycle_case(
-                    resource=resource,
-                    tester_name=tester.name,
-                    pair=lifecycle_pairs[resource.operation_path],
-                )
-                cases.append(adjudicate_grid_evidence(lc_ev))
+                    for assoc_tpl, post_assoc, del_assoc in assoc_pairs:
+                        tpl_parts = [p for p in assoc_tpl.strip("/").split("/") if p]
+                        rel_seg = tpl_parts[-2]
+                        ref_op = post_assoc or del_assoc
+                        if ref_op is None or len(ref_op.path_params) < 2:
+                            continue
+                        # The child is the route's last parameter; the parent is this resource's own concrete item path.
+                        p2_name = ref_op.path_params[-1]
+                        child_ids = resolve_assoc_child_ids(
+                            rel_seg,
+                            p2_name,
+                            pool=pool,
+                            identity=identity,
+                            actors=client.actors,
+                            owner=resource.owner,
+                            limit=2,
+                        )
+                        if not child_ids:
+                            continue
+                        concrete_paths = [
+                            match_trailing_slash(f"{resource.item_path.rstrip('/')}/{rel_seg}/{cid}", assoc_tpl)
+                            for cid in child_ids
+                        ]
+                        for a_op in (post_assoc, del_assoc):
+                            if a_op is None:
+                                continue
+                            a_key = (a_op.key, resource.resource_id, tester.name)
+                            if a_key in tested_mutation_ops:
+                                continue
+                            if not budget.can_afford(12):
+                                raise BudgetExhaustedError("Budget exhausted before association case")
+                            tested_mutation_ops.add(a_key)
+                            a_ev = resolver.resolve_association_case(
+                                parent_resource=resource,
+                                tester_name=tester.name,
+                                assoc_op=a_op,
+                                assoc_path=concrete_paths[0],
+                                fallback_paths=tuple(concrete_paths[1:]),
+                                spec_requires_auth=a_op.requires_auth,
+                                declared_channels=declared_channels,
+                            )
+                            cases.append(adjudicate_grid_evidence(a_ev))
+
+                lc_key = ("LIFECYCLE", resource.operation_path, f"{resource.owner}->{tester.name}")
+                if (
+                    config.grid.enable_lifecycle_revoke
+                    and resource.operation_path in lifecycle_pairs
+                    and lc_key not in tested_mutation_ops
+                ):
+                    if not budget.can_afford(10):
+                        raise BudgetExhaustedError("Budget exhausted before lifecycle case")
+                    tested_mutation_ops.add(lc_key)
+                    lc_ev = resolver.resolve_lifecycle_case(
+                        resource=resource,
+                        tester_name=tester.name,
+                        pair=lifecycle_pairs[resource.operation_path],
+                    )
+                    cases.append(adjudicate_grid_evidence(lc_ev))
 
 
 def seed_private_owner_filter_fixtures(

@@ -18,6 +18,31 @@ from falsifyrest.substrate.models import (
 )
 
 
+def split_tester_rounds(owner: Any, testers: list[Any]) -> tuple[list[Any], list[Any]]:
+    """Split testers into a first round (one per privilege rank and tenant relation to the owner) and the rest.
+
+    Testers that share a rank and a tenant relation to the owner tend to produce the same evidence. Measuring one of
+    each on every resource first spreads a fixed budget across operations instead of spending it on the first few.
+    """
+    from falsifyrest.grid.primitives_support import role_rank
+
+    owner_tenant = getattr(owner, "tenant", None)
+
+    def relation(actor: Any) -> str:
+        if owner_tenant is not None and actor.tenant is not None:
+            return "same" if actor.tenant == owner_tenant else "diff"
+        return "none"
+
+    first: list[Any] = []
+    rest: list[Any] = []
+    seen: set[tuple[int, str]] = set()
+    for actor in testers:
+        key = (role_rank(actor.role), relation(actor))
+        (rest if key in seen else first).append(actor)
+        seen.add(key)
+    return first, rest
+
+
 def resource_access_priority(res: Resource, priors: NamePriors | None) -> int:
     """Rank resources for seed selection: RESTRICTED/private (0) < neutral (1) < OPEN/public (2)."""
     if priors is None or not priors.enabled:

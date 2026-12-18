@@ -38,9 +38,11 @@ def initial_hypotheses(
     or delete another user's copy of it, so PUBLIC is no candidate for an authenticated write or delete.
     """
     if tester.anonymous:
-        if spec_requires_auth is True or action in (Action.WRITE, Action.DELETE):
-            # OpenAPI forbids anonymous access, or the action changes data: no allowed hypothesis applies.
+        if action in (Action.WRITE, Action.DELETE):
+            # The action changes data: no allowed hypothesis applies.
             return {IntentHypothesis.OWNER_PRIVATE}
+        # A spec that declares authentication is a prior, not an observation: generated specs declare it on endpoints
+        # the server deliberately serves to everyone, so PUBLIC stays a candidate for behaviour to refute.
         return {IntentHypothesis.OWNER_PRIVATE, IntentHypothesis.PUBLIC}
 
     same_tenant = owner.tenant is not None and tester.tenant is not None and owner.tenant == tester.tenant

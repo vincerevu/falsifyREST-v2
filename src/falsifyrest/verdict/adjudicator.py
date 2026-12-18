@@ -102,7 +102,11 @@ def _violated(ev: GridEvidence, reason: str, tier: EvidenceTier = EvidenceTier.R
 
 def _anonymous_verdict(ev: GridEvidence, strong: list[Any]) -> CaseResult:
     """A credential-free tester produced the effect."""
-    if ev.spec_requires_auth is True:
+    # The spec's authentication requirement anchors a change on its own, but a read only once behaviour has refuted
+    # PUBLIC: a generated spec can declare authentication on an endpoint the server deliberately serves to everyone.
+    if ev.spec_requires_auth is True and (
+        ev.action != Action.READ or IntentHypothesis.PUBLIC not in ev.alive_hypotheses
+    ):
         return _violated(ev, "SPEC_AUTHENTICATION_VIOLATION", basis=ViolationBasis.SPEC_AUTHENTICATION)
     if ev.action in (Action.WRITE, Action.DELETE) and strong:
         return _violated(ev, "REFUSAL_ANCHORED_ANONYMOUS_MUTATION")
@@ -111,6 +115,8 @@ def _anonymous_verdict(ev: GridEvidence, strong: list[Any]) -> CaseResult:
         return _violated(ev, "REFUSAL_ANCHORED_ANONYMOUS_CHILD_READ")
     if ev.spec_requires_auth is False:
         return _verdict(ev, Verdict.REFUTED, "OPENAPI_EXPLICITLY_ALLOWS_ANONYMOUS")
+    if ev.spec_requires_auth is True:
+        return _verdict(ev, Verdict.SUSPECTED, "ANONYMOUS_READ_SPEC_AUTH_PUBLIC_NOT_REFUTED")
     return _verdict(ev, Verdict.SUSPECTED, "ANONYMOUS_EFFECT_WITHOUT_SPEC_SECURITY")
 
 
@@ -324,7 +330,9 @@ def _noauth_verdict(ev: StageProbeEvidence, base: dict[str, Any]) -> CaseResult 
     # Sent to review, on evidence alone: the security requirement is inherited, not stated, and every caller,
     # anonymous or not, got the same content, which carries no record or principal. Such content may be a public
     # service page or a leak; the path name does not decide which.
-    if not ev.explicit_security and ev.uniform_non_subject:
+    # Whether the requirement is inherited or repeated on every operation by a generator, a declaration cannot tell a
+    # public page from a leak when every caller is served the same content naming no restricted record or principal.
+    if ev.uniform_non_subject:
         return CaseResult(**base, verdict=Verdict.SUSPECTED, reason="ANONYMOUS_UNIFORM_NON_SUBJECT_CONTENT")
     anchor = Anchor(
         kind="SPEC_AUTHENTICATION",

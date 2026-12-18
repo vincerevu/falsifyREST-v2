@@ -66,6 +66,33 @@ class SeedPool:
         if stem and norm_path not in self._stem_to_paths[stem]:
             self._stem_to_paths[stem].append(norm_path)
 
+    def restricted_ids(self) -> set[str]:
+        """IDs that some actors list in a collection and other actors listing that collection do not see.
+
+        An ID only one actor has listed is kept as restricted: nothing shows it is shared.
+        """
+        out: set[str] = set()
+        for by_actor in self._container_ids.values():
+            buckets = [set(ids) for ids in by_actor.values() if ids]
+            if not buckets:
+                continue
+            if len(buckets) == 1:
+                out |= buckets[0]
+                continue
+            common = set.intersection(*buckets)
+            for bucket in buckets:
+                out |= bucket - common
+        return out
+
+    def shared_ids(self) -> set[str]:
+        """IDs every actor listing a collection sees, where at least two actors listed it, and restricted nowhere."""
+        out: set[str] = set()
+        for by_actor in self._container_ids.values():
+            buckets = [set(ids) for ids in by_actor.values() if ids]
+            if len(buckets) >= 2:
+                out |= set.intersection(*buckets)
+        return out - self.restricted_ids()
+
     def _index_body_fields(self, collection_path: str, body: Any) -> None:
         if not collection_path or not isinstance(body, dict):
             return

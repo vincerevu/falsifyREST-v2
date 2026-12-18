@@ -49,6 +49,20 @@ def _is_identified(item: Any) -> bool:
     return isinstance(item, dict) and any(str(k).lower() in PRIMARY_ID_KEYS for k in item)
 
 
+def _record_ids(content: Any) -> set[str]:
+    """Primary-key values of the identified objects inside any list in ``content``."""
+    out: set[str] = set()
+    if isinstance(content, list):
+        for item in content:
+            if _is_identified(item):
+                out |= {str(v) for k, v in item.items() if str(k).lower() in PRIMARY_ID_KEYS and v not in (None, "")}
+            out |= _record_ids(item)
+    elif isinstance(content, dict):
+        for value in content.values():
+            out |= _record_ids(value)
+    return out
+
+
 def _scalars(content: Any) -> set[str]:
     if isinstance(content, dict):
         return set().union(*(_scalars(v) for v in content.values())) if content else set()
@@ -60,19 +74,28 @@ def _scalars(content: Any) -> set[str]:
 def _subject_markers(seed_pool: SeedPool | None, identity: IdentityBinder) -> set[str]:
     markers = set(identity.known_identity_values())
     if seed_pool is not None:
-        markers.update(str(r.resource_id) for r in seed_pool.all_resources())
+        # Only a record some callers see and others do not names a subject; one every caller lists is shared.
+        markers.update(seed_pool.restricted_ids())
     return {m for m in markers if len(m) >= _MIN_MARKER_LEN}
 
 
-def uniform_non_subject(anon: list[Any], authenticated: list[Any], markers: set[str]) -> bool:
-    """True when anonymous content equals every authenticated caller's and names no record, object or principal."""
+def uniform_non_subject(
+    anon: list[Any], authenticated: list[Any], markers: set[str], shared_ids: set[str] | frozenset[str] = frozenset()
+) -> bool:
+    """True when anonymous content equals every authenticated caller's and names no restricted record or principal.
+
+    A list of identified records counts only when every record in it is one several callers were seen listing: a record
+    the tool knows nothing about may be anyone's.
+    """
     if not anon or not authenticated:
         return False
     reference = _canonical(anon[0])
     if any(_canonical(c) != reference for c in [*anon, *authenticated]):
         return False
     if _has_record_collection(anon[0]):
-        return False
+        ids = _record_ids(anon[0])
+        if not ids or not ids <= set(shared_ids):
+            return False
     text = anon[0] if isinstance(anon[0], str) else None
     if text is not None:
         return not any(m in text for m in markers)
@@ -161,7 +184,10 @@ def probe_zero_param_functions(
         reproduced = len(anon_obs) == 2 and all(observer.observe_read(o).has_effect for o in anon_obs)
         statuses = tuple(o.status_code for o in anon_obs if o.status_code is not None)
         uniform = reproduced and every_auth_served and uniform_non_subject(
-            [_content(o) for o in anon_obs], auth_contents, _subject_markers(seed_pool, identity)
+            [_content(o) for o in anon_obs],
+            auth_contents,
+            _subject_markers(seed_pool, identity),
+            seed_pool.shared_ids() if seed_pool is not None else frozenset(),
         )
         noauth = adjudicate_stage_probe(
             StageProbeEvidence(
