@@ -21,6 +21,7 @@ from falsifyrest.grounding.harvest_query import query_param_schema
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.vocabulary import NON_FK_QUERY_PARAMS
+from falsifyrest.stages.cross_parent_levels import scoped_admin_outside, stage_multi_level_swap
 from falsifyrest.substrate.budget import Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
@@ -80,11 +81,14 @@ def stage_cross_parent_and_fk_read(
     priors: NamePriors,
     cases: list[CaseResult],
     reference_ids: bool = False,
+    multi_level: bool = False,
 ) -> None:
     """Stage 3 Pass 4: Refusal-anchored 2-ID Cross-Parent Swap and Query-Param FK Read.
 
     With ``reference_ids`` (deep grounding) a query filter names the parent by its id (a slug-addressed parent by
-    the id its body carries), and a value that is not id-shaped for the parameter's schema is not sent."""
+    the id its body carries), and a value that is not id-shaped for the parameter's schema is not sent. With
+    ``multi_level`` (deep grounding) the swap also runs at every parent level of deeper reads and for testers whose
+    admin role is scoped to another parent (``stage_multi_level_swap``)."""
     auth_actors = [a for a in client.actors.values() if not a.anonymous]
     if len(auth_actors) < 2:
         return
@@ -228,6 +232,13 @@ def stage_cross_parent_and_fk_read(
                         violated_swap.add((op.key, tester.name))
                         cases.append(swap_case)
 
+    if multi_level:
+        stage_multi_level_swap(
+            client=client, openapi=openapi, budget=budget, deadline=deadline, pool=pool,
+            is_identity_path=priors.is_self_identity_path, content_shared=obs_shares_content,
+            non_empty=non_empty_json_obs, cases=cases,
+        )
+
     # 4B. Query-Param FK Read on zero-param GET operations with FK-like query params.
     known_stems = set(pool.stems().keys())
     violated_qfk: set[tuple[str, str]] = set()
@@ -279,9 +290,12 @@ def stage_cross_parent_and_fk_read(
                 if q_stem and (q_stem == r_stem or r_stem.endswith(q_stem)):
                     cand_parents.append(r)
             for parent in cand_parents[:3]:
+                p_owner = client.actors.get(parent.owner)
+                p_tenant = parent.tenant or getattr(p_owner, "tenant", None)
                 for tester in auth_actors:
                     deadline.check()
-                    if tester.name == parent.owner or is_admin_actor(tester):
+                    scoped = multi_level and scoped_admin_outside(tester, p_tenant)
+                    if tester.name == parent.owner or (is_admin_actor(tester) and not scoped):
                         continue
                     if (op.key, tester.name) in violated_qfk or not budget.can_afford(6):
                         continue

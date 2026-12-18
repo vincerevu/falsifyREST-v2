@@ -387,6 +387,7 @@ def run_scan(
                 priors=priors,
                 cases=cases,
                 reference_ids=config.grid.deep_grounding,
+                multi_level=config.grid.deep_grounding,
             )
         except BudgetExhaustedError:
             stopped_early = "BUDGET_EXHAUSTED"

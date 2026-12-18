@@ -591,3 +591,62 @@ def test_fk_injection_adds_the_same_tenant_peer_nested_references_and_file_paths
     assert by_op["POST /cards"].resource_id == "11"
     assert by_op["POST /notes"].measurements["fk_field"] == "attachment_path"
     assert by_op["POST /notes"].resource_id == "5"
+
+
+# --- cross-parent swap at every level, with a parent-scoped admin ------------------------------------------------
+
+SWAP_SPEC = _spec({
+    "/orgs/{org}": {"get": {"responses": _OK}},
+    "/orgs/{org}/teams/{team}": {"get": {"responses": _OK}},
+    "/orgs/{org}/teams/{team}/docs/{doc}": {"get": {"responses": _OK}},
+})
+
+
+def _org_server():
+    members = {"alice": {"o1"}, "bob": {"o2"}, "padm": {"o2"}}
+    teams = {"t1x": "o1", "t2x": "o2"}
+    docs = {"d1": {"id": "d1", "title": "alice quarterly plan"}}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        actor = req.headers.get("x-actor", "")
+        parts = [p for p in req.url.path.split("/") if p]
+        if parts[1] not in members.get(actor, set()):
+            return httpx.Response(403, json={"detail": "not a member"})
+        if len(parts) == 2:
+            return httpx.Response(200, json={"id": parts[1]})
+        if teams.get(parts[3]) != parts[1]:
+            return httpx.Response(404, json={"detail": "no such team"})
+        if len(parts) == 4:
+            return httpx.Response(200, json={"id": parts[3]})
+        doc = docs.get(parts[5])  # fetched by id alone: the team is not checked
+        return httpx.Response(200, json=doc) if doc else httpx.Response(404)
+    return handler
+
+
+def test_swap_reaches_every_parent_level_and_a_parent_scoped_admin() -> None:
+    from falsifyrest.stages.cross_parent import stage_cross_parent_and_fk_read
+    from falsifyrest.substrate.budget import Deadline
+
+    tenants = {"alice": "t1", "bob": "t2", "padm": "t2"}
+    found: dict[bool, list[Any]] = {}
+    for deep in (False, True):
+        client, budget, pool, _f, executor, _r = _stack(SWAP_SPEC, _org_server(), ("alice", "bob", "padm"),
+                                                        deep=deep, tenants=tenants)
+        client.actors["padm"] = Actor(name="padm", role="PROJECTADMIN", tenant="t2", auth=AuthConfig(type="none"))
+        for rid, owner, org in (("o1", "alice", "o1"), ("o2", "bob", "o2")):
+            pool.add(Resource(rid, owner, "/orgs/{org}", f"/orgs/{org}", "/orgs", body={"id": rid}))
+        for rid, owner, org in (("t1x", "alice", "o1"), ("t2x", "bob", "o2")):
+            pool.add(Resource(rid, owner, "/orgs/{org}/teams/{team}", f"/orgs/{org}/teams/{rid}", f"/orgs/{org}/teams",
+                              body={"id": rid}, parent_id=org, parent_path=f"/orgs/{org}"))
+        pool.add(Resource("d1", "alice", "/orgs/{org}/teams/{team}/docs/{doc}", "/orgs/o1/teams/t1x/docs/d1",
+                          "/orgs/o1/teams/t1x/docs", body={"id": "d1"}, parent_id="t1x",
+                          parent_path="/orgs/o1/teams/t1x"))
+        cases: list[Any] = []
+        stage_cross_parent_and_fk_read(client=client, openapi=SWAP_SPEC, budget=budget,
+                                       deadline=Deadline(timeout_seconds=60.0), pool=pool, executor=executor,
+                                       priors=executor.priors, cases=cases, reference_ids=deep, multi_level=deep)
+        found[deep] = cases
+    assert not found[False]  # the 2-level pass alone: the team is checked against its org, nothing shown
+    ids = {c.case_id for c in found[True]}
+    assert ids == {f"swap:GET /orgs/{{org}}/teams/{{team}}/docs/{{doc}}:d1:{t}:L1" for t in ("bob", "padm")}
+    assert all(c.owner == "alice" and c.resource_id == "d1" for c in found[True])
