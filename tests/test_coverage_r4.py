@@ -157,3 +157,63 @@ def test_synthesis_creates_under_a_parent_whose_template_names_its_parameter_dif
     bots = [r for r in pool.all_resources() if r.operation_path == "/orgs/{org_name}/bots/{bot}"]
     assert len(bots) == 1 and bots[0].owner == "alice" and objs[bots[0].item_path] == "alice"
     assert bots[0].item_path.startswith(bots[0].parent_path + "/bots/")
+
+
+# --- a parameter-free read whose owner content is not JSON still gets its anonymous case ------------------------
+
+def _grid_stack(spec: OpenAPISpec, handler: Any, actors: tuple[str, ...]):
+    from falsifyrest.engine.experiment import ExperimentRunner
+    from falsifyrest.engine.observer import EffectObserver
+    from falsifyrest.grid.primitives import CellExecutor
+    from falsifyrest.grid.resolver import GridResolver
+    from falsifyrest.grounding.identity import IdentityBinder
+
+    budget = RequestBudget(400)
+    client = _ActorHeaderClient(
+        base_url="http://lab",
+        actors=[Actor(name=n, role="user", auth=AuthConfig(type="none"), anonymous=(n == "anonymous")) for n in actors],
+        budget=budget, openapi=spec, transport=httpx.MockTransport(handler),
+    )
+    priors = NamePriors(enabled=True)
+    pool = SeedPool()
+    queries = QueryCarrier()
+    observer = EffectObserver()
+    identity = IdentityBinder(client=client, openapi=spec, priors=priors)
+    fixtures = FixtureManager(client=client, openapi=spec, seed_pool=pool, queries=queries)
+    runner = ExperimentRunner(client=client, identity=identity, fixtures=fixtures, observer=observer, queries=queries)
+    executor = CellExecutor(client=client, openapi=spec, runner=runner, fixtures=fixtures, identity=identity,
+                            priors=priors, observer=observer, disposable=True)
+    resolver = GridResolver(executor=executor, actors=client.actors, max_cells_per_case=8)
+    return client, budget, identity, priors, pool, resolver
+
+
+def test_listing_read_case_accepts_an_owner_read_that_is_not_json() -> None:
+    from falsifyrest.stages.coverage_cases import stage_listing_read_cases
+
+    spec = OpenAPISpec({"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {
+        "/export": {"get": {"responses": _OK, "security": [{"k": []}]}},
+        "/status": {"get": {"responses": _OK, "security": [{"k": []}]}},
+        "/blank": {"get": {"responses": _OK, "security": [{"k": []}]}},
+    }, "components": {"securitySchemes": {"k": {"type": "apiKey", "in": "header", "name": "k"}}}})
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.headers.get("x-actor") == "anonymous":
+            return httpx.Response(401, json={"error": "unauthorized"})
+        if req.url.path == "/export":
+            return httpx.Response(200, text="name,qty\nwidget,2\n", headers={"content-type": "text/csv"})
+        if req.url.path == "/blank":
+            return httpx.Response(200, text="", headers={"content-type": "text/plain"})
+        return httpx.Response(200, text="<html>app</html>", headers={"content-type": "text/html"})
+
+    client, budget, identity, priors, pool, resolver = _grid_stack(spec, handler, ("alice", "anonymous"))
+    for path in ("/export", "/status", "/blank"):
+        client.send(Probe(f"seen:{path}", "alice", "GET", path))
+    cases: list[Any] = []
+    stage_listing_read_cases(client=client, openapi=spec, budget=budget, deadline=Deadline(60), identity=identity,
+                             priors=priors, pool=pool, resolver=resolver, declared_channels=[], cases=cases)
+    ops = {c.operation for c in cases}
+    assert "GET /export" in ops
+    # an HTML page or an empty body is no content of the operation: still no case
+    assert "GET /status" not in ops and "GET /blank" not in ops
+    export = next(c for c in cases if c.operation == "GET /export")
+    assert export.tester == "anonymous"

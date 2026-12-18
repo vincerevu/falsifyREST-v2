@@ -46,14 +46,20 @@ _CREATE_COST = 4
 
 def _owner_view(client: HTTPClient, concrete_path: str) -> tuple[str, str, dict, Observation] | None:
     """The first authenticated 2xx read of ``concrete_path`` already in the ledger:
-    ``(actor, record id, body, observation)``."""
+    ``(actor, record id, body, observation)``. A non-JSON body (export, image, text) has no record id."""
     for obs in client.ledger:
         p = obs.probe
         actor = client.actors.get(p.actor)
         if p.method != "GET" or p.path.split("?", 1)[0] != concrete_path or actor is None or actor.anonymous:
             continue
-        if not obs.is_2xx or not obs.is_json:
+        if not obs.is_2xx:
             continue
+        if not obs.is_json:
+            # A document, export, image or plain-text answer is still the operation's content: the owner's read
+            # is the control and the anonymous reads are judged against it like any other.
+            if obs.is_html or not obs.body_text.strip() or is_soft_error_obs(obs):
+                continue
+            return p.actor, "", {}, obs
         ids = sorted(_record_ids(obs.body_json))
         body = obs.body_json if isinstance(obs.body_json, dict) else {}
         return p.actor, (ids[0] if ids else ""), body, obs
