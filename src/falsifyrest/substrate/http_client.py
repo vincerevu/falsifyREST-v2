@@ -12,6 +12,8 @@ from falsifyrest.substrate.budget import Deadline, RequestBudget
 from falsifyrest.substrate.models import Actor, Observation, Probe
 from falsifyrest.substrate.openapi import OpenAPISpec
 
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
 
 class ProtectedOperationError(ValueError):
     """Raised when a probe attempts to invoke a protected operation (e.g. logout)."""
@@ -51,6 +53,8 @@ class HTTPClient:
         self.ledger: list[Observation] = []
         self._transport = transport
         self._clients: dict[str, httpx.Client] = {}
+        # Per-actor anti-forgery token the server handed out in a response header (name contains csrf/xsrf).
+        self._csrf: dict[str, tuple[str, str]] = {}
 
     def _client_for(self, actor: Actor) -> httpx.Client:
         """Return an actor-isolated httpx.Client so cookies never leak across actors."""
@@ -110,6 +114,16 @@ class HTTPClient:
         else:
             raise ValueError(f"Unsupported auth type {actor.auth.type!r} for actor {actor.name!r}")
 
+    def _learn_csrf(self, actor: Actor, headers: Any) -> None:
+        """Remember an anti-forgery token header so later state-changing requests of that actor can echo it."""
+        if actor.anonymous:
+            return
+        for name, value in headers.items():
+            low = name.lower()
+            if ("csrf" in low or "xsrf" in low) and value and low.startswith("x-"):
+                self._csrf[actor.name] = (low, value)
+                return
+
     def send(self, probe: Probe) -> Observation:
         """Execute one Probe, enforce safety & budget, record and return its Observation."""
         self.deadline.check()
@@ -133,6 +147,9 @@ class HTTPClient:
         headers = dict(probe.headers)
         query = dict(probe.query)
         self._apply_auth(actor, headers, query)
+        token = self._csrf.get(actor.name)
+        if token is not None and method not in _SAFE_METHODS and not any(h.lower() == token[0] for h in headers):
+            headers[token[0]] = token[1]
 
         started = time.monotonic()
         try:
@@ -167,6 +184,7 @@ class HTTPClient:
                     response = http_client.request(**req_kwargs)
                     if actor.anonymous:
                         http_client.cookies.clear()
+            self._learn_csrf(actor, response.headers)
             elapsed_ms = (time.monotonic() - started) * 1000.0
             body_text = response.text
             content_type = response.headers.get("content-type", "")

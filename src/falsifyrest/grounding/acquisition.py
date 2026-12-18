@@ -18,6 +18,7 @@ from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.parent_links import link_foreign_key_parents, link_path_parents
 from falsifyrest.grounding.routes import (
     extract_items,
+    extract_param_value,
     extract_resource_id,
     fill_path,
     find_item_operation,
@@ -131,12 +132,18 @@ def acquire_live_seeds(
                     pool.record_container_id(col_op.path, actor.name, created.resource_id)
                     seen_by.setdefault((item_op.path, created.resource_id), []).append((actor.name, created))
                 continue
+            item_param = item_op.path_params[-1] if item_op is not None else None
             for item in items:
-                rid = extract_resource_id(item)
+                rid = extract_param_value(item, item_param) if item_param else extract_resource_id(item)
                 if not rid:
                     continue
                 found_items_here = True
                 pool.record_container_id(col_op.path, actor.name, rid)
+                if item_param:
+                    # Keep the item's numeric id in the same collection index: FK fields name records by id.
+                    alt = extract_resource_id(item)
+                    if alt and alt != rid:
+                        pool.record_container_id(col_op.path, actor.name, alt)
                 if item_op is None:
                     unmatched_col_items.append((actor.name, actor.tenant, col_op.path, item))
                     continue

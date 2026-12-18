@@ -43,8 +43,8 @@ class SeedPool:
     """In-memory index of real resources, container IDs (by collection/stem), and observed field values."""
 
     def __init__(self) -> None:
-        self._by_key: dict[tuple[str, str], Resource] = {}
-        self._order: list[tuple[str, str]] = []
+        self._by_key: dict[tuple[str, ...], Resource] = {}
+        self._order: list[tuple[str, ...]] = []
         # Lightweight resource-graph value index: collection_path -> actor -> ordered unique IDs
         self._container_ids: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
         self._stem_to_paths: dict[str, list[str]] = defaultdict(list)
@@ -117,8 +117,14 @@ class SeedPool:
                             vals.append(sv)
                         break
 
+    @staticmethod
+    def _key(resource: Resource) -> tuple[str, ...]:
+        """A nested seed is keyed with its parent binding: the same child id under two parents is two seeds."""
+        base = (resource.operation_path, resource.resource_id)
+        return base + (resource.item_path,) if resource.parent_path else base
+
     def add(self, resource: Resource) -> None:
-        key = (resource.operation_path, resource.resource_id)
+        key = self._key(resource)
         if key not in self._by_key:
             self._order.append(key)
         self._by_key[key] = resource
@@ -128,8 +134,8 @@ class SeedPool:
 
     def replace(self, old: Resource, new: Resource) -> None:
         """Put ``new`` in the place of ``old`` (a re-addressed seed keeps its order)."""
-        old_key = (old.operation_path, old.resource_id)
-        new_key = (new.operation_path, new.resource_id)
+        old_key = self._key(old)
+        new_key = self._key(new)
         if old_key in self._by_key and new_key not in self._by_key:
             self._order[self._order.index(old_key)] = new_key
             del self._by_key[old_key]
@@ -147,7 +153,10 @@ class SeedPool:
 
     def find(self, resource_id: str, *, operation_path: str | None = None) -> Resource | None:
         if operation_path is not None:
-            return self._by_key.get((operation_path, resource_id))
+            direct = self._by_key.get((operation_path, resource_id))
+            if direct is not None:
+                return direct
+            return next((self._by_key[k] for k in self._order if k[0] == operation_path and k[1] == resource_id), None)
         for k in self._order:
             if k[1] == resource_id:
                 return self._by_key[k]
@@ -190,7 +199,7 @@ class SeedPool:
         if not paths:
             # Fallback: suffix match (e.g. 'status' -> 'statuslabel', 'parent_project' -> 'project')
             for cand_stem, cand_paths in self._stem_to_paths.items():
-                if (len(stem) >= 4 and (cand_stem.startswith(stem) or stem.endswith(cand_stem))):
+                if len(stem) >= 4 and (cand_stem.startswith(stem) or stem.endswith(cand_stem) or cand_stem.endswith(stem)):
                     paths = cand_paths
                     break
         out: list[str] = []
@@ -199,6 +208,36 @@ class SeedPool:
                 if rid not in out:
                     out.append(rid)
         return out
+
+    def refs_for_stem(self, raw_name: str, *, actor: str | None = None) -> list[tuple[str, str]]:
+        """``(collection_path, id)`` pairs for a field or link name (``project`` -> ``/projects``, ``6``)."""
+        stem = normalize_stem(raw_name)
+        if not stem:
+            return []
+        paths = list(self._stem_to_paths.get(stem, []))
+        if not paths and len(stem) >= 4:
+            for cand_stem, cand_paths in self._stem_to_paths.items():
+                if cand_stem.startswith(stem) or cand_stem.endswith(stem) or stem.endswith(cand_stem):
+                    paths = list(cand_paths)
+                    break
+        # A flat top-level collection is the canonical target of a link; nested ones need their parent binding.
+        paths.sort(key=lambda p: p.count("{") + p.count("/"))
+        out: list[tuple[str, str]] = []
+        for p in paths:
+            if "{" in p:
+                continue
+            for rid in self.ids_for_path(p, actor=actor) or self.ids_for_path(p):
+                out.append((p, rid))
+        return out
+
+    def has_stem(self, raw_name: str) -> bool:
+        """True when some harvested collection matches ``raw_name`` (exact stem or a compound ending in it)."""
+        stem = normalize_stem(raw_name)
+        if not stem:
+            return False
+        if stem in self._stem_to_paths:
+            return True
+        return len(stem) >= 4 and any(c.endswith(stem) or c.startswith(stem) for c in self._stem_to_paths)
 
     def observed_field_values(self, collection_path: str, field_name: str) -> list[Any]:
         """Return distinct scalar values observed for ``field_name`` in ``collection_path``."""

@@ -138,6 +138,11 @@ class FixtureManager:
             else {}
         )
         known_stems = set(self.seed_pool.stems().keys())
+        required_keys = (
+            {r for r in op.request_schema.get("required", []) if isinstance(r, str)}
+            if isinstance(op.request_schema, dict) and isinstance(op.request_schema.get("required"), list)
+            else set()
+        )
         col_for_lookup = collection_path or op.path
 
         for key in list(filled.keys()):
@@ -154,7 +159,13 @@ class FixtureManager:
                         break
             elif is_fk_field(key, prop_schema, known_stems):
                 ids = self.seed_pool.ids_for_stem(key, actor=owner) or self.seed_pool.ids_for_stem(key)
+                if ids and str((prop_schema or {}).get("type", "")).lower() in ("integer", "number"):
+                    ids = [i for i in ids if i.lstrip("-").isdigit()] or ids
                 chosen_id = ids[0] if ids else self.seed_pool.nested_field_id(col_for_lookup, key)
+                if chosen_id is None and key not in required_keys and _is_placeholder(filled[key]):
+                    # No real record to point at: a made-up reference only gets the server to reject the body.
+                    del filled[key]
+                    continue
             if chosen_id is not None:
                 filled[key] = coerce_fk_value(chosen_id, prop_schema)
                 continue
@@ -198,10 +209,14 @@ class FixtureManager:
         rejected for this owner is sent again."""
         query = self.queries.queries_for(post_op.key, owner) if self.queries is not None else {}
         try:
-            if "multipart/form-data" in post_op.request_media_type.lower():
+            if "multipart/form-data" in post_op.request_media_type.lower() or _has_binary_field(post_op.request_schema):
                 form_data, files = generate_multipart(post_op.request_schema, seed=seed)
                 for k, v in (overrides or {}).items():
                     form_data[k] = str(v)
+                filled_form = self._fill_foreign_keys(
+                    post_op, owner, form_data, overrides=overrides, collection_path=lookup_collection or collection_path
+                )
+                form_data = {k: str(v) for k, v in filled_form.items()}
                 return self.client.send(
                     Probe(self._next_id("create"), owner, post_op.method.upper(), collection_path, query=query,
                           body=form_data or None, files=files, tag=tag)
@@ -225,6 +240,7 @@ class FixtureManager:
                         last_error = self._rejected_bodies[memo_key]
                     continue
                 sent.add(key)
+                ctx.last_sent = body
                 obs = self.client.send(
                     Probe(self._next_id(stage), owner, post_op.method.upper(), collection_path, query=query,
                           body=body, tag=tag)
@@ -255,9 +271,10 @@ class FixtureManager:
         if stage == "create":
             body = ctx.payload(self)
         elif stage == "create_repair":
-            body = repair_payload_from_error(ctx.payload(self), last_error, op.request_schema, self.seed_pool, owner, seed)
+            basis = ctx.last_sent if isinstance(ctx.last_sent, dict) else ctx.payload(self)
+            body = repair_payload_from_error(basis, last_error, op.request_schema, self.seed_pool, owner, seed)
             if body is None:
-                body = sanitize_named_identifier(ctx.payload(self), json.dumps(last_error, default=str))
+                body = sanitize_named_identifier(basis, json.dumps(last_error, default=str))
         elif stage == "create_retry":
             template = self._seed_templates.get(ctx.lookup.rstrip("/"))
             if not template:
@@ -607,7 +624,11 @@ class FixtureManager:
                 self.cleanup(fx)
 
 
-_CREATE_STAGES = ("create", "create_repair", "create_retry", "create_sample", "create_llm_repair")
+# ``create_repair`` runs again after each later stage on the body that stage sent (at most three repairs in all),
+# so a server that reports its problems a few at a time is followed field by field; unchanged bodies are skipped.
+_CREATE_STAGES = (
+    "create", "create_repair", "create_retry", "create_repair", "create_sample", "create_repair", "create_llm_repair"
+)
 _STAGES_NEEDING_ERROR = frozenset({"create_repair", "create_llm_repair"})
 
 
@@ -615,6 +636,20 @@ def _rejected_body(obs: Observation) -> bool:
     """The server refused the body itself (validation, or an internal error such as a uniqueness clash surfacing
     as a 500), so another body may succeed. Gateway errors (502-504) are transient and say nothing about the body."""
     return obs.status_code in (400, 409, 422, 500) or is_soft_error_obs(obs)
+
+
+def _has_binary_field(schema: Any) -> bool:
+    """A body schema with a file field: servers take it as a multipart upload even when the spec says JSON."""
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    return isinstance(props, dict) and any(
+        isinstance(p, dict) and str(p.get("format", "")).lower() == "binary" and not p.get("readOnly")
+        for p in props.values()
+    )
+
+
+def _is_placeholder(value: Any) -> bool:
+    """A value the payload generator made up (``<field>-val`` text, or the bare default integer)."""
+    return value == 1 or (isinstance(value, str) and value.endswith("-val"))
 
 
 def _canonical(body: Any) -> str:
@@ -628,6 +663,7 @@ class _CreateContext:
         self.owner, self.op, self.seed, self.overrides, self.lookup = owner, op, seed, overrides, lookup
         self.base: Any = generate_payload(op.request_schema, overrides=overrides, seed=seed, required_only=True)
         self._payload: Any = None
+        self.last_sent: Any = None
 
     def payload(self, manager: FixtureManager) -> Any:
         if self._payload is None:

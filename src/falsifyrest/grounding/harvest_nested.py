@@ -6,9 +6,10 @@ from typing import Any
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.routes import (
     extract_items,
-    extract_resource_id,
+    extract_param_value,
     fill_path,
     find_item_operation,
+    find_item_sub_gets,
     find_nested_child_collections,
 )
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
@@ -81,6 +82,25 @@ def find_flat_item_operations(openapi: OpenAPISpec, child_col_path: str) -> list
     return matches
 
 
+def _segment_param(template: str, index: int) -> str | None:
+    """Name of the path parameter at segment ``index`` of ``template`` (None when that segment is literal)."""
+    segs = [x for x in template.strip("/").split("/") if x]
+    if index < len(segs) and segs[index].startswith("{") and segs[index].endswith("}"):
+        return segs[index][1:-1]
+    return None
+
+
+def _parent_name_prefixes(parent: Resource) -> tuple[str, ...]:
+    """Values a child name may be prefixed with (``<parent>/<child>`` names): the parent's id and name fields."""
+    prefixes = [parent.resource_id]
+    if isinstance(parent.body, dict):
+        for key in ("name", "slug", "key"):
+            val = parent.body.get(key)
+            if isinstance(val, str) and val.strip():
+                prefixes.append(val.strip())
+    return tuple(prefixes)
+
+
 # Parents of one operation and owner whose child collections are read. Child objects often exist on only
 # some parents (a comment on one task), so a few more parents find them at a small request cost.
 MAX_PARENTS_PER_OP_OWNER = 6
@@ -118,7 +138,14 @@ def harvest_nested_children(
         for child_col_op in child_cols:
             child_item_op = find_item_operation(openapi, child_col_op.path)
             flat_item_ops = [] if child_item_op is not None else find_flat_item_operations(openapi, child_col_op.path)
-            if (child_item_op is None and not flat_item_ops) or not client.budget.can_afford(1):
+            # A listing of records that have no read route of their own but own sub-reads (``.../tasks/{id}/log``):
+            # each listed id binds that sub-read.
+            leaf_ops = (
+                find_item_sub_gets(openapi, child_col_op.path.rstrip("/") + "/{*}")
+                if child_item_op is None and not flat_item_ops
+                else []
+            )
+            if (child_item_op is None and not flat_item_ops and not leaf_ops) or not client.budget.can_afford(1):
                 continue
             # Match parent param names (including aliases like project_id vs pk)
             col_fill: dict[str, str] = {}
@@ -151,8 +178,15 @@ def harvest_nested_children(
             if not obs.is_2xx or not obs.is_json or obs.is_html:
                 continue
             count_here = 0
+            col_depth = len([x for x in child_col_op.path.strip("/").split("/") if x])
+            item_param = (
+                (child_item_op or flat_item_ops[0]).path_params[-1]
+                if child_item_op is not None or flat_item_ops
+                else _segment_param(leaf_ops[0].path, col_depth)
+            )
+            prefixes = _parent_name_prefixes(parent)
             for item in extract_items(obs.body_json):
-                cid = extract_resource_id(item)
+                cid = extract_param_value(item, item_param, strip_prefixes=prefixes)
                 if not cid:
                     continue
                 pool.record_container_id(concrete_col, parent.owner, cid)
@@ -167,6 +201,26 @@ def harvest_nested_children(
                             owner=parent.owner,
                             operation_path=child_item_op.path,
                             item_path=concrete_item,
+                            collection_path=concrete_col,
+                            parent_id=parent.resource_id,
+                            parent_path=parent.item_path,
+                            tenant=parent.tenant,
+                            body=item,
+                        )
+                        pool.add(child_res)
+                        added.append(child_res)
+                elif leaf_ops:
+                    col_segs = [x for x in concrete_col.strip("/").split("/") if x]
+                    for leaf_op in leaf_ops[:4]:
+                        op_segs = [x for x in leaf_op.path.strip("/").split("/") if x]
+                        concrete_leaf = "/" + "/".join([*col_segs, cid, *op_segs[col_depth + 1 :]])
+                        if "{" in concrete_leaf:
+                            continue
+                        child_res = Resource(
+                            resource_id=cid,
+                            owner=parent.owner,
+                            operation_path=leaf_op.path,
+                            item_path=concrete_leaf,
                             collection_path=concrete_col,
                             parent_id=parent.resource_id,
                             parent_path=parent.item_path,

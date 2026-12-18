@@ -53,7 +53,7 @@ def link_foreign_key_parents(pool: SeedPool, openapi: OpenAPISpec) -> int:
         if len(parents) != 1:
             continue
         parent = parents[0]
-        pool.add(replace(res, parent_id=parent.resource_id, parent_path=parent.item_path))
+        pool.replace(res, replace(res, parent_id=parent.resource_id, parent_path=parent.item_path))
         linked += 1
     return linked
 
@@ -79,7 +79,7 @@ def link_path_parents(pool: SeedPool, openapi: OpenAPISpec) -> int:
         if openapi.match_path("GET", "/" + "/".join(item_parts[:cut])) is None and openapi.get("GET", parent_template) is None:
             continue
         parent_path = "/" + "/".join(item_parts[:cut])
-        pool.add(replace(res, parent_id=item_parts[params[-2]], parent_path=parent_path))
+        pool.replace(res, replace(res, parent_id=item_parts[params[-2]], parent_path=parent_path))
         linked += 1
     return linked
 

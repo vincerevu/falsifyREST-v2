@@ -7,7 +7,7 @@ from falsifyrest.grid.axes import (
     DeclaredChannel,
 )
 from falsifyrest.grid.resolver import GridResolver
-from falsifyrest.grounding.routes import find_item_sub_gets
+from falsifyrest.grounding.routes import find_item_sub_gets, match_normalized_prefix
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.stages.selection import is_tester_own_identity_record, split_tester_rounds
@@ -94,7 +94,9 @@ def stage_read_grid(
             for sub_op in find_item_sub_gets(openapi, resource.operation_path, priors=priors):
                 if _pass1_cap_reached():
                     return
-                sub_tail = sub_op.path.rstrip("/").split("/")[-1]
+                sub_tail = (match_normalized_prefix(sub_op.path.rstrip("/"), resource.operation_path) or "").strip("/")
+                if not sub_tail:
+                    continue
                 parent = pick_nonempty_parent(
                     client=client,
                     pool=pool,

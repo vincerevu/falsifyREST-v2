@@ -38,6 +38,78 @@ def coerce_fk_value(raw_id: str, prop_schema: dict[str, Any] | None) -> Any:
     return str(raw_id)
 
 
+def hal_errors(error_body: Any) -> list[tuple[str, str, str]]:
+    """``(attribute, errorIdentifier, message)`` from HAL/JSON-API style bodies that nest per-field errors under
+    ``_embedded`` (a single error carries ``details.attribute``; several sit in ``_embedded.errors``)."""
+    out: list[tuple[str, str, str]] = []
+    if not isinstance(error_body, dict):
+        return out
+
+    def _one(err: Any) -> None:
+        if not isinstance(err, dict):
+            return
+        emb = err.get("_embedded")
+        details = emb.get("details") if isinstance(emb, dict) else None
+        attr = details.get("attribute") if isinstance(details, dict) else None
+        if isinstance(attr, str) and attr:
+            out.append((attr, str(err.get("errorIdentifier", "")), str(err.get("message", ""))))
+
+    _one(error_body)
+    emb = error_body.get("_embedded")
+    errs = emb.get("errors") if isinstance(emb, dict) else None
+    if isinstance(errs, list):
+        for err in errs:
+            _one(err)
+    return out
+
+
+_MISSING_REF_RE = re.compile(r"(?i)invalid pk|invalid (?:hyperlink|link)|object does not exist|does not exist")
+_READONLY_RE = re.compile(r"(?i)read.?only|not writable")
+_MISSING_LINK_RE = re.compile(r"(?i)can'?t be blank|must exist|is required|must be present|is invalid|does not exist")
+
+
+def repair_hal_payload(
+    payload: Any, error_body: Any, seed_pool: SeedPool | None, owner: str, seed: str
+) -> dict[str, Any] | None:
+    """Repair a body from per-attribute HAL errors: drop attributes the server says are read-only, link missing
+    references (``_links.<attr>.href``) to real records of that type, and make a duplicate identifier unique."""
+    errors = hal_errors(error_body)
+    if not isinstance(payload, dict) or not errors:
+        return None
+    repaired = {k: (dict(v) if isinstance(v, dict) else v) for k, v in payload.items()}
+    links = repaired.get("_links") if isinstance(repaired.get("_links"), dict) else None
+    changed = False
+    for attr, ident, msg in errors:
+        name = attr.split(".")[0]
+        if _READONLY_RE.search(ident) or _READONLY_RE.search(msg):
+            if name in repaired and name != "_links":
+                repaired.pop(name)
+                changed = True
+            if links is not None and name in links:
+                links.pop(name)
+                changed = True
+        elif UNIQUE_VIOLATION_RE.search(msg):
+            cur = repaired.get(name)
+            if isinstance(cur, str) and cur:
+                stem = re.sub(r"[^a-z0-9]+", "-", cur.lower()).strip("-")[:24] or name
+                repaired[name] = f"{stem}-{re.sub(r'[^a-z0-9]+', '-', seed.lower()).strip('-')}"
+                changed = True
+        elif _MISSING_LINK_RE.search(msg) and seed_pool is not None and "." not in attr:
+            if links is not None and name in links and isinstance(links[name], dict) and links[name].get("href"):
+                continue
+            refs = seed_pool.refs_for_stem(name, actor=owner)
+            if refs:
+                if links is None:
+                    links = {}
+                    repaired["_links"] = links
+                col, rid = refs[0]
+                links[name] = {"href": f"{col.rstrip('/')}/{rid}"}
+                changed = True
+    if links is not None:
+        repaired["_links"] = links
+    return repaired if changed else None
+
+
 _ENVELOPE_KEYS = frozenset({"detail", "message", "error", "statusCode", "code"})
 
 
@@ -46,6 +118,7 @@ def _field_messages(error_body: Any) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     if not isinstance(error_body, dict):
         return pairs
+    pairs.extend((attr, msg) for attr, _ident, msg in hal_errors(error_body))
     detail = error_body.get("detail")
     if isinstance(detail, list):
         for err in detail:
@@ -142,7 +215,14 @@ def is_fk_field(field_name: str, prop_schema: dict[str, Any] | None, known_stems
     if low.endswith(("_id", "_uuid")) or (len(field_name) > 2 and field_name.endswith(("Id", "Uuid"))):
         return True
     schema_type = str((prop_schema or {}).get("type", "")).lower()
-    return schema_type in ("integer", "number") and normalize_stem(field_name) in known_stems
+    if schema_type not in ("integer", "number"):
+        return False
+    stem = normalize_stem(field_name)
+    if stem in known_stems:
+        return True
+    # A bare field (``plan``, ``category``) names the record type a longer collection stem ends with
+    # (``nutritionplan``, ``measurementcategory``).
+    return len(stem) >= 4 and any(c.endswith(stem) for c in known_stems)
 
 
 @dataclass
@@ -195,6 +275,9 @@ def repair_payload_from_error(
     """Repair a rejected 400/422 JSON payload using structured FastAPI/NestJS/DRF validation errors."""
     if not isinstance(payload, dict) or not isinstance(error_body, dict):
         return None
+    hal_fixed = repair_hal_payload(payload, error_body, seed_pool, owner, seed)
+    if hal_fixed is not None:
+        return hal_fixed
     repaired = dict(payload)
     changed = False
     props = (
@@ -207,6 +290,11 @@ def repair_payload_from_error(
         low_msg = msg.lower()
         if UNIQUE_VIOLATION_RE.search(msg):
             return f"{str(repaired.get(fname) or fname)[:32]}-{seed}"
+        if _MISSING_REF_RE.search(msg) and seed_pool is not None:
+            # "Invalid pk \"1\" - object does not exist": the value must be a real id of that record type.
+            ids = seed_pool.ids_for_stem(fname, actor=owner) or seed_pool.ids_for_stem(fname)
+            if ids:
+                return coerce_fk_value(ids[0], props.get(fname) if isinstance(props.get(fname), dict) else None)
         choices = QUOTED_CHOICE_RE.findall(msg)
         if choices and ("should be" in low_msg or "one of" in low_msg or "enum" in low_msg or "valid" in low_msg):
             return choices[0]

@@ -1,6 +1,7 @@
 """Route arithmetic over the OpenAPI spec: collection to item, nested children, item actions and associations."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from falsifyrest.priors.naming import ID_FIELD_NAMES, NamePriors
@@ -40,6 +41,78 @@ def extract_resource_id(item: Any) -> str | None:
             found = extract_resource_id(nested)
             if found:
                 return found
+    return None
+
+
+_TOKEN_SPLIT_RE = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])")
+_ID_WORDS = frozenset({"id", "uuid", "guid", "pk"})
+_NAME_WORDS = frozenset({"name", "slug", "key", "digest", "reference", "ref", "code", "login", "username", "handle"})
+_JOIN_WORDS = frozenset({"or", "and"})
+
+
+def param_tokens(param_name: str) -> list[str]:
+    """Lower-case word tokens of a parameter name (``projectNameOrId`` -> project, name, or, id)."""
+    return [t.lower() for t in _TOKEN_SPLIT_RE.split(param_name) if t]
+
+
+def _scalar(item: dict[str, Any], key: str) -> str | None:
+    val = item.get(key)
+    if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip():
+        return str(val).strip()
+    return None
+
+
+def _clean_value(value: str | None, strip_prefixes: tuple[str, ...]) -> str | None:
+    """A value usable as one path segment; a ``<parent>/<name>`` value loses its parent prefix."""
+    if not value:
+        return None
+    for prefix in strip_prefixes:
+        if prefix and value.startswith(prefix + "/"):
+            value = value[len(prefix) + 1 :]
+            break
+    if not value or "/" in value or len(value) > 200:
+        return None
+    return value
+
+
+def extract_param_value(
+    item: Any, param_name: str | None, *, strip_prefixes: tuple[str, ...] = ()
+) -> str | None:
+    """The value of a listing item that fills path parameter ``param_name``.
+
+    ``{id}``-like parameters take the item identifier (``extract_resource_id``, then ``<entity>_id``). Name-keyed
+    parameters (``*_name``, ``name``, ``slug``, ``key``, ``digest``, ``reference``) take the field of that kind
+    (``<entity>_name``/``name``, ``slug``, ``digest`` ...), and ``*_name_or_id`` prefers the name because sibling
+    routes under the same parent are keyed by name. Other parameters fall back to the identifier.
+    """
+    if not isinstance(item, dict):
+        return None
+    if not param_name:
+        return extract_resource_id(item)
+    tokens = param_tokens(param_name)
+    kinds = [t for t in tokens if t in _ID_WORDS | _NAME_WORDS]
+    entity = "_".join(t for t in tokens if t not in _ID_WORDS | _NAME_WORDS | _JOIN_WORDS)
+    candidates: list[str | None] = []
+    ent_keys = (f"{entity}_id", f"{entity}id", f"{entity}_uuid") if entity else ()
+    if not kinds or all(k in _ID_WORDS for k in kinds):
+        candidates.append(extract_resource_id(item))
+        candidates.extend(_scalar(item, k) for k in ent_keys)
+    else:
+        for kind in kinds:
+            if kind in _ID_WORDS:
+                candidates.append(extract_resource_id(item))
+                candidates.extend(_scalar(item, k) for k in ent_keys)
+                continue
+            keys: list[str] = [param_name, f"{entity}_{kind}" if entity else kind, kind]
+            if kind == "reference" or kind == "ref":
+                keys.append("digest")
+            if kind in ("key", "slug", "name"):
+                keys.append("name" if kind != "name" else "slug")
+            candidates.extend(_scalar(item, k) for k in keys)
+    for cand in candidates:
+        value = _clean_value(cand, strip_prefixes)
+        if value:
+            return value
     return None
 
 
@@ -116,9 +189,15 @@ def find_nested_child_collections(openapi: OpenAPISpec, parent_item_template: st
     results: list[Operation] = []
     for op in openapi.operations_by_method("GET"):
         tail = match_normalized_prefix(op.path, parent_item_template)
-        if tail and "/" not in tail and not tail.startswith("{"):
+        if tail and _is_static_tail(tail):
             results.append(op)
     return results
+
+
+def _is_static_tail(tail: str) -> bool:
+    """One or more literal segments (``stats``, ``preheat/policies``), no path parameter."""
+    parts = [p for p in tail.split("/") if p]
+    return bool(parts) and len(parts) <= 3 and not any(p.startswith("{") for p in parts)
 
 
 def find_item_post_actions(
@@ -151,7 +230,7 @@ def find_item_sub_gets(
     results: list[Operation] = []
     for op in openapi.operations_by_method("GET"):
         tail = match_normalized_prefix(op.path, item_template)
-        if not tail or "/" in tail or tail.startswith("{"):
+        if not tail or not _is_static_tail(tail):
             continue
         if name_priors.is_self_identity_path(op.path):
             continue

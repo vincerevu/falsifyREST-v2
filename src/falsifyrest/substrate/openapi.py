@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+import struct
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -461,6 +463,10 @@ def generate_payload(
         return f"https://example.test/{seed}"
     if fmt == "password":
         return "TestPass!2026"
+    if fmt == "time":
+        return "12:00:00"
+    if fmt in ("decimal", "float", "double"):
+        return "1"
     min_len = int(schema.get("minLength", 0) or 0)
     value = f"{seed}-val"
     if len(value) < min_len:
@@ -469,6 +475,19 @@ def generate_payload(
     if isinstance(max_len, int) and max_len > 0:
         value = value[:max_len]
     return value
+
+
+def _tiny_png() -> bytes:
+    """A valid 1x1 PNG, for upload fields that servers decode as images."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00\xff")) + chunk(b"IEND", b"")
+
+
+_TINY_PNG = _tiny_png()
 
 
 def generate_multipart(
@@ -493,7 +512,11 @@ def generate_multipart(
                 continue
             fmt = str(prop_schema.get("format", "")).lower()
             if fmt in ("binary", "byte") or prop_name.lower() in ("file", "upload", "blob", "attachment"):
-                files[prop_name] = (f"{seed}.txt", f"falsifyrest-upload-{seed}".encode(), "text/plain")
+                low_name = f"{prop_name} {prop_schema.get('description', '')}".lower()
+                if any(w in low_name for w in ("image", "photo", "picture", "avatar", "logo", "icon", "thumbnail")):
+                    files[prop_name] = (f"{seed}.png", _TINY_PNG, "image/png")
+                else:
+                    files[prop_name] = (f"{seed}.txt", f"falsifyrest-upload-{seed}".encode(), "text/plain")
             elif not required_only or prop_name in required_set:
                 val = generate_payload(prop_schema, seed=f"{seed}_{prop_name}")
                 if val is not None and not isinstance(val, (dict, list)):

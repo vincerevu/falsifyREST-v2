@@ -4,7 +4,13 @@ from __future__ import annotations
 from typing import Any
 
 from falsifyrest.engine.queries import QueryCarrier
-from falsifyrest.grounding.routes import extract_items, extract_resource_id, fill_path, find_item_operation
+from falsifyrest.grounding.routes import (
+    extract_items,
+    extract_param_value,
+    extract_resource_id,
+    fill_path,
+    find_item_operation,
+)
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.vocabulary import NAMED_CONTAINER_PARAMS, NESTED_OWNER_KEYS
@@ -166,7 +172,7 @@ def harvest_layered_response_dict(
                     added_this_layer += 1
                 elif child_item_op is not None:
                     for item in extract_items(obs.body_json)[:4]:
-                        item_rid = extract_resource_id(item)
+                        item_rid = extract_param_value(item, child_item_op.path_params[-1])
                         if not item_rid:
                             continue
                         pool.record_container_id(concrete, actor.name, item_rid)
@@ -236,7 +242,7 @@ def harvest_param_collections_by_stem(
                     continue
                 count_here = 0
                 for item in extract_items(obs.body_json):
-                    rid = extract_resource_id(item)
+                    rid = extract_param_value(item, child_item_op.path_params[-1])
                     if not rid:
                         continue
                     pool.record_container_id(concrete_col, actor.name, rid)

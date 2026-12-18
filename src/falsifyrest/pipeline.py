@@ -219,7 +219,13 @@ def run_scan(
                 if tfx.resource not in balanced_resources:
                     balanced_resources.append(tfx.resource)
 
-            pass1_req_cap = int(budget.limit * 0.45) if config.target.disposable else None
+            # The read pass gets at least a quarter of the budget from where it starts: earlier stages (function
+            # probes, fixtures) can spend the whole absolute 45% and leave the later-sorted operations unmeasured.
+            pass1_req_cap = (
+                max(int(budget.limit * 0.45), min(budget.used + int(budget.limit * 0.25), int(budget.limit * 0.6)))
+                if config.target.disposable
+                else None
+            )
             pass1_time_cap = (
                 deadline.timeout_seconds * 0.45
                 if config.target.disposable and deadline.timeout_seconds is not None
