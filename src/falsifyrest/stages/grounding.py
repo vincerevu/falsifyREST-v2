@@ -53,6 +53,8 @@ def stage_grounding(
         queries=queries,
         priors=priors,
         disposable=config.target.disposable,
+        deep=config.grid.deep_grounding,
+        deep_request_cap=int(config.budget.max_requests * 0.1),
     )
     harvest_embedded_children(
         client=client,

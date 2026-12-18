@@ -5,6 +5,7 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
 from falsifyrest.engine.create_route import item_path_for, resolve_create_op, scalar_identifier
 from falsifyrest.engine.fixture_payloads import (
@@ -16,11 +17,12 @@ from falsifyrest.engine.fixture_payloads import (
     is_fk_field,
     rejected_fields,
     repair_payload_from_error,
+    repair_rejected_body,
     sanitize_named_identifier,
     unique_violation_fields,
 )
 from falsifyrest.engine.queries import QueryCarrier
-from falsifyrest.grounding.routes import extract_resource_id, find_item_operation
+from falsifyrest.grounding.routes import extract_resource_id, find_item_operation, location_identifier
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import (
@@ -169,6 +171,15 @@ class FixtureManager:
             if chosen_id is not None:
                 filled[key] = coerce_fk_value(chosen_id, prop_schema)
                 continue
+            if (
+                explicit_paths
+                and key not in required_keys
+                and _is_placeholder(filled[key])
+                and is_fk_field(key, prop_schema, known_stems)
+            ):
+                # A declared producer had no record to offer: the made-up reference only crashes the server.
+                del filled[key]
+                continue
             # For untyped required fields with synthetic placeholders, prefer DeepREST LLM value dictionary
             # or an observed real scalar value.
             if (
@@ -245,6 +256,7 @@ class FixtureManager:
                     Probe(self._next_id(stage), owner, post_op.method.upper(), collection_path, query=query,
                           body=body, tag=tag)
                 )
+                ctx.last_status = obs.status_code
                 if _rejected_body(obs):
                     self._rejected_bodies[memo_key] = obs.body_json
                     self._learned_unique |= unique_violation_fields(obs.body_json, obs.body_text)
@@ -275,14 +287,28 @@ class FixtureManager:
             body = repair_payload_from_error(basis, last_error, op.request_schema, self.seed_pool, owner, seed)
             if body is None:
                 body = sanitize_named_identifier(basis, json.dumps(last_error, default=str))
+            if body is None:
+                # A 5xx that names a field of the body ("undefined method 'avatar='") says that field is not accepted.
+                body = repair_rejected_body(
+                    basis, last_error, json.dumps(last_error, default=str), keep=frozenset(_required_names(op))
+                )
         elif stage == "create_retry":
             template = self._seed_templates.get(ctx.lookup.rstrip("/"))
             if not template:
                 return None
             base = ctx.base if isinstance(ctx.base, dict) else {}
-            body = {**base, **clone_seed_body_for_create(
+            cloned = clone_seed_body_for_create(
                 template, overrides=overrides, seed=seed, unique_keys=self._learned_unique
-            )}
+            )
+            body = {**base, **_writable_only(cloned, op.request_schema)}
+        elif stage == "create_full":
+            # The minimal body crashed the server (5xx): servers that assume the usual optional fields are present
+            # need them. Send every writable field, foreign keys resolved or dropped by the usual filling.
+            if ctx.last_status is None or ctx.last_status < 500:
+                return None
+            body = generate_payload(
+                op.request_schema, overrides=overrides, seed=seed, required_only=False, max_optional=24
+            )
         elif stage == "create_sample":
             sample = self._sample_payloads.get(op.key)
             body = {**sample, **(overrides or {})} if sample else None
@@ -357,6 +383,11 @@ class FixtureManager:
             return None
         created_body = create_obs.body_json
         rid = extract_resource_id(created_body) if isinstance(created_body, dict) else scalar_identifier(created_body)
+        if not rid:
+            # A 201 with an empty body names the new record only in its Location header.
+            rid = location_identifier(create_obs.headers, urlsplit(self.client.base_url).path)
+            if rid and isinstance(created_body, dict):
+                created_body = None
         if not rid:
             return None
         item_path = item_path_for(collection_path, item_op.path, rid)
@@ -627,7 +658,8 @@ class FixtureManager:
 # ``create_repair`` runs again after each later stage on the body that stage sent (at most three repairs in all),
 # so a server that reports its problems a few at a time is followed field by field; unchanged bodies are skipped.
 _CREATE_STAGES = (
-    "create", "create_repair", "create_retry", "create_repair", "create_sample", "create_repair", "create_llm_repair"
+    "create", "create_repair", "create_retry", "create_full", "create_repair", "create_sample", "create_repair",
+    "create_llm_repair",
 )
 _STAGES_NEEDING_ERROR = frozenset({"create_repair", "create_llm_repair"})
 
@@ -647,6 +679,22 @@ def _has_binary_field(schema: Any) -> bool:
     )
 
 
+def _required_names(op: Operation) -> list[str]:
+    req = op.request_schema.get("required") if isinstance(op.request_schema, dict) else None
+    return [r for r in req if isinstance(r, str)] if isinstance(req, list) else []
+
+
+def _writable_only(body: dict[str, Any], schema: Any) -> dict[str, Any]:
+    """Keep the fields of a cloned record the request schema accepts: declared, not read-only.
+
+    A record read back from the server carries response-only fields (``avatar``, ``_type``, counters) that a create
+    handler may crash on. A schema that declares no properties leaves the body as it is."""
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict) or not props:
+        return body
+    return {k: v for k, v in body.items() if k in props and not (isinstance(props[k], dict) and props[k].get("readOnly"))}
+
+
 def _is_placeholder(value: Any) -> bool:
     """A value the payload generator made up (``<field>-val`` text, or the bare default integer)."""
     return value == 1 or (isinstance(value, str) and value.endswith("-val"))
@@ -664,6 +712,7 @@ class _CreateContext:
         self.base: Any = generate_payload(op.request_schema, overrides=overrides, seed=seed, required_only=True)
         self._payload: Any = None
         self.last_sent: Any = None
+        self.last_status: int | None = None
 
     def payload(self, manager: FixtureManager) -> Any:
         if self._payload is None:

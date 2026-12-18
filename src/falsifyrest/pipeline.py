@@ -43,6 +43,7 @@ from falsifyrest.stages.mutation_grid import (
     seed_private_owner_filter_fixtures,
     stage_mutation_grid,
 )
+from falsifyrest.stages.ownership import OwnershipReport, cleanup_synthesized, synthesize_ownership
 from falsifyrest.stages.read_grid import stage_read_grid
 from falsifyrest.stages.selection import (
     select_balanced_resources,
@@ -158,6 +159,8 @@ def run_scan(
         llm = LLMProposer(config.llm, transport=llm_transport)
 
         temp_seed_fixtures: list[ProvisionedFixture] = []
+        ownership_fixtures: list[ProvisionedFixture] = []
+        ownership_report = OwnershipReport(skipped="not_run")
         try:
             verified_identities, declared_channels, lifecycle_pairs = stage_grounding(
                 config=config,
@@ -184,6 +187,20 @@ def run_scan(
                     disposable=config.target.disposable,
                 )
             )
+
+            if config.grid.ownership_budget_share > 0:
+                ownership_report, ownership_fixtures = synthesize_ownership(
+                    client=client,
+                    openapi=openapi,
+                    pool=pool,
+                    fixtures=fixtures,
+                    priors=priors,
+                    budget=budget,
+                    deadline=deadline,
+                    protected=tuple(config.safety.protected_operations),
+                    budget_share=config.grid.ownership_budget_share,
+                    disposable=config.target.disposable,
+                )
 
             executor = CellExecutor(
                 client=client,
@@ -274,6 +291,7 @@ def run_scan(
                 pass1_time_cap=pass1_time_cap,
                 pool=pool,
                 breadth_first=config.grid.coverage_first,
+                child_collections=config.grid.deep_grounding,
             )
             if config.target.disposable:
                 mutation_req_cap = int(budget.limit * 0.78) if config.grid.enable_write_delete else None
@@ -325,6 +343,7 @@ def run_scan(
         finally:
             for tfx in temp_seed_fixtures:
                 fixtures.cleanup(tfx)
+            cleanup_synthesized(fixtures, ownership_fixtures, ownership_report)
 
         stage_global_oracles(
             config=config,
@@ -357,6 +376,8 @@ def run_scan(
         "deadline": deadline.summary(),
         "effective_settings": config.effective_settings(),
         "state_reset": config.state_reset,
+        "ownership_matrix": ownership_report.to_dict(),
+        "grounding": {"binding_fields": dict(pool.binding_fields), "bound_queries": dict(pool.bound_queries)},
     }
     output_paths = write_run_outputs(
         output_dir=config.output_dir,

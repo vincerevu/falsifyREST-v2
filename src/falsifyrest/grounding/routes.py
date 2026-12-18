@@ -21,6 +21,50 @@ def extract_items(body_json: Any) -> list[dict[str, Any]]:
     return [item for item in items if isinstance(item, dict)]
 
 
+# Top-level keys of an envelope or a status document, never entries of a map keyed by name.
+_NON_MAP_KEYS = frozenset(
+    {"total", "count", "page", "pages", "limit", "offset", "next", "previous", "prev", "size", "status", "success",
+     "error", "errors", "message", "detail", "meta", "links", "_links", "paging", "pagination", "version",
+     "name", "description", "title", "type", "email", "username", "created_at", "updated_at", "creation_time",
+     "update_time"}
+)
+_MAX_KEYED_ITEMS = 12
+
+
+def extract_keyed_items(body_json: Any) -> list[dict[str, Any]]:
+    """Entries of an object keyed by name (``{"public": "true", "auto_scan": "false"}``) as item dicts.
+
+    Some listings are maps rather than arrays: each key names one record and the value is the record or one setting.
+    Every entry becomes ``{"name": key, ...value}`` (a scalar value is kept as ``value``), so the key can fill a path
+    parameter of the child route. Anything that already is an array envelope, a status document or a record with
+    identifier fields yields nothing.
+    """
+    if not isinstance(body_json, dict) or not body_json or extract_collection_list(body_json) is not None:
+        return []
+    if extract_resource_id(body_json) is not None:
+        return []
+    keys = [k for k in body_json if isinstance(k, str)]
+    if not keys or len(keys) != len(body_json) or any(k.lower() in _NON_MAP_KEYS for k in keys):
+        return []
+    values = list(body_json.values())
+    if not all(isinstance(v, (dict, str, int, float, bool)) or v is None for v in values):
+        return []
+    items: list[dict[str, Any]] = []
+    for key, value in list(body_json.items())[:_MAX_KEYED_ITEMS]:
+        if not key.strip() or "/" in key or len(key) > 120:
+            continue
+        if isinstance(value, dict):
+            items.append({"name": key, **{k: v for k, v in value.items() if k != "name"}})
+        else:
+            items.append({"name": key, "value": value})
+    return items
+
+
+def extract_listing_items(body_json: Any) -> list[dict[str, Any]]:
+    """Items of a listing: an array or envelope, else the entries of a map keyed by name."""
+    return extract_items(body_json) or extract_keyed_items(body_json)
+
+
 def extract_resource_id(item: Any) -> str | None:
     """Extract a stable scalar identifier from a single JSON object (or wrapped object)."""
     if not isinstance(item, dict):
@@ -41,7 +85,47 @@ def extract_resource_id(item: Any) -> str | None:
             found = extract_resource_id(nested)
             if found:
                 return found
+    return link_identifier(item)
+
+
+def href_path(href: Any, base_prefix: str = "") -> str | None:
+    """The request path of a link target (absolute URL or path), without query, fragment or the API base prefix."""
+    if isinstance(href, dict):
+        href = href.get("href")
+    if not isinstance(href, str) or not href.strip():
+        return None
+    path = re.sub(r"^[a-z][a-z0-9+.-]*://[^/]+", "", href.strip(), flags=re.I).split("#", 1)[0].split("?", 1)[0]
+    prefix = base_prefix.rstrip("/")
+    if prefix and path.startswith(prefix + "/"):
+        path = path[len(prefix) :]
+    return path if path.startswith("/") else None
+
+
+def link_identifier(item: Any, base_prefix: str = "") -> str | None:
+    """Identifier of a HAL-style record that carries none: the last segment of its ``_links.self.href``."""
+    if not isinstance(item, dict):
+        return None
+    for key in ("_links", "links"):
+        links = item.get(key)
+        if isinstance(links, dict):
+            path = href_path(links.get("self"), base_prefix)
+            if path:
+                last = path.rstrip("/").rsplit("/", 1)[-1]
+                if last and not last.startswith("{"):
+                    return last
     return None
+
+
+def location_identifier(headers: dict[str, str] | None, base_prefix: str = "") -> str | None:
+    """Identifier of a just-created record from the response ``Location`` header (its last path segment)."""
+    if not headers:
+        return None
+    loc = next((v for k, v in headers.items() if k.lower() == "location"), None)
+    path = href_path(loc, base_prefix)
+    if not path:
+        return None
+    last = path.rstrip("/").rsplit("/", 1)[-1]
+    return last or None
 
 
 _TOKEN_SPLIT_RE = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])")
@@ -224,8 +308,14 @@ def find_item_sub_gets(
     openapi: OpenAPISpec,
     item_template: str,
     priors: NamePriors | None = None,
+    *,
+    include_collections: bool = False,
 ) -> list[Operation]:
-    """Find static read sub-routes ``GET <item_template>/<subpath>`` that do not have their own item route."""
+    """Find static read sub-routes ``GET <item_template>/<subpath>`` that do not have their own item route.
+
+    With ``include_collections`` the child collections that do have an item route (``.../members`` next to
+    ``.../members/{id}``) are returned too: the nested harvest reads them for ids, but nothing else measures the
+    listing route itself."""
     name_priors = priors or NamePriors(enabled=True)
     results: list[Operation] = []
     for op in openapi.operations_by_method("GET"):
@@ -235,7 +325,7 @@ def find_item_sub_gets(
         if name_priors.is_self_identity_path(op.path):
             continue
         # Only include leaf sub-GETs (collections with their own /{id} are already harvested as child collections)
-        if find_item_operation(openapi, op.path) is not None:
+        if not include_collections and find_item_operation(openapi, op.path) is not None:
             continue
         results.append(op)
     return results

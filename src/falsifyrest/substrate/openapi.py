@@ -275,30 +275,50 @@ class OpenAPISpec:
         return None
 
     def path_param_enum_values(self, op: Operation) -> dict[str, list[str]]:
-        """Return OpenAPI-declared ``enum`` or ``example`` scalar values for path parameters of ``op``."""
+        """Return OpenAPI-declared ``enum``, ``example`` and ``default`` scalar values for path parameters of ``op``."""
+        return self.declared_param_values(op, "path")
+
+    def declared_param_values(self, op: Operation, location: str) -> dict[str, list[str]]:
+        """Scalar values the spec declares for ``op``'s parameters in ``location`` (``path`` or ``query``).
+
+        Sources, in order: ``enum``, ``example``/``default`` on the parameter or its schema, the members of
+        ``examples``, and the ``enum`` of array ``items``."""
         paths = self.raw.get("paths")
         if not isinstance(paths, dict):
             return {}
         path_item = deref(self.raw, paths.get(op.path) or {})
         raw_params = [*(path_item.get("parameters") or []), *(op.raw.get("parameters") or [])]
         out: dict[str, list[str]] = {}
+
+        def _scalar(v: Any) -> str | None:
+            if isinstance(v, (str, int, float)) and not isinstance(v, bool) and str(v).strip():
+                return str(v).strip()
+            return None
+
         for p in raw_params:
             rp = deref(self.raw, p) if isinstance(p, dict) else {}
-            if not isinstance(rp, dict) or rp.get("in") != "path":
+            if not isinstance(rp, dict) or rp.get("in") != location:
                 continue
             pname = str(rp.get("name", "")).strip()
             raw_schema = rp.get("schema")
-            schema: dict[str, Any] = raw_schema if isinstance(raw_schema, dict) else {}
+            schema: dict[str, Any] = deref(self.raw, raw_schema) if isinstance(raw_schema, dict) else {}
+            if not isinstance(schema, dict):
+                schema = {}
             vals: list[str] = []
-            enum_list = schema.get("enum")
-            if isinstance(enum_list, list):
-                vals.extend(str(v).strip() for v in enum_list if v is not None and str(v).strip())
+            found: list[Any] = []
+            for enum_src in (schema, schema.get("items") if isinstance(schema.get("items"), dict) else {}):
+                enum_list = enum_src.get("enum") if isinstance(enum_src, dict) else None
+                if isinstance(enum_list, list):
+                    found.extend(enum_list)
             for ex_key in ("example", "default"):
-                ex = rp.get(ex_key) if ex_key in rp else schema.get(ex_key)
-                if isinstance(ex, (str, int)) and not isinstance(ex, bool) and str(ex).strip():
-                    s = str(ex).strip()
-                    if s not in vals:
-                        vals.append(s)
+                found.append(rp.get(ex_key) if ex_key in rp else schema.get(ex_key))
+            examples = rp.get("examples")
+            if isinstance(examples, dict):
+                found.extend(ex.get("value") if isinstance(ex, dict) else ex for ex in examples.values())
+            for v in found:
+                sv = _scalar(v)
+                if sv is not None and sv not in vals:
+                    vals.append(sv)
             if pname and vals:
                 out[pname] = vals
         return out
@@ -358,6 +378,7 @@ def generate_payload(
     overrides: dict[str, Any] | None = None,
     seed: str = "sample",
     required_only: bool = False,
+    max_optional: int = 8,
     _depth: int = 0,
 ) -> Any:
     """Deterministically synthesize a schema-valid JSON value from a dereferenced OpenAPI schema."""
@@ -404,7 +425,7 @@ def generate_payload(
         if required_only and not required:
             # No declared list: a field that may not be empty (minLength >= 1) is the spec's own "required".
             required = _non_empty_fields(props)
-        include_optional = (not required_only or not required) and len(props) <= 8
+        include_optional = (not required_only or not required) and len(props) <= max_optional
         result: dict[str, Any] = {}
         for prop_name, prop_schema in props.items():
             if isinstance(prop_schema, dict) and prop_schema.get("readOnly"):

@@ -52,6 +52,10 @@ class SeedPool:
         self._field_values: dict[tuple[str, str], list[Any]] = defaultdict(list)
         # Observed raw sample bodies per collection_path (up to 3) for nested FK / date extraction
         self._sample_bodies: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        # Which identifier field addresses the records of an item route (route template -> body field), once learned.
+        self.binding_fields: dict[str, str] = {}
+        # Query dictionaries that made a listing answer 2xx (operation key -> query), learned by query binding.
+        self.bound_queries: dict[str, dict[str, Any]] = {}
 
     def record_container_id(self, collection_path: str, actor: str, resource_id: str) -> None:
         """Index an observed ID from any 0-param GET collection (even without a GET /{id} item route)."""

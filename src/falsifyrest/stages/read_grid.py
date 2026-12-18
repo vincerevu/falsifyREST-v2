@@ -42,6 +42,7 @@ def stage_read_grid(
     pass1_time_cap: float | None = None,
     pool: SeedPool | None = None,
     breadth_first: bool = False,
+    child_collections: bool = False,
 ) -> None:
     """Stage 3 Pass 1: READ, NoAuth, P2 Cross-Channel Discovery, and leaf item sub-GETs.
 
@@ -116,7 +117,9 @@ def stage_read_grid(
             if _cap_reached(rnd):
                 break
 
-            for sub_op in find_item_sub_gets(openapi, resource.operation_path, priors=priors):
+            for sub_op in find_item_sub_gets(
+                openapi, resource.operation_path, priors=priors, include_collections=child_collections
+            ):
                 if _cap_reached(rnd):
                     break
                 sub_tail = (match_normalized_prefix(sub_op.path.rstrip("/"), resource.operation_path) or "").strip("/")

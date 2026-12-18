@@ -48,6 +48,12 @@ class GridConfig:
     # before the depth rounds, and anonymous cases for operations without a seed. A YAML config turns it on
     # (``load_config``); a hand-built ``GridConfig`` keeps the depth-first schedule unless it asks for it.
     coverage_first: bool = False
+    # Deeper grounding: required query parameters bound from the spec and responses, up to five nested hops, listing
+    # chaining for route templates the harvest left unseeded, alternate-identifier repair for every route, child
+    # collections measured as operations, and ownership-complete state synthesis. Off for a hand-built ``GridConfig``.
+    deep_grounding: bool = False
+    # Share of the request budget the ownership synthesis stage may spend (0 disables it).
+    ownership_budget_share: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -270,6 +276,6 @@ def load_config(
         budget=budget,
         llm=llm,
         safety=safety,
-        grid=GridConfig(coverage_first=True),
+        grid=GridConfig(coverage_first=True, deep_grounding=True, ownership_budget_share=0.06),
         state_reset=raw.get("state_reset"),
     )

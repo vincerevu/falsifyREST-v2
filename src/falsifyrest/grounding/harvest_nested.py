@@ -5,7 +5,7 @@ from typing import Any
 
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.routes import (
-    extract_items,
+    extract_listing_items,
     extract_param_value,
     fill_path,
     find_item_operation,
@@ -185,7 +185,7 @@ def harvest_nested_children(
                 else _segment_param(leaf_ops[0].path, col_depth)
             )
             prefixes = _parent_name_prefixes(parent)
-            for item in extract_items(obs.body_json):
+            for item in extract_listing_items(obs.body_json):
                 cid = extract_param_value(item, item_param, strip_prefixes=prefixes)
                 if not cid:
                     continue
