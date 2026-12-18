@@ -474,3 +474,51 @@ def test_create_referencing_the_owners_record_is_sent_by_a_peer_and_by_another_t
     posts = sent[True]
     assert posts[0].actor == "alice" and posts[0].body["folderId"] == "f1"  # the owner's own create is the control
     assert all(p.body.get("folderId") == "f1" for p in posts)
+
+
+# --- query filters name a slug-addressed parent by its id ---------------------------------------------------------
+
+QUERY_SPEC = _spec({
+    "/projects": {"get": {"responses": _OK}},
+    "/projects/{name}": {"get": {"responses": _OK}},
+    "/tasks": {"get": {"parameters": [{"name": "project_id", "in": "query", "schema": {"type": "integer"}}],
+                       "responses": _OK}},
+    "/tasks/{id}": {"get": {"responses": _OK}},
+})
+
+
+def _task_server(seen: list[Any]):
+    def handler(req: httpx.Request) -> httpx.Response:
+        actor = req.headers.get("x-actor", "")
+        if req.url.path.startswith("/projects/"):
+            return httpx.Response(200, json={"id": 7, "name": "alpha"}) if actor == "alice" else httpx.Response(404)
+        if req.url.path == "/tasks":
+            pid = req.url.params.get("project_id")
+            seen.append((actor, pid))
+            if pid is not None and not pid.isdigit():
+                return httpx.Response(400, json={"project_id": ["A valid integer is required."]})
+            return httpx.Response(200, json=[{"id": 1, "project_id": 7, "title": "alice task"}])
+        return httpx.Response(404)
+    return handler
+
+
+def test_query_filters_send_the_parents_id_never_its_slug() -> None:
+    from falsifyrest.grounding.harvest_query import harvest_query_scoped_collections
+    from falsifyrest.stages.cross_parent import stage_cross_parent_and_fk_read
+    from falsifyrest.substrate.budget import Deadline
+
+    sent: dict[bool, list[Any]] = {}
+    for deep in (False, True):
+        seen: list[Any] = []
+        client, budget, pool, _f, executor, _r = _stack(QUERY_SPEC, _task_server(seen), deep=deep)
+        pool.add(Resource("alpha", "alice", "/projects/{name}", "/projects/alpha", "/projects",
+                          body={"id": 7, "name": "alpha"}))
+        harvest_query_scoped_collections(client=client, openapi=QUERY_SPEC, seed_pool=pool, queries=QueryCarrier(),
+                                         target_ops=[QUERY_SPEC.get("GET", "/tasks")], reference_ids=deep)
+        stage_cross_parent_and_fk_read(client=client, openapi=QUERY_SPEC, budget=budget,
+                                       deadline=Deadline(timeout_seconds=60.0), pool=pool, executor=executor,
+                                       priors=executor.priors, cases=[], reference_ids=deep)
+        sent[deep] = list(seen)
+    assert ("alice", "alpha") in sent[False]  # the baseline sends the slug
+    assert sent[True] and all(pid == "7" for _a, pid in sent[True])
+    assert any(a == "bob" for a, _p in sent[True])  # the filter case itself still runs

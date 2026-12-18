@@ -322,6 +322,7 @@ def acquire_live_seeds(
             disposable=disposable,
             target_ops=query_scoped_candidates,
             mandatory_scope_paths=mandatory_scope_paths,
+            reference_ids=deep,
         )
 
     # 4. RestTestGen-style layered response dictionary pass for remaining 1-3 param GETs

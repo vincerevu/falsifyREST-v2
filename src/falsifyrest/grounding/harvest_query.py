@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from falsifyrest.engine.fixture_payloads import id_shaped
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.harvest_nested import (
     extract_producer_field,
@@ -30,6 +31,15 @@ def _schema_type(param: dict[str, Any]) -> str:
     return str(source.get("type", "")).lower()
 
 
+def query_param_schema(op: Operation, name: str) -> dict[str, Any] | None:
+    """The declared schema of query parameter ``name`` of ``op`` (None when undeclared)."""
+    for qp in op.query_params:
+        if isinstance(qp, dict) and qp.get("name") == name:
+            schema = qp.get("schema")
+            return schema if isinstance(schema, dict) else {k: v for k, v in qp.items() if k in ("type", "format")}
+    return None
+
+
 def harvest_query_scoped_collections(
     *,
     client: HTTPClient,
@@ -42,12 +52,14 @@ def harvest_query_scoped_collections(
     disposable: bool = False,
     target_ops: list[Operation] | None = None,
     mandatory_scope_paths: set[str] | None = None,
+    reference_ids: bool = False,
 ) -> int:
     """Harvest 0-param GET collections that require a container/scope query parameter.
 
     Resolves candidate query parameter values from ``seed_pool`` via either explicit
     ``param_producers`` (e.g. validated LLM graph edges) or deterministic stem matching.
-    Returns the number of newly added resources.
+    Returns the number of newly added resources. With ``reference_ids`` (deep grounding) a record addressed by a
+    slug is sent by its id, and a value that is not id-shaped for the parameter's schema is not sent at all.
     """
     name_priors = priors or NamePriors(enabled=True)
     self_path = identity_binder.endpoint.path if identity_binder and identity_binder.endpoint else None
@@ -121,6 +133,11 @@ def harvest_query_scoped_collections(
                             cids.append(rid)
                 if not cids and not explicit_paths:
                     cids = seed_pool.ids_for_stem(qp_name, actor=actor.name)
+                if reference_ids:
+                    qp_schema = query_param_schema(col_op, qp_name)
+                    cids = list(dict.fromkeys(
+                        ref for ref in (seed_pool.reference_id(c) for c in cids) if id_shaped(ref, qp_schema)
+                    ))
                 if not cids:
                     continue
 

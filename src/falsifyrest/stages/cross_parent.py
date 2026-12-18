@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from falsifyrest.engine.fixture_payloads import is_fk_field
+from falsifyrest.engine.fixture_payloads import id_shaped, is_fk_field
 from falsifyrest.grid.axes import (
     Action,
     ActorSlot,
@@ -17,6 +17,7 @@ from falsifyrest.grid.axes import (
 )
 from falsifyrest.grid.primitives import CellExecutor
 from falsifyrest.grid.resolver_support import is_admin_actor
+from falsifyrest.grounding.harvest_query import query_param_schema
 from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.vocabulary import NON_FK_QUERY_PARAMS
@@ -78,8 +79,12 @@ def stage_cross_parent_and_fk_read(
     executor: CellExecutor,
     priors: NamePriors,
     cases: list[CaseResult],
+    reference_ids: bool = False,
 ) -> None:
-    """Stage 3 Pass 4: Refusal-anchored 2-ID Cross-Parent Swap and Query-Param FK Read."""
+    """Stage 3 Pass 4: Refusal-anchored 2-ID Cross-Parent Swap and Query-Param FK Read.
+
+    With ``reference_ids`` (deep grounding) a query filter names the parent by its id (a slug-addressed parent by
+    the id its body carries), and a value that is not id-shaped for the parameter's schema is not sent."""
     auth_actors = [a for a in client.actors.values() if not a.anonymous]
     if len(auth_actors) < 2:
         return
@@ -283,7 +288,10 @@ def stage_cross_parent_and_fk_read(
                     qfk_anchor = _refusal_anchor_for(parent, tester.name)
                     if qfk_anchor is None:
                         continue
-                    q_dict: dict[str, Any] = {qparam: parent.resource_id}
+                    q_value = pool.reference_id(parent.resource_id) if reference_ids else parent.resource_id
+                    if reference_ids and not id_shaped(q_value, query_param_schema(op, qparam)):
+                        continue
+                    q_dict: dict[str, Any] = {qparam: q_value}
                     ctrl = client.send(Probe(f"qfk_ctrl:{parent.owner}:{op.path}", parent.owner, "GET", op.path, query=q_dict, tag="control"))
                     if not non_empty_json_obs(ctrl):
                         continue
