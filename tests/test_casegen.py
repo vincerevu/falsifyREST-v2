@@ -318,3 +318,77 @@ def test_create_path_takes_the_create_routes_trailing_slash() -> None:
     for deep, expect in ((False, False), (True, True)):
         client, _pool, fm = _manager(spec, handler, deep=deep)
         assert (fm.create_fixture(owner="alice", collection_path="/api/notes") is not None) is expect
+
+
+# --- owner control of item sub-actions -----------------------------------------------------------------------------
+
+ACTION_SPEC = _spec({
+    "/folders": {"get": {"responses": _OK}},
+    "/notes": {"get": {"responses": _OK}, "post": {"requestBody": _body({"title": {"type": "string"}}, ["title"]),
+                                                   "responses": _CREATED}},
+    "/notes/{id}": {"get": {"responses": _OK}, "delete": {"responses": _OK}},
+    "/notes/{id}/move": {"post": {"requestBody": _body({"folderId": {"type": "string"}}, ["folderId"]),
+                                  "responses": _OK}},
+    "/notes/{id}/cover": {"post": {"requestBody": _body({"image": {"type": "string", "format": "binary"}},
+                                                        media="multipart/form-data"), "responses": _OK}},
+})
+
+
+def _note_server(folders: dict[str, set[str]]):
+    notes: dict[str, dict[str, Any]] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        actor = req.headers.get("x-actor", "")
+        parts = [p for p in req.url.path.split("/") if p]
+        if req.method == "POST" and parts == ["notes"]:
+            nid = f"n{len(notes) + 1}"
+            notes[nid] = {"id": nid, "title": json.loads(req.content)["title"], "owner": actor, "folderId": None,
+                          "cover": None}
+            return httpx.Response(201, json=notes[nid])
+        note = notes.get(parts[1]) if len(parts) > 1 and parts[0] == "notes" else None
+        if note is None:
+            return httpx.Response(404, json={"detail": "not found"})
+        if req.method == "GET":
+            return httpx.Response(200, json=note)
+        if req.method == "DELETE":
+            notes.pop(note["id"])
+            return httpx.Response(204)
+        if parts[-1] == "move":
+            folder = json.loads(req.content or b"{}").get("folderId")
+            if folder not in folders.get(actor, set()):
+                return httpx.Response(500, json={"error": "Internal Server Error"})  # an unknown folder crashes
+            note["folderId"] = folder
+            return httpx.Response(200, json=note)
+        if parts[-1] == "cover":
+            if not req.headers.get("content-type", "").startswith("multipart/form-data"):
+                return httpx.Response(415, json={"detail": "Unsupported media type"})
+            note["cover"] = f"cover-{len(req.content)}"
+            return httpx.Response(200, json=note)
+        return httpx.Response(405)
+    return handler
+
+
+def test_sub_action_owner_control_uses_the_owners_records_and_the_declared_upload() -> None:
+    folders = {"alice": {"f-alice"}, "bob": {"f-bob", "f-alice"}}
+    controls: dict[tuple[bool, str], list[Any]] = {}
+    testers: dict[tuple[bool, str], list[Any]] = {}
+    for deep in (False, True):
+        for suffix in ("move", "cover"):
+            client, _b, pool, _f, executor, _r = _stack(ACTION_SPEC, _note_server(folders), deep=deep)
+            pool.record_container_id("/folders", "bob", "f-bob")
+            pool.record_container_id("/folders", "alice", "f-alice")
+            res = Resource("n0", "alice", "/notes/{id}", "/notes/n0", "/notes", body={"title": "seed"})
+            executor.execute_post_action(resource=res, actor_name="bob",
+                                         action_op=ACTION_SPEC.get("POST", f"/notes/{{id}}/{suffix}"))
+            acts = [o for o in client.ledger if o.probe.method == "POST" and o.probe.path.endswith(f"/{suffix}")]
+            controls[(deep, suffix)] = [o for o in acts if o.probe.actor == "alice"]
+            testers[(deep, suffix)] = [o for o in acts if o.probe.actor == "bob"]
+    for suffix in ("move", "cover"):
+        # without deep payloads the owner's own action fails: a made-up folder, a JSON body for an upload
+        assert controls[(False, suffix)] and all(o.status_code >= 400 for o in controls[(False, suffix)])
+        assert not testers[(False, suffix)]
+        assert any(o.status_code == 200 for o in controls[(True, suffix)])
+        assert testers[(True, suffix)]
+    moved = [o.probe.body for o in controls[(True, "move")] + testers[(True, "move")]]
+    assert all(b == {"folderId": "f-alice"} for b in moved)  # the owner's folder, never the tester's
+    assert all(o.probe.files for o in testers[(True, "cover")])

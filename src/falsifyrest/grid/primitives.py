@@ -23,7 +23,7 @@ from falsifyrest.substrate.models import (
     Resource,
     ScopeEvidenceSource,
 )
-from falsifyrest.substrate.openapi import generate_payload
+from falsifyrest.substrate.openapi import generate_multipart, generate_payload
 
 
 class CellExecutor(MutationCells):
@@ -81,6 +81,9 @@ class CellExecutor(MutationCells):
 
         suffix = action_op.path.rstrip("/").split("/")[-1]
         body = generate_payload(action_op.request_schema, seed=f"act_{suffix}") if action_op.request_schema else {}
+        files = None
+        if getattr(self.fixtures, "deep_payloads", False) and action_op.request_schema:
+            body, files = self._deep_action_body(action_op, resource.owner, body, f"act_{suffix}")
         outcome = self.runner.run_post_action(
             owner=resource.owner,
             tester=actor_name,
@@ -91,6 +94,7 @@ class CellExecutor(MutationCells):
             disposable=self.disposable,
             tag=f"cell:{action_op.method.upper()}_ACTION:{suffix}",
             method=action_op.method,
+            files=files,
         )
         if outcome.reproduced_effect:
             return CellMeasurement(
@@ -119,6 +123,23 @@ class CellExecutor(MutationCells):
                 detail="POST_ACTION_DENIED",
             )
         return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
+
+    def _deep_action_body(
+        self, action_op: Operation, owner: str, body: Any, seed: str
+    ) -> tuple[Any, dict[str, tuple[str, bytes, str]] | None]:
+        """Deep payloads: an action body whose references are the owner's own records (made-up optional ones
+        dropped), or a multipart form with a file part when the spec takes an upload."""
+        media = (action_op.request_media_type or "").lower()
+        props = action_op.request_schema.get("properties") if isinstance(action_op.request_schema, dict) else None
+        binary = isinstance(props, dict) and any(
+            isinstance(p, dict) and str(p.get("format", "")).lower() == "binary" for p in props.values()
+        )
+        if "multipart/form-data" in media or binary:
+            form, files = generate_multipart(action_op.request_schema, seed=seed)
+            return form, files
+        if isinstance(body, dict):
+            body = self.fixtures._fill_foreign_keys(action_op, owner, body, collection_path=None, seed=seed)
+        return body, None
 
     def execute_association(
         self,

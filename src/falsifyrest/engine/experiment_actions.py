@@ -9,7 +9,7 @@ from falsifyrest.engine.experiment_support import (
     ExperimentOutcome,
     summarize_trials,
 )
-from falsifyrest.engine.fixture_payloads import repair_rejected_body
+from falsifyrest.engine.fixture_payloads import deep_error_repair, repair_rejected_body
 from falsifyrest.engine.observer import EffectResult
 from falsifyrest.substrate.http_client import ProtectedOperationError
 from falsifyrest.substrate.models import Observation, Probe, is_soft_error_obs
@@ -34,8 +34,11 @@ class ActionExperiments(DeleteExperiments):
         parent_id: str | None = None,
         parent_path: str | None = None,
         method: str = "POST",
+        files: dict[str, tuple[str, bytes, str]] | None = None,
     ) -> ExperimentOutcome:
-        """Controlled sub-action experiment (``POST /items/{id}/archive``, ``DELETE /projects/{id}/background``)."""
+        """Controlled sub-action experiment (``POST /items/{id}/archive``, ``DELETE /projects/{id}/background``).
+
+        ``files`` makes the request a multipart upload (``body`` then holds the form fields)."""
         pre = self._check_mutation_preconditions(
             owner=owner,
             tester=tester,
@@ -93,6 +96,7 @@ class ActionExperiments(DeleteExperiments):
                     ctrl_action_path,
                     query=owner_action_query,
                     body=send_body,
+                    files=files,
                     tag="control",
                 )
             )
@@ -112,8 +116,13 @@ class ActionExperiments(DeleteExperiments):
                         ctrl_action_path,
                         query=owner_action_query,
                         body=send_body,
+                        files=files,
                         tag="control",
                     )
+                )
+            if getattr(self.fixtures, "deep_payloads", False) and files is None:
+                post_ctrl, send_body = self._deep_action_repair(
+                    owner, verb, ctrl_action_path, owner_action_query, action_op, send_body, post_ctrl
                 )
             after_ctrl = self.client.send(
                 Probe(
@@ -185,6 +194,7 @@ class ActionExperiments(DeleteExperiments):
                         match_trailing_slash(f"{fx.resource.item_path.rstrip('/')}/{suffix}", action_tpl),
                         query=tester_action_query,
                         body=send_body,
+                        files=files,
                         tag=tag,
                     )
                 )
@@ -224,6 +234,38 @@ class ActionExperiments(DeleteExperiments):
                 treatment_effects=tuple(t_effects),
             )
         return summarize_trials(post_ctrl, t_obs, t_effects)
+
+    def _deep_action_repair(
+        self,
+        owner: str,
+        verb: str,
+        path: str,
+        query: dict[str, Any],
+        action_op: Any,
+        body: Any,
+        obs: Observation,
+    ) -> tuple[Observation, Any]:
+        """Deep payloads: the owner's own action request still refused or crashed. Repair it once from the error
+        (a named missing field, a bound, a duplicate), or, for a crash that names nothing, add the optional
+        references the owner can fill. The repaired body is the one every actor sends."""
+        if verb == "DELETE" or not isinstance(body, dict) or action_op is None:
+            return obs, body
+        rejected = obs.status_code in (400, 409, 422) or (obs.status_code or 0) >= 500 or is_soft_error_obs(obs)
+        if not rejected or not self.client.budget.can_afford(1):
+            return obs, body
+        repaired = deep_error_repair(
+            body, obs.body_json, obs.body_text, status=obs.status_code, schema=action_op.request_schema,
+            seed=f"act_{self._seq}", pick_reference=self.fixtures._pick_reference(action_op, owner, path),
+        )
+        if repaired is None and (obs.status_code or 0) >= 500:
+            refs = self.fixtures._optional_references(action_op, owner, body, path)
+            repaired = {**body, **refs} if refs else None
+        if repaired is None or repaired == body:
+            return obs, body
+        new_obs = self.client.send(
+            Probe(self._next_id("pa_ctrl_repair"), owner, verb, path, query=query, body=repaired, tag="control")
+        )
+        return new_obs, repaired
 
     def run_association(
         self,
