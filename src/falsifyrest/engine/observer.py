@@ -167,8 +167,34 @@ def _changed_fields(before_json: Any, after_json: Any, expected_changes: dict[st
     return tags
 
 
+def _is_sub_read_of(obs: Observation, resource: Resource) -> bool:
+    """``resource`` is a sub-read of a parent record (``<parent item>/<word>``): the request names the parent's id
+    as a path segment, but not as the last one."""
+    if resource.parent_path is None or not resource.resource_id:
+        return False
+    segs = [seg for seg in obs.probe.path.split("?", 1)[0].split("/") if seg]
+    return bool(segs) and segs[-1] != resource.resource_id and resource.resource_id in segs[:-1]
+
+
+def _sub_read_content(body_json: Any) -> Any | None:
+    """What a sub-read shows: its records when it is a collection (the envelope's paging and timestamps are not
+    content), else the object itself; None when there is nothing in it."""
+    items = extract_collection_list(body_json)
+    if items is not None:
+        return items or None
+    return body_json if body_json not in (None, {}, [], "") else None
+
+
 class EffectObserver:
-    """Strict, deterministic HTTP effect detector (rejects HTML fallbacks & empty 2xx)."""
+    """Strict, deterministic HTTP effect detector (rejects HTML fallbacks & empty 2xx).
+
+    ``sub_read_content`` (deep grounding): a sub-read of a record (``GET /things/{id}/summary``) whose JSON never
+    names the record's id still shows the record when it is non-empty; another actor's read counts only when its
+    content equals the owner's (the rule downloads already follow). Off by default.
+    """
+
+    def __init__(self, *, sub_read_content: bool = False) -> None:
+        self.sub_read_content = sub_read_content
 
     def observe_read(
         self,
@@ -211,6 +237,13 @@ class EffectObserver:
                 # A path that names no record (``/posts/export``) says nothing about this one.
                 return EffectResult(True, "READ", matched_resource=True, fingerprint=fp, detail="OPAQUE_CONTENT")
 
+        if not matched and self.sub_read_content and obs.is_json and _is_sub_read_of(obs, expected_resource):
+            content = _sub_read_content(obs.body_json)
+            content_fp = canonical_fingerprint(content) if content is not None else ""
+            if content is not None and control_fingerprint in (None, content_fp):
+                return EffectResult(
+                    True, "READ", matched_resource=True, fingerprint=content_fp, detail="SUB_READ_CONTENT"
+                )
         if not matched:
             return EffectResult(
                 False, "READ", matched_resource=False, fingerprint=fp, detail="RESOURCE_NOT_FOUND_IN_BODY"

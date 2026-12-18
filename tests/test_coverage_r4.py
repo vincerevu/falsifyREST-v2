@@ -161,7 +161,7 @@ def test_synthesis_creates_under_a_parent_whose_template_names_its_parameter_dif
 
 # --- a parameter-free read whose owner content is not JSON still gets its anonymous case ------------------------
 
-def _grid_stack(spec: OpenAPISpec, handler: Any, actors: tuple[str, ...]):
+def _grid_stack(spec: OpenAPISpec, handler: Any, actors: tuple[str, ...], *, sub_read_content: bool = False):
     from falsifyrest.engine.experiment import ExperimentRunner
     from falsifyrest.engine.observer import EffectObserver
     from falsifyrest.grid.primitives import CellExecutor
@@ -177,7 +177,7 @@ def _grid_stack(spec: OpenAPISpec, handler: Any, actors: tuple[str, ...]):
     priors = NamePriors(enabled=True)
     pool = SeedPool()
     queries = QueryCarrier()
-    observer = EffectObserver()
+    observer = EffectObserver(sub_read_content=sub_read_content)
     identity = IdentityBinder(client=client, openapi=spec, priors=priors)
     fixtures = FixtureManager(client=client, openapi=spec, seed_pool=pool, queries=queries)
     runner = ExperimentRunner(client=client, identity=identity, fixtures=fixtures, observer=observer, queries=queries)
@@ -217,3 +217,76 @@ def test_listing_read_case_accepts_an_owner_read_that_is_not_json() -> None:
     assert "GET /status" not in ops and "GET /blank" not in ops
     export = next(c for c in cases if c.operation == "GET /export")
     assert export.tester == "anonymous"
+
+
+# --- a sub-read whose JSON never names its parent record --------------------------------------------------------
+
+def _obs(path: str, body: Any, actor: str = "alice", status: int = 200) -> Any:
+    from falsifyrest.substrate.models import Observation
+
+    return Observation(probe=Probe("p", actor, "GET", path), status_code=status, body_text=__import__("json").dumps(body),
+                       body_json=body, content_type="application/json")
+
+
+def _sub_res() -> Any:
+    from falsifyrest.substrate.models import Resource
+
+    return Resource("acme", "alice", "/orgs/{ref}/summary", "/orgs/acme/summary", "/orgs", parent_id="acme",
+                    parent_path="/orgs/acme")
+
+
+def test_sub_read_content_counts_only_with_the_flag_and_only_when_not_empty() -> None:
+    from falsifyrest.engine.observer import EffectObserver
+
+    res = _sub_res()
+    body = {"repo_count": 2, "quota": {"used": 10}}
+    assert not EffectObserver().observe_read(_obs("/orgs/acme/summary", body), expected_resource=res).has_effect
+    on = EffectObserver(sub_read_content=True)
+    ctrl = on.observe_read(_obs("/orgs/acme/summary", body), expected_resource=res)
+    assert ctrl.has_effect and ctrl.detail == "SUB_READ_CONTENT"
+    empty = {"count": 0, "next": None, "timestamp": "t1", "results": []}
+    assert not on.observe_read(_obs("/orgs/acme/summary", empty), expected_resource=res).has_effect
+    # the item route itself (id as last segment) is not a sub-read: still needs the id in the body
+    item = _sub_res().__class__("acme", "alice", "/orgs/{ref}", "/orgs/acme", "/orgs", parent_id="x", parent_path="/x")
+    assert not on.observe_read(_obs("/orgs/acme", body), expected_resource=item).has_effect
+
+
+def test_sub_read_tester_content_must_equal_the_owners_records_envelope_aside() -> None:
+    from falsifyrest.engine.observer import EffectObserver
+
+    on = EffectObserver(sub_read_content=True)
+    res = _sub_res()
+    page = {"count": 1, "timestamp": "t1", "results": [{"id": 7, "model": "Relation"}]}
+    ctrl = on.observe_read(_obs("/orgs/acme/summary", page), expected_resource=res)
+    same = {"count": 1, "timestamp": "t2", "results": [{"id": 7, "model": "Relation"}]}
+    other = {"count": 1, "timestamp": "t2", "results": [{"id": 8, "model": "Relation"}]}
+    fp = ctrl.fingerprint
+    assert on.observe_read(_obs("/orgs/acme/summary", same, "bob"), expected_resource=res, control_fingerprint=fp).has_effect
+    assert not on.observe_read(
+        _obs("/orgs/acme/summary", other, "bob"), expected_resource=res, control_fingerprint=fp).has_effect
+
+
+def test_sub_read_case_gets_a_tester_measurement_instead_of_a_failed_control() -> None:
+    from falsifyrest.grid.axes import Action, CellOutcome
+    from falsifyrest.substrate.models import Resource
+
+    spec = OpenAPISpec({"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {
+        "/orgs/{ref}": {"get": {"responses": _OK}},
+        "/orgs/{ref}/summary": {"get": {"responses": _OK}},
+    }})
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.headers.get("x-actor") == "bob":
+            return httpx.Response(403, json={"error": "forbidden"})
+        return httpx.Response(200, json={"repo_count": 2, "quota": {"used": 10}})
+
+    res = Resource("acme", "alice", "/orgs/{ref}/summary", "/orgs/acme/summary", "/orgs", parent_id="acme",
+                   parent_path="/orgs/acme", body={"name": "acme", "org_id": 3})
+    outcomes = {}
+    for flag in (False, True):
+        _c, _b, identity, _p, _pool, resolver = _grid_stack(spec, handler, ("alice", "bob"), sub_read_content=flag)
+        identity.is_verified_pair = lambda *_a, **_k: True  # no identity route in this spec
+        evs = resolver.resolve_case(resource=res, tester_name="bob", action=Action.READ)
+        outcomes[flag] = (evs[0].operation, evs[0].primary_outcome)
+    assert outcomes[True] == ("GET /orgs/{ref}/summary", CellOutcome.WITHHELD)
+    assert outcomes[False][1] != CellOutcome.WITHHELD

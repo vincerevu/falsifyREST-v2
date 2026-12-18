@@ -142,7 +142,7 @@ def run_scan(
     deadline = Deadline(timeout_seconds=config.budget.timeout_seconds)
     sanitizer = Sanitizer(config.collect_secrets())
     priors = NamePriors(enabled=config.priors.enable_name_priors)
-    observer = EffectObserver()
+    observer = EffectObserver(sub_read_content=config.grid.deep_grounding)
     queries = QueryCarrier()
     cases: list[CaseResult] = []
     stopped_early: str | None = None
