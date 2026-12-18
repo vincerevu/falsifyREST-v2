@@ -30,6 +30,7 @@ from falsifyrest.grounding.llm_proposer import LLMProposer
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.safety import is_protected_operation
+from falsifyrest.stages.coverage_cases import stage_anonymous_create_cases, stage_listing_read_cases
 from falsifyrest.stages.cross_parent import (
     stage_cross_parent_and_fk_read,
 )
@@ -214,10 +215,37 @@ def run_scan(
                 pool,
                 max_per_operation=config.grid.max_seeds_per_operation,
                 priors=priors,
+                scatter=config.grid.coverage_first,
             )
             for tfx in temp_seed_fixtures:
                 if tfx.resource not in balanced_resources:
                     balanced_resources.append(tfx.resource)
+
+            if config.grid.coverage_first:
+                # Operations without a seed (collection reads, creates) get one anonymous case before the seeded passes.
+                stage_listing_read_cases(
+                    client=client,
+                    openapi=openapi,
+                    budget=budget,
+                    deadline=deadline,
+                    identity=identity,
+                    priors=priors,
+                    pool=pool,
+                    resolver=resolver,
+                    declared_channels=declared_channels,
+                    cases=cases,
+                )
+                if config.target.disposable:
+                    stage_anonymous_create_cases(
+                        client=client,
+                        openapi=openapi,
+                        budget=budget,
+                        deadline=deadline,
+                        priors=priors,
+                        fixtures=fixtures,
+                        protected=list(config.safety.protected_operations),
+                        cases=cases,
+                    )
 
             # The read pass gets at least a quarter of the budget from where it starts: earlier stages (function
             # probes, fixtures) can spend the whole absolute 45% and leave the later-sorted operations unmeasured.
@@ -245,6 +273,7 @@ def run_scan(
                 pass1_request_cap=pass1_req_cap,
                 pass1_time_cap=pass1_time_cap,
                 pool=pool,
+                breadth_first=config.grid.coverage_first,
             )
             if config.target.disposable:
                 mutation_req_cap = int(budget.limit * 0.78) if config.grid.enable_write_delete else None

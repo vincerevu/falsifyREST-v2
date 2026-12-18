@@ -1,6 +1,8 @@
 """Stage 3, pass 1: READ, missing-authentication and cross-channel cases over the selected seeds."""
 from __future__ import annotations
 
+from typing import Any
+
 from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grid.axes import (
     Action,
@@ -39,23 +41,41 @@ def stage_read_grid(
     pass1_request_cap: int | None = None,
     pass1_time_cap: float | None = None,
     pool: SeedPool | None = None,
+    breadth_first: bool = False,
 ) -> None:
-    """Stage 3 Pass 1: READ, NoAuth, P2 Cross-Channel Discovery, and leaf item sub-GETs."""
+    """Stage 3 Pass 1: READ, NoAuth, P2 Cross-Channel Discovery, and leaf item sub-GETs.
 
-    def _pass1_cap_reached() -> bool:
+    Coverage first: the ``breadth`` round measures one tester on one seed of every operation (item routes and their
+    leaf sub-reads) before any operation gets a second tester or seed. Round 0 then adds one tester per (rank, tenant
+    relation) class and the anonymous actor on every selected seed; round 1 measures the remaining testers. A budget
+    or time cut therefore costs depth, not whole operations. The breadth round is allowed a longer time share.
+    """
+    breadth_time_cap = (
+        max(pass1_time_cap, deadline.timeout_seconds * 0.6)
+        if pass1_time_cap is not None and deadline.timeout_seconds
+        else pass1_time_cap
+    )
+
+    def _cap_reached(rnd: str | int) -> bool:
         if pass1_request_cap is not None and budget.used >= pass1_request_cap:
             return True
-        return pass1_time_cap is not None and deadline.elapsed_seconds() >= pass1_time_cap
+        time_cap = breadth_time_cap if rnd == "breadth" else pass1_time_cap
+        return time_cap is not None and deadline.elapsed_seconds() >= time_cap
 
     has_anon = "anonymous" in client.actors
     sub_parents: dict[tuple[str, str], Resource] = {}
-    sub_done: set[tuple[int, str, str]] = set()
-    # Round 0 measures one tester per (rank, tenant relation) class on every resource; round 1 measures the rest.
-    for rnd in (0, 1):
+    done_items: set[tuple[str, str]] = set()
+    done_subs: set[tuple[str, str, str]] = set()
+    for rnd in (("breadth", 0, 1) if breadth_first else (0, 1)):
+        seen_ops: set[str] = set()
         for resource in balanced_resources:
             deadline.check()
-            if _pass1_cap_reached():
-                return
+            if _cap_reached(rnd):
+                break
+            if rnd == "breadth":
+                if resource.operation_path in seen_ops:
+                    continue
+                seen_ops.add(resource.operation_path)
             item_op = openapi.get("GET", resource.operation_path)
             req_auth = item_op.requires_auth if item_op else None
 
@@ -71,14 +91,17 @@ def stage_read_grid(
 
             other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
             first, rest = split_tester_rounds(client.actors.get(resource.owner), other_actors)
-            for tester in first if rnd == 0 else rest:
+            for tester in _round_testers(rnd, first, rest):
                 deadline.check()
-                if _pass1_cap_reached():
-                    return
+                if _cap_reached(rnd):
+                    break
+                if (resource.item_path, tester.name) in done_items:
+                    continue
                 if is_tester_own_identity_record(resource, resolver.executor.identity.verify(tester.name)):
                     continue
                 if not budget.can_afford(3):
                     raise BudgetExhaustedError("Budget exhausted before next READ grid case")
+                done_items.add((resource.item_path, tester.name))
                 for ev in resolver.resolve_case(
                     resource=resource,
                     tester_name=tester.name,
@@ -87,13 +110,15 @@ def stage_read_grid(
                     declared_channels=declared_channels,
                 ):
                     cases.append(adjudicate_grid_evidence(ev))
+                if rnd == "breadth":
+                    break  # one tester per operation is enough for the breadth round
 
-            if _pass1_cap_reached():
-                return
+            if _cap_reached(rnd):
+                break
 
             for sub_op in find_item_sub_gets(openapi, resource.operation_path, priors=priors):
-                if _pass1_cap_reached():
-                    return
+                if _cap_reached(rnd):
+                    break
                 sub_tail = (match_normalized_prefix(sub_op.path.rstrip("/"), resource.operation_path) or "").strip("/")
                 if not sub_tail:
                     continue
@@ -107,9 +132,6 @@ def stage_read_grid(
                     trailing_slash=sub_op.path.endswith("/"),
                     chosen=sub_parents,
                 )
-                if (rnd, sub_op.key, parent.item_path) in sub_done:
-                    continue
-                sub_done.add((rnd, sub_op.key, parent.item_path))
                 sub_res = Resource(
                     resource_id=parent.resource_id,
                     owner=parent.owner,
@@ -127,14 +149,17 @@ def stage_read_grid(
                 sub_first, sub_rest = split_tester_rounds(
                     client.actors.get(parent.owner), [a for a in other_actors if a.name != parent.owner]
                 )
-                for tester in sub_first if rnd == 0 else sub_rest:
+                for tester in _round_testers(rnd, sub_first, sub_rest):
                     deadline.check()
-                    if _pass1_cap_reached():
-                        return
+                    if _cap_reached(rnd):
+                        break
+                    if (sub_op.key, sub_res.item_path, tester.name) in done_subs:
+                        continue
                     if is_tester_own_identity_record(parent, resolver.executor.identity.verify(tester.name)):
                         continue
                     if not budget.can_afford(3):
                         raise BudgetExhaustedError("Budget exhausted before sub-GET READ case")
+                    done_subs.add((sub_op.key, sub_res.item_path, tester.name))
                     tester_q = queries.queries_for(f"GET {parent.operation_path}", tester.name)
                     if tester_q:
                         queries.record(sub_op.key, tester.name, tester_q)
@@ -146,3 +171,10 @@ def stage_read_grid(
                         declared_channels=declared_channels,
                     ):
                         cases.append(adjudicate_grid_evidence(ev))
+                    if rnd == "breadth":
+                        break
+
+
+def _round_testers(rnd: str | int, first: list[Any], rest: list[Any]) -> list[Any]:
+    """Testers a round may measure; the breadth round stops after the first one that yields a case."""
+    return first if rnd in ("breadth", 0) else rest

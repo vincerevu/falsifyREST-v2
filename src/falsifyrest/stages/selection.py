@@ -1,6 +1,7 @@
 """Seed selection and small scheduling helpers shared by the scan stages."""
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from typing import Any
 
@@ -65,20 +66,28 @@ def resource_access_priority(res: Resource, priors: NamePriors | None) -> int:
     return 1
 
 
+def _scatter_key(op_path: str) -> str:
+    """Stable pseudo-random order of operations: a budget cut then drops a scattered subset, not an alphabet tail."""
+    return hashlib.sha1(op_path.encode("utf-8")).hexdigest()
+
+
 def select_balanced_resources(
     pool: SeedPool,
     *,
     max_per_operation: int,
     priors: NamePriors | None = None,
+    scatter: bool = False,
 ) -> list[Resource]:
-    """Select up to ``max_per_operation`` seeds per operation (preferring restricted & diverse owners) and interleave."""
+    """Select up to ``max_per_operation`` seeds per operation (preferring restricted & diverse owners) and interleave.
+
+    Operations are ordered alphabetically, or by a stable hash when ``scatter`` is set."""
     cap = max(1, max_per_operation)
     by_op: dict[str, list[Resource]] = defaultdict(list)
     for res in pool.all_resources():
         by_op[res.operation_path].append(res)
 
     selected_by_op: list[list[Resource]] = []
-    for op_path in sorted(by_op):
+    for op_path in sorted(by_op, key=_scatter_key if scatter else None):
         group = sorted(by_op[op_path], key=lambda r: resource_access_priority(r, priors))
         chosen: list[Resource] = []
         seen_owners: set[str] = set()

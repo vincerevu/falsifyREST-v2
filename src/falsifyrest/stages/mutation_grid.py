@@ -48,20 +48,29 @@ def stage_mutation_grid(
     cases: list[CaseResult],
     mutation_request_cap: int | None = None,
 ) -> None:
-    """Stage 3 Pass 2: Multi-field WRITE/PUT, DELETE, POST sub-actions, 2-param associations, and C4 Lifecycle."""
+    """Stage 3 Pass 2: Multi-field WRITE/PUT, DELETE, POST sub-actions, 2-param associations, and C4 Lifecycle.
+
+    Coverage first: the ``breadth`` round runs one tester on one seed of every operation, one field per update, before
+    any operation is measured a second time; rounds 0 and 1 then add the anonymous delete, the other fields, the
+    remaining testers and the lifecycle cells. A request cap therefore costs depth, not whole operations.
+    """
     tested_mutation_ops: set[tuple[str, str, str]] = set()
     has_anon = "anonymous" in client.actors
 
     def _mutation_cap_reached() -> bool:
         return mutation_request_cap is not None and budget.used >= mutation_request_cap
 
-    # Round 0 measures one tester per (rank, tenant relation) class on every resource; round 1 measures the rest.
-    for rnd in (0, 1):
+    for rnd in (("breadth", 0, 1) if config.grid.coverage_first else (0, 1)):
+        seen_ops: set[str] = set()
         for resource in balanced_resources:
             if _mutation_cap_reached():
                 return
             if not resource.collection_path:
                 continue
+            if rnd == "breadth":
+                if resource.operation_path in seen_ops:
+                    continue
+                seen_ops.add(resource.operation_path)
             item_op = openapi.get("GET", resource.operation_path)
             req_auth = item_op.requires_auth if item_op else None
             other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
@@ -101,24 +110,29 @@ def stage_mutation_grid(
                     ):
                         cases.append(adjudicate_grid_evidence(ev))
 
-            for tester in first if rnd == 0 else rest:
+            for tester in first if rnd in ("breadth", 0) else rest:
                 deadline.check()
                 if _mutation_cap_reached():
                     return
+                if rnd == "breadth" and tester is not first[0]:
+                    break  # one tester per operation is enough for the breadth round
                 if config.grid.enable_write_delete:
-                    w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
-                    if write_method and write_mutations and w_key not in tested_mutation_ops:
-                        tested_mutation_ops.add(w_key)
+                    pair = f"{resource.owner}->{tester.name}"
+                    if write_method and write_mutations:
                         # Fields the owner's own update was refused for are dropped before the next tester.
                         fresh_method, fresh_mutations = executor.pick_write_mutations(
                             resource, max_fields=config.grid.max_write_fields, methods=(write_method,)
                         )
                         if fresh_method == write_method and fresh_mutations:
                             write_mutations = fresh_mutations
-                        for idx, changes in enumerate(write_mutations):
+                        for idx, changes in enumerate(write_mutations[:1] if rnd == "breadth" else write_mutations):
+                            field_tag = next(iter(changes.keys()), f"f{idx}")
+                            w_key = ("WRITE", resource.operation_path, pair, field_tag)
+                            if w_key in tested_mutation_ops:
+                                continue
                             if not budget.can_afford(15):
                                 raise BudgetExhaustedError("Budget exhausted before WRITE case")
-                            field_tag = next(iter(changes.keys()), f"f{idx}")
+                            tested_mutation_ops.add(w_key)
                             for ev in resolver.resolve_case(
                                 resource=resource,
                                 tester_name=tester.name,
@@ -131,9 +145,11 @@ def stage_mutation_grid(
                             ):
                                 cases.append(adjudicate_grid_evidence(ev))
                         # PUT is its own handler in many frameworks: measured next to PATCH whatever PATCH showed.
-                        if write_method == "PATCH":
+                        put_key = ("PUT", resource.operation_path, pair)
+                        if write_method == "PATCH" and put_key not in tested_mutation_ops:
                             put_method, put_mutations = executor.pick_write_mutations(resource, max_fields=1, methods=("PUT",))
                             if put_method == "PUT" and put_mutations and budget.can_afford(15):
+                                tested_mutation_ops.add(put_key)
                                 put_op = openapi.match_path("PUT", resource.item_path)
                                 put_req_auth = put_op.requires_auth if put_op else req_auth
                                 for ev in resolver.resolve_case(
@@ -222,7 +238,8 @@ def stage_mutation_grid(
 
                 lc_key = ("LIFECYCLE", resource.operation_path, f"{resource.owner}->{tester.name}")
                 if (
-                    config.grid.enable_lifecycle_revoke
+                    rnd != "breadth"
+                    and config.grid.enable_lifecycle_revoke
                     and resource.operation_path in lifecycle_pairs
                     and lc_key not in tested_mutation_ops
                 ):

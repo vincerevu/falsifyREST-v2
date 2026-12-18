@@ -102,19 +102,14 @@ def uniform_non_subject(
     return not (_scalars(anon[0]) & markers)
 
 
-def probe_zero_param_functions(
-    *,
-    client: HTTPClient,
+def zero_param_get_targets(
     openapi: OpenAPISpec,
     identity: IdentityBinder,
-    observer: EffectObserver,
     priors: NamePriors,
-    queries: QueryCarrier | None = None,
-    seed_pool: SeedPool | None = None,
-    fixtures: FixtureManager | None = None,
-    disposable: bool = False,
-) -> list[CaseResult]:
-    """Probe 0-param GETs, enum/observed 1-param static-suffix GETs, and safe 0-param POSTs for Role Lattice & NoAuth."""
+    seed_pool: SeedPool | None,
+) -> tuple[list[tuple[Any, str]], set[str]]:
+    """Read operations probed without seeds: 0-param GETs and 1-param ``<base>/{param}/<word>`` GETs whose value is
+    an enum or observed on the base collection. Returns ``[(operation, concrete path)]`` and the 0-param paths."""
     self_path = identity.endpoint.path if identity.endpoint else None
     zero_gets = [
         op
@@ -140,6 +135,23 @@ def probe_zero_param_functions(
         for val in enum_vals[:2]:
             get_targets.append((op, op.path.replace(f"{{{param_name}}}", val)))
 
+    return get_targets, zero_get_paths
+
+
+def probe_zero_param_functions(
+    *,
+    client: HTTPClient,
+    openapi: OpenAPISpec,
+    identity: IdentityBinder,
+    observer: EffectObserver,
+    priors: NamePriors,
+    queries: QueryCarrier | None = None,
+    seed_pool: SeedPool | None = None,
+    fixtures: FixtureManager | None = None,
+    disposable: bool = False,
+) -> list[CaseResult]:
+    """Probe 0-param GETs, enum/observed 1-param static-suffix GETs, and safe 0-param POSTs for Role Lattice & NoAuth."""
+    get_targets, zero_get_paths = zero_param_get_targets(openapi, identity, priors, seed_pool)
     cases: list[CaseResult] = []
     seq = 0
     for op, concrete_path in get_targets:

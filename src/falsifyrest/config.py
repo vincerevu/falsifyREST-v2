@@ -44,6 +44,10 @@ class GridConfig:
     max_cells_per_case: int = 12
     max_seeds_per_operation: int = 3
     max_write_fields: int = 4
+    # Coverage-first scheduling: scattered seed order, a breadth round (one tester on one seed of every operation)
+    # before the depth rounds, and anonymous cases for operations without a seed. A YAML config turns it on
+    # (``load_config``); a hand-built ``GridConfig`` keeps the depth-first schedule unless it asks for it.
+    coverage_first: bool = False
 
 
 @dataclass(frozen=True)
@@ -266,5 +270,6 @@ def load_config(
         budget=budget,
         llm=llm,
         safety=safety,
+        grid=GridConfig(coverage_first=True),
         state_reset=raw.get("state_reset"),
     )
