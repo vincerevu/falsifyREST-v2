@@ -1,6 +1,8 @@
 """Hypothesis falsification loop collecting server-refusal anchors on the 4-axis grid."""
 from __future__ import annotations
 
+from typing import Any
+
 from falsifyrest.grid.axes import (
     Action,
     ActorSlot,
@@ -38,6 +40,57 @@ class GridResolver(CaseResolver):
         declared_channels: list[DeclaredChannel] | None = None,
     ) -> GridEvidence:
         """Evaluate a POST sub-action on a resource (e.g. ``POST /api/items/{id}/archive``)."""
+        primary_m = self.executor.execute_post_action(
+            resource=resource,
+            actor_name=tester_name,
+            action_op=action_op,
+        )
+        return self._measured_write_evidence(
+            resource=resource,
+            tester_name=tester_name,
+            op_key=action_op.key,
+            primary_m=primary_m,
+            spec_requires_auth=spec_requires_auth,
+            declared_channels=declared_channels,
+        )
+
+    def resolve_reference_create_case(
+        self,
+        *,
+        resource: Resource,
+        tester_name: str,
+        create_op: Operation,
+        field: str,
+        value: Any,
+        spec_requires_auth: bool | None = None,
+        declared_channels: list[DeclaredChannel] | None = None,
+    ) -> GridEvidence:
+        """Evaluate a create that binds a new record to the owner's ``resource`` through body field ``field``."""
+        primary_m = self.executor.execute_reference_create(
+            resource=resource, actor_name=tester_name, create_op=create_op, field=field, value=value
+        )
+        return self._measured_write_evidence(
+            resource=resource,
+            tester_name=tester_name,
+            op_key=create_op.key,
+            primary_m=primary_m,
+            spec_requires_auth=spec_requires_auth,
+            declared_channels=declared_channels,
+            case_suffix=field,
+        )
+
+    def _measured_write_evidence(
+        self,
+        *,
+        resource: Resource,
+        tester_name: str,
+        op_key: str,
+        primary_m: Any,
+        spec_requires_auth: bool | None,
+        declared_channels: list[DeclaredChannel] | None,
+        case_suffix: str = "",
+    ) -> GridEvidence:
+        """Grid evidence for one measured write on ``resource``; a reproduced effect gets the scope cells."""
         owner_actor = self.actors[resource.owner]
         tester_actor = self.actors[tester_name]
         same_tenant = (
@@ -45,14 +98,10 @@ class GridResolver(CaseResolver):
             and tester_actor.tenant is not None
             and owner_actor.tenant == tester_actor.tenant
         )
-        primary_m = self.executor.execute_post_action(
-            resource=resource,
-            actor_name=tester_name,
-            action_op=action_op,
-        )
+        suffix = f":{case_suffix}" if case_suffix else ""
         evidence = GridEvidence(
-            case_id=f"grid:{action_op.key}:{resource.resource_id}:{tester_name}",
-            operation=action_op.key,
+            case_id=f"grid:{op_key}:{resource.resource_id}:{tester_name}{suffix}",
+            operation=op_key,
             resource=resource,
             tester=tester_name,
             action=Action.WRITE,
@@ -87,7 +136,7 @@ class GridResolver(CaseResolver):
             evidence,
             resource=resource,
             tester_name=tester_name,
-            op_key=action_op.key,
+            op_key=op_key,
             primary_statuses=primary_m.statuses,
         )
         return evidence

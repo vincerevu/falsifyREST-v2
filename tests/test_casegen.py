@@ -392,3 +392,85 @@ def test_sub_action_owner_control_uses_the_owners_records_and_the_declared_uploa
     moved = [o.probe.body for o in controls[(True, "move")] + testers[(True, "move")]]
     assert all(b == {"folderId": "f-alice"} for b in moved)  # the owner's folder, never the tester's
     assert all(o.probe.files for o in testers[(True, "cover")])
+
+
+# --- authenticated testers on creates that reference the owner's record ---------------------------------------------
+
+REF_SPEC = _spec({
+    "/folders": {"get": {"responses": _OK}},
+    "/folders/{id}": {"get": {"responses": _OK}},
+    "/notes": {"get": {"responses": _OK}, "post": {"requestBody": _body({
+        "title": {"type": "string"}, "folderId": {"type": "string"},
+    }, ["title", "folderId"]), "responses": _CREATED}},
+    "/notes/{id}": {"get": {"responses": _OK}, "delete": {"responses": _OK}},
+})
+
+
+def _folder_server(tenants: dict[str, str]):
+    folders = {"f1": "alice", "f3": "bob"}
+    notes: dict[str, dict[str, Any]] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        actor = req.headers.get("x-actor", "")
+        parts = [p for p in req.url.path.split("/") if p]
+        visible = [f for f, o in folders.items() if tenants.get(o) == tenants.get(actor)]
+        if parts == ["folders"]:
+            return httpx.Response(200, json=[{"id": f} for f in visible])
+        if parts[0] == "folders":
+            return httpx.Response(200, json={"id": parts[1]}) if parts[1] in visible else httpx.Response(404)
+        if req.method == "POST" and parts == ["notes"]:
+            body = json.loads(req.content or b"{}")
+            if body.get("folderId") not in folders:
+                return httpx.Response(400, json={"folderId": ["Invalid pk - object does not exist."]})
+            if body["folderId"] not in visible:
+                return httpx.Response(403, json={"detail": "You do not have permission to perform this action."})
+            nid = f"n{len(notes) + 1}"
+            notes[nid] = {"id": nid, "title": body.get("title"), "folderId": body["folderId"]}
+            return httpx.Response(201, json=notes[nid])
+        if parts[0] == "notes" and len(parts) == 2 and parts[1] in notes:
+            if req.method == "DELETE":
+                notes.pop(parts[1])
+                return httpx.Response(204)
+            return httpx.Response(200, json=notes[parts[1]])
+        return httpx.Response(404)
+    return handler
+
+
+def test_create_referencing_the_owners_record_is_sent_by_a_peer_and_by_another_tenant() -> None:
+    from types import SimpleNamespace
+
+    from falsifyrest.stages.mutation_grid import stage_mutation_grid
+    from falsifyrest.substrate.budget import Deadline
+
+    tenants = {"alice": "t1", "carol": "t1", "bob": "t2"}
+    found: dict[bool, list[Any]] = {}
+    sent: dict[bool, list[Any]] = {}
+    for deep in (False, True):
+        client, budget, pool, _f, executor, resolver = _stack(
+            REF_SPEC, _folder_server(tenants), ("alice", "carol", "bob"), deep=deep, tenants=tenants, limit=2000
+        )
+        folder = Resource("f1", "alice", "/folders/{id}", "/folders/f1", "/folders", body={"id": "f1"}, tenant="t1")
+        pool.add(folder)
+        pool.add(Resource("f3", "bob", "/folders/{id}", "/folders/f3", "/folders", body={"id": "f3"}, tenant="t2"))
+        cfg = SimpleNamespace(
+            grid=SimpleNamespace(enable_write_delete=True, enable_lifecycle_revoke=False, max_write_fields=1,
+                                 coverage_first=True, hypothesis_scheduling=False, deep_grounding=deep),
+            safety=SimpleNamespace(protected_operations=()),
+        )
+        cases: list[Any] = []
+        stage_mutation_grid(
+            config=cfg, balanced_resources=[folder], client=client, openapi=REF_SPEC, budget=budget,  # type: ignore[arg-type]
+            deadline=Deadline(timeout_seconds=60.0), pool=pool, identity=executor.identity, priors=executor.priors,
+            executor=executor, resolver=resolver, declared_channels=[], lifecycle_pairs={}, cases=cases,
+        )
+        found[deep] = [c for c in cases if c.operation == "POST /notes"]
+        sent[deep] = [o.probe for o in client.ledger if o.probe.method == "POST"]
+    assert not found[False] and not sent[False]
+    by_tester = {c.tester: c for c in found[True]}
+    assert set(by_tester) == {"carol", "bob"}  # one peer of the owner's tenant, one actor of another
+    assert all(c.owner == "alice" and c.resource_id == "f1" for c in found[True])
+    assert by_tester["bob"].measurements["primary_outcome"] == "WITHHELD"
+    assert by_tester["carol"].measurements["primary_outcome"] == "SHOWN"
+    posts = sent[True]
+    assert posts[0].actor == "alice" and posts[0].body["folderId"] == "f1"  # the owner's own create is the control
+    assert all(p.body.get("folderId") == "f1" for p in posts)

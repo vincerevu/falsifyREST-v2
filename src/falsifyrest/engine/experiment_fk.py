@@ -8,9 +8,10 @@ from falsifyrest.engine.experiment_support import (
     ExperimentOutcome,
     extract_field_id,
 )
+from falsifyrest.engine.fixture_payloads import rejected_fields
 from falsifyrest.engine.observer import EffectResult
 from falsifyrest.substrate.http_client import ProtectedOperationError
-from falsifyrest.substrate.models import Observation, Probe, is_soft_error_obs
+from falsifyrest.substrate.models import Observation, Probe, is_soft_error_obs, unwrap_object
 
 
 class ForeignKeyExperiments(ActionExperiments):
@@ -236,3 +237,115 @@ class ForeignKeyExperiments(ActionExperiments):
             treatment_observations=tuple(t_obs),
             treatment_effects=tuple(t_effects),
         )
+
+    def run_reference_create(
+        self,
+        *,
+        owner: str,
+        tester: str,
+        collection_path: str,
+        field: str,
+        value: Any,
+        repetitions: int = 2,
+        disposable: bool = True,
+    ) -> ExperimentOutcome:
+        """A create whose body field ``field`` binds the new record to ``owner``'s record ``value``.
+
+        The owner's own create with that reference is the control (it must persist the reference); the tester then
+        sends the create with the same reference, its other references its own records. EFFECT_REPRODUCED when every
+        tester create persisted the reference; DENIED_REPRODUCED when every first attempt was refused (401/403/404,
+        or a 400/422 naming ``field``)."""
+        pre = self._check_mutation_preconditions(
+            owner=owner,
+            tester=tester,
+            disposable=disposable,
+            require_identity=True,
+            needed_budget=4 * (1 + repetitions),
+            budget_reason="INSUFFICIENT_BUDGET_FOR_REFERENCE_CREATE",
+        )
+        if pre is not None:
+            return pre
+        target = str(value[0] if isinstance(value, list) and value else value).strip()
+        ctrl_state, ctrl_obs = self._reference_attempt(owner, owner, collection_path, field, value, target)
+        if ctrl_state != "PERSISTED":
+            return ExperimentOutcome(
+                status="NOT_APPLICABLE",
+                control_ok=False,
+                identity_verified=True,
+                reason=f"REFERENCE_CONTROL_{ctrl_state}",
+                control_observation=ctrl_obs,
+            )
+        t_obs: list[Observation] = []
+        t_effects: list[EffectResult] = []
+        states: list[str] = []
+        for _ in range(repetitions):
+            if not self.client.budget.can_afford(4):
+                break
+            state, obs = self._reference_attempt(tester, owner, collection_path, field, value, target)
+            states.append(state)
+            if obs is not None:
+                t_obs.append(obs)
+            t_effects.append(
+                EffectResult(
+                    has_effect=state == "PERSISTED",
+                    kind="POST_ACTION",
+                    detail=f"REFERENCE_CREATE_{state}:{field}={target}",
+                    evidence_tags=(f"reference_create:{field}",) if state == "PERSISTED" else (),
+                )
+            )
+        common = {"control_ok": True, "identity_verified": True, "control_observation": ctrl_obs,
+                  "treatment_observations": tuple(t_obs), "treatment_effects": tuple(t_effects)}
+        if len(states) == repetitions and all(s == "PERSISTED" for s in states):
+            return ExperimentOutcome(status="EFFECT_REPRODUCED", reason="REFERENCE_CREATE_PERSISTED", **common)
+        if len(states) == repetitions and all(s == "REFUSED" for s in states):
+            return ExperimentOutcome(status="DENIED_REPRODUCED", reason="REFERENCE_CREATE_DENIED", **common)
+        return ExperimentOutcome(status="INCONSISTENT", reason="REFERENCE_CREATE_MIXED", **common)
+
+    def _reference_attempt(
+        self, actor: str, owner: str, collection_path: str, field: str, value: Any, target: str
+    ) -> tuple[str, Observation | None]:
+        """One create by ``actor`` with ``field`` set to ``value``: PERSISTED (the new record holds the reference),
+        IGNORED (created without it), REFUSED (the first request with the reference denied or rejected for that
+        field) or FAILED (no record, for another reason)."""
+        mark = len(self.client.ledger)
+        fx = self.fixtures.create_fixture(owner=actor, collection_path=collection_path, overrides={field: value})
+        sent = [o for o in self.client.ledger[mark:] if o.probe.actor == actor and o.probe.method != "GET"]
+        first = sent[0] if sent else None
+        if fx is None:
+            if first is not None and (
+                first.is_denied
+                or (
+                    first.status_code in (400, 422)
+                    and isinstance(first.probe.body, dict)
+                    and field in rejected_fields(first.probe.body, first.body_json, first.body_text or "")
+                )
+            ):
+                return "REFUSED", first
+            return "FAILED", first
+        try:
+            persisted = reference_held(fx.resource.body, field, target)
+            if not persisted:
+                persisted = (
+                    self._read_fk_value(
+                        fx.resource.item_path, f"GET {fx.resource.operation_path}", field, (actor, owner)
+                    )
+                    == target
+                )
+        finally:
+            if self.fixtures.has_delete_operation(fx.resource.item_path):
+                self.fixtures.cleanup(fx, fallback_actors=(owner,))
+        return ("PERSISTED" if persisted else "IGNORED"), (sent[-1] if sent else first)
+
+
+def reference_held(body: Any, field: str, target: str) -> bool:
+    """``body`` holds ``target`` under ``field`` (a scalar, a nested ``{"id": ...}``, or a list of either)."""
+    if extract_field_id(body, field) == target:
+        return True
+    source = unwrap_object(body) or {}
+    val = source.get(field)
+    if isinstance(val, list):
+        for x in val:
+            got = x.get("id", x.get("uuid")) if isinstance(x, dict) else x
+            if got is not None and not isinstance(got, bool) and str(got).strip() == target:
+                return True
+    return False

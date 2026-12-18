@@ -26,7 +26,7 @@ from falsifyrest.engine.fixture_payloads import (
     vary_value,
 )
 from falsifyrest.grounding.seed_pool import normalize_stem
-from falsifyrest.substrate.models import Observation, Operation, Probe, is_soft_error_obs
+from falsifyrest.substrate.models import Observation, Operation, Probe, Resource, is_soft_error_obs
 from falsifyrest.substrate.openapi import generate_multipart, generate_payload
 
 STAGES_NEEDING_ERROR = frozenset({"create_repair", "create_llm_repair"})
@@ -42,6 +42,7 @@ class DeepPayloads:
 
     seed_pool: Any
     client: Any
+    openapi: Any
     deep_payloads: bool
     _param_producers: dict[tuple[str, str], list[str]]
     _value_dictionary: dict[str, Any]
@@ -50,6 +51,36 @@ class DeepPayloads:
     _rejected_status: dict[tuple[str, str, str], int | None]
     _create_winners: dict[str, str]
     _sample_payloads: dict[str, dict[str, Any]]
+
+    def reference_creates(self, resource: Resource) -> list[tuple[Operation, str, Any]]:
+        """Creates without path parameters whose body has a reference field to ``resource``'s collection (a producer
+        edge, or a reference-named field of that collection's stem), each with the field and ``resource``'s id typed
+        for it (an id, never a slug). One field per create."""
+        if self.seed_pool is None or not resource.collection_path:
+            return []
+        pool = self.seed_pool
+        col = resource.collection_path.rstrip("/") or "/"
+        stems = pool.stems()
+        known = set(stems)
+        ref = pool.reference_id(resource.resource_id)
+        out: list[tuple[Operation, str, Any]] = []
+        for op in self.openapi.operations_by_method("POST"):
+            schema = op.request_schema
+            props = schema.get("properties") if isinstance(schema, dict) else None
+            if op.path_params or not isinstance(props, dict):
+                continue
+            for name, prop in props.items():
+                if not isinstance(prop, dict) or prop.get("readOnly"):
+                    continue
+                producers = {pp.rstrip("/") or "/" for pp in self._param_producers.get((op.key, name), ())}
+                stem_cols = {pp.rstrip("/") or "/" for pp in stems.get(normalize_stem(name), ())}
+                linked = col in producers or (
+                    not producers and col in stem_cols and self._is_reference(op, name, prop, None, known)
+                )
+                if linked and id_shaped(ref, prop):
+                    out.append((op, name, typed_reference(ref, prop)))
+                    break
+        return out
 
     def _path_references(self, op: Operation, concrete: str | None) -> dict[str, str]:
         """``{stem: id}`` of the parents the concrete request path names (``/projects/7/hooks`` -> ``{"project": "7"}``):

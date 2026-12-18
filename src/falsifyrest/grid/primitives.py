@@ -124,6 +124,57 @@ class CellExecutor(MutationCells):
             )
         return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
 
+    def execute_reference_create(
+        self,
+        *,
+        resource: Resource,
+        actor_name: str,
+        create_op: Operation,
+        field: str,
+        value: Any,
+    ) -> CellMeasurement:
+        """A create whose body field ``field`` references the owner's record ``resource`` (``POST /notes`` with
+        ``folderId`` = the owner's folder), the owner's own create with that reference being the control."""
+        cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.BY_ID.value, state=StateChange.DEFAULT, action=Action.WRITE)
+        if not self.disposable:
+            return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="REFERENCE_CREATE_UNAVAILABLE")
+        outcome = self.runner.run_reference_create(
+            owner=resource.owner,
+            tester=actor_name,
+            collection_path=create_op.path,
+            field=field,
+            value=value,
+            disposable=self.disposable,
+        )
+        if outcome.reproduced_effect:
+            return CellMeasurement(
+                cell,
+                actor_name,
+                CellOutcome.SHOWN,
+                statuses=outcome.treatment_statuses,
+                detail="REFERENCE_CREATE_REPRODUCED",
+                evidence_tags=outcome.evidence_tags,
+            )
+        if outcome.reproduced_denial:
+            anchor = Anchor(
+                kind="SERVER_REFUSAL",
+                source=ScopeEvidenceSource.SERVER_REFUSAL,
+                operation=create_op.key,
+                actor=actor_name,
+                statuses=outcome.treatment_statuses,
+                detail=f"create {create_op.key} referencing {resource.resource_id} through {field} denied repeatedly",
+            )
+            return CellMeasurement(
+                cell,
+                actor_name,
+                CellOutcome.WITHHELD,
+                anchor=anchor,
+                statuses=outcome.treatment_statuses,
+                detail="REFERENCE_CREATE_DENIED",
+            )
+        return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses,
+                               detail=outcome.reason)
+
     def _deep_action_body(
         self, action_op: Operation, owner: str, body: Any, seed: str
     ) -> tuple[Any, dict[str, tuple[str, bytes, str]] | None]:

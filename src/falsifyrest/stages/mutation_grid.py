@@ -20,6 +20,7 @@ from falsifyrest.grounding.routes import find_association_pairs, find_item_opera
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.safety import is_protected_operation
+from falsifyrest.priors.vocabulary import AUTH_FLOW_PATH_RE
 from falsifyrest.stages.hypothesis_scheduler import HypothesisTracker, pick_directed
 from falsifyrest.stages.selection import resolve_assoc_child_ids, split_tester_rounds
 from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, RequestBudget
@@ -113,6 +114,7 @@ class _MutationPlan:
     del_req_auth: bool | None
     post_actions: list[Operation] = field(default_factory=list)
     assoc_pairs: list[Any] = field(default_factory=list)
+    ref_creates: list[tuple[Operation, str, Any]] = field(default_factory=list)
 
 
 class _MutationPass:
@@ -183,7 +185,41 @@ class _MutationPass:
             del_req_auth=del_req_auth,
             post_actions=find_item_post_actions(self.openapi, resource.operation_path, priors=self.priors),
             assoc_pairs=find_association_pairs(self.openapi, resource.operation_path),
+            ref_creates=self._reference_creates(resource),
         )
+
+    def _reference_creates(self, resource: Resource) -> list[tuple[Operation, str, Any]]:
+        """Deep grounding: the creates whose body references this seed's collection (not protected, not an
+        identity or auth-flow route)."""
+        if not getattr(self.config.grid, "deep_grounding", False):
+            return []
+        protected = self.config.safety.protected_operations
+        return [
+            (op, name, value)
+            for op, name, value in self.executor.fixtures.reference_creates(resource)
+            if not is_protected_operation("POST", op.path, explicit_protected=protected)
+            and not self.priors.is_self_identity_path(op.path)
+            and not AUTH_FLOW_PATH_RE.search(op.path)
+        ]
+
+    def _open_reference_creates(
+        self, resource: Resource, plan: _MutationPlan, tester_name: str
+    ) -> list[tuple[tuple[str, str, str], tuple[str, str, str], Operation, str, Any]]:
+        """The reference creates still to run for this (seed, tester): one case per create and tenant relation (same
+        tenant, another tenant, none), so the owner's record is referenced by a peer of its tenant and by an actor
+        of another; none for an owner whose own create with the reference failed."""
+        owner = self.client.actors.get(resource.owner)
+        tester = self.client.actors.get(tester_name)
+        o_t, t_t = getattr(owner, "tenant", None), getattr(tester, "tenant", None)
+        rel = "none" if o_t is None or t_t is None else ("same" if o_t == t_t else "diff")
+        out: list[tuple[tuple[str, str, str], tuple[str, str, str], Operation, str, Any]] = []
+        for op, name, value in plan.ref_creates:
+            pair_key = ("REFCREATE", op.key, f"{resource.owner}->{tester_name}")
+            rel_key = ("REFCREATE", op.key, rel)
+            ctrl_key = ("REFCREATE_CONTROL_FAILED", op.key, resource.owner)
+            if not any(k in self.tested for k in (pair_key, rel_key, ctrl_key)):
+                out.append((pair_key, rel_key, op, name, value))
+        return out
 
     def anonymous_delete(self, resource: Resource, plan: _MutationPlan) -> None:
         if not (self.has_anon and self.config.grid.enable_write_delete and plan.del_op is not None):
@@ -207,6 +243,7 @@ class _MutationPass:
             self._delete_case(resource, plan, tester)
             self._post_action_cases(resource, plan, tester)
             self._association_cases(resource, plan, tester)
+            self._reference_create_cases(resource, plan, tester)
         self._lifecycle_case(resource, tester, rnd)
 
     def _write_cases(self, resource: Resource, plan: _MutationPlan, tester: Any, rnd: str | int) -> None:
@@ -291,6 +328,30 @@ class _MutationPass:
             )
             self._append(pa_ev)
 
+    def _reference_create_cases(self, resource: Resource, plan: _MutationPlan, tester: Any) -> None:
+        """The tester sends a create referencing the owner's record, after the owner's own create with it."""
+        for pair_key, rel_key, create_op, name, value in self._open_reference_creates(resource, plan, tester.name):
+            ctrl_key = ("REFCREATE_CONTROL_FAILED", create_op.key, resource.owner)
+            if ctrl_key in self.tested:
+                continue
+            if not self.budget.can_afford(30):
+                return
+            self.tested.add(pair_key)
+            ev = self.resolver.resolve_reference_create_case(
+                resource=resource,
+                tester_name=tester.name,
+                create_op=create_op,
+                field=name,
+                value=value,
+                spec_requires_auth=create_op.requires_auth,
+                declared_channels=self.declared_channels,
+            )
+            if str(ev.detail or "").startswith("REFERENCE_CONTROL_"):
+                self.tested.add(ctrl_key)  # the owner cannot create with its own record: no case for this owner
+                continue
+            self.tested.add(rel_key)
+            self._append(ev)
+
     def _association_cases(self, resource: Resource, plan: _MutationPlan, tester: Any) -> None:
         for assoc_tpl, post_assoc, del_assoc in plan.assoc_pairs:
             tpl_parts = [p for p in assoc_tpl.strip("/").split("/") if p]
@@ -366,6 +427,7 @@ class _MutationPass:
             keys += [("WRITE", resource.operation_path, pair, next(iter(c.keys()), f"f{i}"))
                      for i, c in enumerate(plan.write_mutations)]
         keys += [(op.key, resource.operation_path, pair) for op in plan.post_actions]
+        keys += [k[0] for k in self._open_reference_creates(resource, plan, name)]
         if resource.operation_path in self.lifecycle_pairs and self.config.grid.enable_lifecycle_revoke:
             keys.append(("LIFECYCLE", resource.operation_path, pair))
         return any(k not in self.tested for k in keys)
@@ -398,6 +460,7 @@ class _MutationPass:
             self.tested.add(("WRITE", resource.operation_path, pair, next(iter(c.keys()), f"f{i}")))
         for op in plan.post_actions:
             self.tested.add((op.key, resource.operation_path, pair))
+        self.tested.update(("REFCREATE", op.key, pair) for op, _n, _v in plan.ref_creates)
         self.tested.add(("LIFECYCLE", resource.operation_path, pair))
 
     def directed(self, balanced_resources: list[Resource]) -> None:
