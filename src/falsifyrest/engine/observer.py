@@ -176,6 +176,17 @@ def _is_sub_read_of(obs: Observation, resource: Resource) -> bool:
     return bool(segs) and segs[-1] != resource.resource_id and resource.resource_id in segs[:-1]
 
 
+def _names_qualified(body: Any, resource_id: str, obs: Observation) -> bool:
+    """``body`` is one object whose ``name`` is ``<qualifier>/<resource_id>`` and the request path names the
+    qualifier too (so a same-named record under another parent never matches)."""
+    name = body.get("name") if isinstance(body, dict) else None
+    if not resource_id or not isinstance(name, str) or not name.strip().endswith(f"/{resource_id}"):
+        return False
+    qualifier = [q for q in name.strip()[: -len(resource_id) - 1].split("/") if q]
+    segs = set(obs.probe.path.split("?", 1)[0].split("/"))
+    return bool(qualifier) and all(q in segs for q in qualifier) and resource_id in segs
+
+
 def _sub_read_content(body_json: Any) -> Any | None:
     """What a sub-read shows: its records when it is a collection (the envelope's paging and timestamps are not
     content), else the object itself; None when there is nothing in it."""
@@ -190,7 +201,8 @@ class EffectObserver:
 
     ``sub_read_content`` (deep grounding): a sub-read of a record (``GET /things/{id}/summary``) whose JSON never
     names the record's id still shows the record when it is non-empty; another actor's read counts only when its
-    content equals the owner's (the rule downloads already follow). Off by default.
+    content equals the owner's (the rule downloads already follow). A record read by its short name also matches a
+    body whose ``name`` is ``<qualifier>/<short name>``. Both off by default.
     """
 
     def __init__(self, *, sub_read_content: bool = False) -> None:
@@ -237,6 +249,10 @@ class EffectObserver:
                 # A path that names no record (``/posts/export``) says nothing about this one.
                 return EffectResult(True, "READ", matched_resource=True, fingerprint=fp, detail="OPAQUE_CONTENT")
 
+        if not matched and self.sub_read_content and obs.is_json and not collection_mode:
+            # A record addressed by its short name may carry only its qualified name (``<parent>/<name>``), the
+            # same rule a listing item already gets (``collection_contains_item_id``).
+            matched = _names_qualified(unwrap_object(obs.body_json), expected_resource.resource_id, obs)
         if not matched and self.sub_read_content and obs.is_json and _is_sub_read_of(obs, expected_resource):
             content = _sub_read_content(obs.body_json)
             content_fp = canonical_fingerprint(content) if content is not None else ""

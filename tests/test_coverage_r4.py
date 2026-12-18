@@ -290,3 +290,18 @@ def test_sub_read_case_gets_a_tester_measurement_instead_of_a_failed_control() -
         outcomes[flag] = (evs[0].operation, evs[0].primary_outcome)
     assert outcomes[True] == ("GET /orgs/{ref}/summary", CellOutcome.WITHHELD)
     assert outcomes[False][1] != CellOutcome.WITHHELD
+
+
+def test_a_record_read_by_short_name_matches_its_qualified_name_only_under_the_same_parent() -> None:
+    from falsifyrest.engine.observer import EffectObserver
+    from falsifyrest.substrate.models import Resource
+
+    res = Resource("web", "alice", "/orgs/{o}/repos/{r}", "/orgs/acme/repos/web", "/orgs/acme/repos",
+                   parent_id="acme", parent_path="/orgs/acme")
+    body = {"id": 9, "name": "acme/web", "artifact_count": 2}
+    assert not EffectObserver().observe_read(_obs("/orgs/acme/repos/web", body), expected_resource=res).has_effect
+    on = EffectObserver(sub_read_content=True)
+    assert on.observe_read(_obs("/orgs/acme/repos/web", body), expected_resource=res).has_effect
+    # the same short name under another parent is another record
+    other = {"id": 10, "name": "globex/web"}
+    assert not on.observe_read(_obs("/orgs/acme/repos/web", other), expected_resource=res).has_effect
