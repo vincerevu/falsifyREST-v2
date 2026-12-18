@@ -585,3 +585,20 @@ def json_copy(value: Any) -> Any:
     import copy
 
     return copy.deepcopy(value)
+
+
+def hal_fill_missing(body: dict[str, Any], error_body: Any, schema: Any, seed: str) -> dict[str, Any] | None:
+    """Deep payloads: a HAL error that names a blank or required plain attribute the body leaves out (``Name can't be
+    blank``) gets a value: generated from the attribute's schema when declared, a text value when the operation
+    declares no body schema at all. None when nothing applies."""
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    out = dict(body)
+    for attr, _ident, msg in hal_errors(error_body):
+        if "." in attr or attr in out or not _MISSING_LINK_RE.search(msg):
+            continue
+        if isinstance(props, dict) and isinstance(props.get(attr), dict):
+            value = generate_payload(props[attr], seed=f"{seed}_{attr}")
+            out[attr] = value if value is not None else f"{attr}-{seed}"
+        elif not props:
+            out[attr] = f"{attr}-{seed}"
+    return out if out != body else None

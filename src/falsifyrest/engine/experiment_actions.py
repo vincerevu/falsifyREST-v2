@@ -9,7 +9,7 @@ from falsifyrest.engine.experiment_support import (
     ExperimentOutcome,
     summarize_trials,
 )
-from falsifyrest.engine.fixture_payloads import deep_error_repair, repair_rejected_body
+from falsifyrest.engine.fixture_payloads import deep_error_repair, hal_fill_missing, repair_rejected_body
 from falsifyrest.engine.observer import EffectResult
 from falsifyrest.substrate.http_client import ProtectedOperationError
 from falsifyrest.substrate.models import Observation, Probe, is_soft_error_obs
@@ -257,6 +257,8 @@ class ActionExperiments(DeleteExperiments):
             body, obs.body_json, obs.body_text, status=obs.status_code, schema=action_op.request_schema,
             seed=f"act_{self._seq}", pick_reference=self.fixtures._pick_reference(action_op, owner, path),
         )
+        if repaired is None and obs.status_code in (400, 422):
+            repaired = hal_fill_missing(body, obs.body_json, action_op.request_schema, f"act_{self._seq}")
         if repaired is None and (obs.status_code or 0) >= 500:
             refs = self.fixtures._optional_references(action_op, owner, body, path)
             repaired = {**body, **refs} if refs else None

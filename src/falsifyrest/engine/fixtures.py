@@ -26,6 +26,7 @@ from falsifyrest.engine.fixture_payloads import (
     clone_seed_body_for_create,
     coerce_fk_value,
     deep_error_repair,
+    hal_fill_missing,
     is_fk_field,
     rejected_fields,
     repair_payload_from_error,
@@ -348,6 +349,8 @@ class FixtureManager(DeepPayloads):
                 )
             if body is None:
                 body = repair_payload_from_error(basis, last_error, op.request_schema, self.seed_pool, owner, seed)
+            if body is None and self.deep_payloads and isinstance(basis, dict):
+                body = hal_fill_missing(basis, last_error, op.request_schema, seed)
             if body is not None and self.deep_payloads and isinstance(basis, dict):
                 body = {k: v for k, v in body.items() if k in basis or k not in NON_FIELD_ERROR_KEYS}
             if body is None:

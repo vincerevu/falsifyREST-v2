@@ -714,3 +714,64 @@ def test_owner_filter_on_a_listing_points_at_another_owner() -> None:
         found[deep] = cases
     assert not found[False]
     assert {c.case_id for c in found[True]} == {"qfk:GET /docs:owner_id:d1:bob", "qfk:GET /docs:owner_id:d2:alice"}
+
+
+def test_blank_attribute_named_by_a_hal_error_is_filled_for_an_action_without_a_body_schema() -> None:
+    from falsifyrest.engine.fixture_payloads import hal_fill_missing
+
+    err = {"_type": "Error", "errorIdentifier": "urn:x:PropertyConstraintViolation", "message": "Name can't be blank.",
+           "_embedded": {"details": {"attribute": "name"}}}
+    filled = hal_fill_missing({}, err, None, "act_3")
+    assert filled is not None and isinstance(filled["name"], str) and filled["name"]
+    declared = hal_fill_missing({}, err, {"type": "object", "properties": {"name": {"type": "string"}}}, "s")
+    assert declared is not None and "name" in declared
+    # an attribute the declared schema does not have is not invented; a present one is not overwritten
+    assert hal_fill_missing({}, err, {"type": "object", "properties": {"title": {"type": "string"}}}, "s") is None
+    assert hal_fill_missing({"name": "x"}, err, None, "s") is None
+
+
+HAL_ACTION_SPEC = _spec({
+    "/boards": {"get": {"responses": _OK}, "post": {"requestBody": _body({"title": {"type": "string"}}, ["title"]),
+                                                    "responses": _CREATED}},
+    "/boards/{id}": {"get": {"responses": _OK}, "delete": {"responses": _OK}},
+    "/boards/{id}/rename": {"post": {"responses": _OK}},
+})
+
+
+def _hal_board_server():
+    boards: dict[str, dict[str, Any]] = {}
+    blank = {"_type": "Error", "errorIdentifier": "urn:x:PropertyConstraintViolation",
+             "message": "Name can't be blank.", "_embedded": {"details": {"attribute": "name"}}}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        parts = [p for p in req.url.path.split("/") if p]
+        if req.method == "POST" and parts == ["boards"]:
+            bid = f"b{len(boards) + 1}"
+            boards[bid] = {"id": bid, "title": json.loads(req.content)["title"], "name": None}
+            return httpx.Response(201, json=boards[bid])
+        board = boards.get(parts[1]) if len(parts) > 1 else None
+        if board is None:
+            return httpx.Response(404)
+        if req.method == "GET":
+            return httpx.Response(200, json=board)
+        if req.method == "DELETE":
+            boards.pop(board["id"])
+            return httpx.Response(204)
+        name = json.loads(req.content or b"{}").get("name")
+        if not name:
+            return httpx.Response(422, json=blank)
+        board["name"] = name
+        return httpx.Response(200, json=board)
+    return handler
+
+
+def test_action_without_a_body_schema_gets_the_attribute_its_hal_error_names() -> None:
+    ok: dict[bool, bool] = {}
+    for deep in (False, True):
+        client, _b, _p, _f, executor, _r = _stack(HAL_ACTION_SPEC, _hal_board_server(), deep=deep)
+        res = Resource("b0", "alice", "/boards/{id}", "/boards/b0", "/boards", body={"title": "seed"})
+        executor.execute_post_action(resource=res, actor_name="bob",
+                                     action_op=HAL_ACTION_SPEC.get("POST", "/boards/{id}/rename"))
+        ctrl = [o for o in client.ledger if o.probe.actor == "alice" and o.probe.path.endswith("/rename")]
+        ok[deep] = any(o.status_code == 200 for o in ctrl)
+    assert ok == {False: False, True: True}
