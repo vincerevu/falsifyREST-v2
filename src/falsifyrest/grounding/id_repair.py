@@ -60,11 +60,10 @@ def repair_alternate_identifiers(
     field of the same object, re-address every seed of that route by that field. One trial seed per route.
 
     ``deep`` widens the trial: every item route is tried, 400/422/410 count as "not addressed", every identifier-like
-    field (``name``, ``slug``, ``uuid``, ``<entity>_id`` ...) is a candidate, and when the recorded owner's own read
-    did not address the record (400/404/410/422), no field works, and another actor reads the same address, the
-    seed is re-owned by that actor. A seed its recorded owner reads is never re-owned: another actor's successful
-    read of it is visibility (the very thing the grids test), not ownership. The field that worked is remembered
-    per route in ``pool.binding_fields``. Returns the number of seeds re-addressed or re-owned."""
+    field (``name``, ``slug``, ``uuid``, ``<entity>_id`` ...) is a candidate. A seed is never re-owned: another
+    actor's successful read of it is visibility (the very thing the grids test), not ownership, so no other actor is
+    asked to read it here. The field that worked is remembered per route in ``pool.binding_fields``. Returns the
+    number of seeds re-addressed."""
     by_op: dict[str, list[Resource]] = defaultdict(list)
     for res in pool.all_resources():
         if not res.operation_path.rstrip("/").endswith("}"):
@@ -79,8 +78,6 @@ def repair_alternate_identifiers(
         query = queries.queries_for(f"GET {op_path}", trial.owner)
         unbound, key = _working_key(client, trial, query, next_probe_id, deep=deep)
         if key is None:
-            if deep and unbound:
-                repaired += _reassign_owner(client, pool, seeds, query, next_probe_id)
             continue
         pool.binding_fields[op_path] = key
         for res in seeds:
@@ -89,23 +86,6 @@ def repair_alternate_identifiers(
                 pool.replace(res, replace(res, resource_id=value, item_path=_swap_last_segment(res.item_path, value)))
                 repaired += 1
     return repaired
-
-
-def _reassign_owner(client: HTTPClient, pool: SeedPool, seeds: list[Resource], query: dict[str, Any], next_probe_id: Any) -> int:
-    """The trial seed reads 4xx for its recorded owner but 2xx for another actor: that actor owns the route's seeds."""
-    trial = seeds[0]
-    others = [a.name for a in client.actors.values() if not a.anonymous and a.name != trial.owner][:2]
-    for name in others:
-        if not client.budget.can_afford(1):
-            return 0
-        try:
-            obs = client.send(Probe(next_probe_id("idowner"), name, "GET", trial.item_path, query=query, tag="acquisition"))
-        except ProtectedOperationError:
-            return 0
-        if obs.is_2xx and obs.is_json and not obs.is_html:
-            pool.replace(trial, replace(trial, owner=name))
-            return 1
-    return 0
 
 
 def _working_key(

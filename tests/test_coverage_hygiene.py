@@ -72,17 +72,22 @@ def test_deep_repair_never_reowns_a_seed_its_owner_reads() -> None:
     assert [who for who, _ in sent] == ["owner_a"]  # no cross-actor ownership probes at all
 
 
-def test_deep_repair_reowns_only_when_the_owners_own_read_does_not_address_the_record() -> None:
+def test_deep_repair_never_reowns_even_when_the_owners_read_does_not_address_the_record() -> None:
+    """Reading an object is not evidence of owning it (author decision 2026-12-18): no actor other than the recorded
+    owner is asked to read the seed, and its owner never changes, even when the owner's own read is a 404."""
     pool = SeedPool()
     pool.add(Resource("5", "a", "/repos/{ref}", "/repos/5", "/repos", body={"id": 5, "name": "web"}))
+    sent: list[str] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
-        who = req.headers.get("x-actor")
+        who = req.headers.get("x-actor", "")
+        sent.append(who)
         return httpx.Response(200, json={"id": 5}) if (who == "b" and req.url.path == "/repos/5") else httpx.Response(404, json={})
 
     with _client(_spec({"/repos/{ref}": {"get": {"responses": _OK}}}), handler, actors=("a", "b")) as client:
         repair_alternate_identifiers(client=client, pool=pool, queries=QueryCarrier(), next_probe_id=_seq(), deep=True)
-    assert pool.all_resources()[0].owner == "b"
+    assert pool.all_resources()[0].owner == "a"
+    assert "b" not in sent
 
 
 # --- deep paging: reaching an object on a later page is not ownership (vikunja VK-04/05/09) -----------------------

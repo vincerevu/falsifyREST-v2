@@ -324,19 +324,6 @@ def test_deep_repair_readdresses_by_name_and_remembers_the_field() -> None:
     assert pool.binding_fields == {"/repos/{ref}": "name"}
 
 
-def test_deep_repair_reowns_a_seed_another_actor_can_read() -> None:
-    pool = SeedPool()
-    pool.add(Resource("5", "a", "/repos/{ref}", "/repos/5", "/repos", body={"id": 5, "name": "web"}))
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        who = req.headers.get("x-actor")
-        return httpx.Response(200, json={"id": 5}) if (who == "b" and req.url.path == "/repos/5") else httpx.Response(404, json={})
-
-    with _client(_spec({"/repos/{ref}": {"get": {"responses": _OK}}}), handler, actors=("a", "b")) as client:
-        repair_alternate_identifiers(client=client, pool=pool, queries=QueryCarrier(), next_probe_id=_seq(), deep=True)
-    assert pool.all_resources()[0].owner == "b"
-
-
 def test_shallow_repair_is_unchanged_for_name_fields() -> None:
     pool = SeedPool()
     pool.add(Resource("5", "a", "/repos/{ref}", "/repos/5", "/repos", body={"id": 5, "name": "web"}))
