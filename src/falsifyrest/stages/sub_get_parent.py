@@ -24,6 +24,15 @@ def _is_empty(body: object) -> bool:
     return body in (None, {}, "", [])
 
 
+def _nonempty_key(sub_key: str, owner: str) -> tuple[str, str]:
+    return (sub_key, "\x00nonempty:" + owner)
+
+
+def owner_control_nonempty(chosen: dict[tuple[str, str], Resource], sub_key: str, owner: str) -> bool:
+    """True once some tried parent's sub-read returned content to ``owner`` (recorded by pick_nonempty_parent)."""
+    return _nonempty_key(sub_key, owner) in chosen
+
+
 def pick_nonempty_parent(
     *,
     client: HTTPClient,
@@ -56,6 +65,7 @@ def pick_nonempty_parent(
             break
         if obs.is_2xx and obs.is_json and not _is_empty(obs.body_json):
             picked = parent
+            chosen[_nonempty_key(sub_key, resource.owner)] = parent
             break
     chosen[memo_key] = picked
     return picked

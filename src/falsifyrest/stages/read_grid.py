@@ -12,12 +12,12 @@ from falsifyrest.grid.axes import (
 )
 from falsifyrest.grid.resolver import GridResolver
 from falsifyrest.grid.resolver_support import GridEvidence
-from falsifyrest.grounding.routes import find_item_sub_gets, match_normalized_prefix
+from falsifyrest.grounding.routes import find_item_operation, find_item_sub_gets, match_normalized_prefix
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.stages.hypothesis_scheduler import HypothesisTracker, pick_directed
 from falsifyrest.stages.selection import is_tester_own_identity_record, split_tester_rounds
-from falsifyrest.stages.sub_get_parent import pick_nonempty_parent, sub_path
+from falsifyrest.stages.sub_get_parent import owner_control_nonempty, pick_nonempty_parent, sub_path
 from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
@@ -214,6 +214,13 @@ def _sub_target(
         trailing_slash=sub_op.path.endswith("/"),
         chosen=sub_parents,
     )
+    if _coverage_only_sub_get(client, sub_op, sub_tail) and not owner_control_nonempty(
+        sub_parents, sub_op.key, resource.owner
+    ):
+        # A sub-read only the coverage extensions reach (a multi-segment tail, a child collection) whose owner
+        # control is empty (null, {}, []) on every parent tried shows nothing of the object: a tester's identical
+        # empty 2xx would be read as access. It is not measured.
+        return None
     sub_res = Resource(
         resource_id=parent.resource_id,
         owner=parent.owner,
@@ -229,6 +236,14 @@ def _sub_target(
     if parent_q:
         queries.record(sub_op.key, parent.owner, parent_q)
     return parent, sub_res
+
+
+def _coverage_only_sub_get(client: HTTPClient, sub_op: Any, sub_tail: str) -> bool:
+    """Sub-reads the baseline did not measure: several literal segments, or a child collection with an item route."""
+    if "/" in sub_tail:
+        return True
+    spec = getattr(client, "openapi", None)
+    return spec is not None and find_item_operation(spec, sub_op.path) is not None
 
 
 @dataclass
