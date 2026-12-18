@@ -30,6 +30,7 @@ from falsifyrest.grounding.llm_proposer import LLMProposer
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.safety import is_protected_operation
+from falsifyrest.stages.anchor_seek import AnchorSeekReport, bracketed_operations, stage_anchor_seek
 from falsifyrest.stages.coverage_cases import stage_anonymous_create_cases, stage_listing_read_cases
 from falsifyrest.stages.cross_parent import (
     stage_cross_parent_and_fk_read,
@@ -39,6 +40,7 @@ from falsifyrest.stages.fk_injection import (
 )
 from falsifyrest.stages.global_oracles import stage_global_oracles
 from falsifyrest.stages.grounding import stage_grounding
+from falsifyrest.stages.hypothesis_scheduler import hypothesis_coverage
 from falsifyrest.stages.mutation_grid import (
     seed_private_owner_filter_fixtures,
     stage_mutation_grid,
@@ -161,6 +163,10 @@ def run_scan(
         temp_seed_fixtures: list[ProvisionedFixture] = []
         ownership_fixtures: list[ProvisionedFixture] = []
         ownership_report = OwnershipReport(skipped="not_run")
+        evidence_sink: dict[int, Any] | None = {} if config.grid.anchor_seeking else None
+        anchor_report = AnchorSeekReport(enabled=False)
+        pre_grid_spent = 0
+        executor: CellExecutor | None = None
         try:
             verified_identities, declared_channels, lifecycle_pairs = stage_grounding(
                 config=config,
@@ -188,6 +194,10 @@ def run_scan(
                 )
             )
 
+            # Pre-grid synthesis stages spend before the grid passes start; the pass caps below are shifted by what
+            # they spent, so synthesis never starves the read or mutation pass (any later pre-grid synthesis stage
+            # belongs between this mark and ``pre_grid_spent``).
+            pre_grid_mark = budget.used
             if config.grid.ownership_budget_share > 0:
                 ownership_report, ownership_fixtures = synthesize_ownership(
                     client=client,
@@ -202,6 +212,7 @@ def run_scan(
                     disposable=config.target.disposable,
                 )
 
+            pre_grid_spent = budget.used - pre_grid_mark
             executor = CellExecutor(
                 client=client,
                 openapi=openapi,
@@ -268,6 +279,7 @@ def run_scan(
             # probes, fixtures) can spend the whole absolute 45% and leave the later-sorted operations unmeasured.
             pass1_req_cap = (
                 max(int(budget.limit * 0.45), min(budget.used + int(budget.limit * 0.25), int(budget.limit * 0.6)))
+                + pre_grid_spent
                 if config.target.disposable
                 else None
             )
@@ -292,9 +304,15 @@ def run_scan(
                 pool=pool,
                 breadth_first=config.grid.coverage_first,
                 child_collections=config.grid.deep_grounding,
+                hypothesis_scheduling=config.grid.hypothesis_scheduling,
+                evidence_sink=evidence_sink,
             )
             if config.target.disposable:
-                mutation_req_cap = int(budget.limit * 0.78) if config.grid.enable_write_delete else None
+                mutation_req_cap = (
+                    min(budget.limit, int(budget.limit * 0.78) + pre_grid_spent)
+                    if config.grid.enable_write_delete
+                    else None
+                )
                 stage_mutation_grid(
                     config=config,
                     balanced_resources=balanced_resources,
@@ -311,6 +329,7 @@ def run_scan(
                     lifecycle_pairs=lifecycle_pairs,
                     cases=cases,
                     mutation_request_cap=mutation_req_cap,
+                    evidence_sink=evidence_sink,
                 )
                 if config.grid.enable_write_delete:
                     stage_fk_injection(
@@ -345,6 +364,19 @@ def run_scan(
                 fixtures.cleanup(tfx)
             cleanup_synthesized(fixtures, ownership_fixtures, ownership_report)
 
+        if evidence_sink is not None and executor is not None:
+            anchor_report = stage_anchor_seek(
+                client=client,
+                openapi=openapi,
+                pool=pool,
+                executor=executor,
+                budget=budget,
+                deadline=deadline,
+                cases=cases,
+                evidence=evidence_sink,
+                budget_share=config.grid.anchor_budget_share,
+            )
+
         stage_global_oracles(
             config=config,
             client=client,
@@ -378,6 +410,12 @@ def run_scan(
         "state_reset": config.state_reset,
         "ownership_matrix": ownership_report.to_dict(),
         "grounding": {"binding_fields": dict(pool.binding_fields), "bound_queries": dict(pool.bound_queries)},
+        "pre_grid_spent": pre_grid_spent,
+        "hypothesis_coverage": hypothesis_coverage(cases, client.actors),
+        "anchor_seeking": {
+            **anchor_report.to_dict(),
+            "bracketing": bracketed_operations(client.ledger, actors=client.actors, pool=pool),
+        },
     }
     output_paths = write_run_outputs(
         output_dir=config.output_dir,

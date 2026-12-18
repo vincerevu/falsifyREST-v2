@@ -54,6 +54,14 @@ class GridConfig:
     deep_grounding: bool = False
     # Share of the request budget the ownership synthesis stage may spend (0 disables it).
     ownership_budget_share: float = 0.0
+    # Hypothesis-directed depth: after the breadth round, the (object, tester) pairs whose outcome splits the intents
+    # still alive for the object are measured first (``stages/hypothesis_scheduler.py``). Off for a hand-built
+    # ``GridConfig`` (fixed rounds 0/1), on for a YAML config, so either schedule can be run for an ablation.
+    hypothesis_scheduling: bool = False
+    # Refusal-anchor seeking after the grid passes (``stages/anchor_seek.py``), spending at most
+    # ``anchor_budget_share`` of the request budget. Off for a hand-built ``GridConfig``, on for a YAML config.
+    anchor_seeking: bool = False
+    anchor_budget_share: float = 0.08
 
 
 @dataclass(frozen=True)
@@ -276,6 +284,12 @@ def load_config(
         budget=budget,
         llm=llm,
         safety=safety,
-        grid=GridConfig(coverage_first=True, deep_grounding=True, ownership_budget_share=0.06),
+        grid=GridConfig(
+            coverage_first=True,
+            deep_grounding=True,
+            ownership_budget_share=0.06,
+            hypothesis_scheduling=True,
+            anchor_seeking=True,
+        ),
         state_reset=raw.get("state_reset"),
     )

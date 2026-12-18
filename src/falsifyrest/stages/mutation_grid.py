@@ -1,6 +1,9 @@
 """Stage 3, pass 2: write, delete and state cases on fresh fixtures."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+from typing import Any
+
 from falsifyrest.config import RunConfig
 from falsifyrest.engine.fixture_payloads import ProvisionedFixture
 from falsifyrest.engine.fixtures import FixtureManager
@@ -11,16 +14,19 @@ from falsifyrest.grid.axes import (
 )
 from falsifyrest.grid.primitives import CellExecutor
 from falsifyrest.grid.resolver import GridResolver
+from falsifyrest.grid.resolver_support import GridEvidence
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.routes import find_association_pairs, find_item_operation, find_item_post_actions
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.safety import is_protected_operation
+from falsifyrest.stages.hypothesis_scheduler import HypothesisTracker, pick_directed
 from falsifyrest.stages.selection import resolve_assoc_child_ids, split_tester_rounds
 from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
     CaseResult,
+    Operation,
     Resource,
     unwrap_object,
 )
@@ -47,23 +53,31 @@ def stage_mutation_grid(
     lifecycle_pairs: dict[str, LifecycleGrantPair],
     cases: list[CaseResult],
     mutation_request_cap: int | None = None,
+    evidence_sink: dict[int, GridEvidence] | None = None,
 ) -> None:
     """Stage 3 Pass 2: Multi-field WRITE/PUT, DELETE, POST sub-actions, 2-param associations, and C4 Lifecycle.
 
     Coverage first: the ``breadth`` round runs one tester on one seed of every operation, one field per update, before
     any operation is measured a second time; rounds 0 and 1 then add the anonymous delete, the other fields, the
     remaining testers and the lifecycle cells. A request cap therefore costs depth, not whole operations.
+
+    With ``grid.hypothesis_scheduling`` rounds 0 and 1 are replaced by hypothesis-directed depth over the same
+    (seed, tester) bundles: the bundles whose tester splits the alive intents of the seed's update or delete go first.
     """
-    tested_mutation_ops: set[tuple[str, str, str]] = set()
-    has_anon = "anonymous" in client.actors
-
-    def _mutation_cap_reached() -> bool:
-        return mutation_request_cap is not None and budget.used >= mutation_request_cap
-
-    for rnd in (("breadth", 0, 1) if config.grid.coverage_first else (0, 1)):
+    mp = _MutationPass(
+        config=config, client=client, openapi=openapi, budget=budget, deadline=deadline, pool=pool,
+        identity=identity, priors=priors, executor=executor, resolver=resolver,
+        declared_channels=declared_channels, lifecycle_pairs=lifecycle_pairs, cases=cases,
+        mutation_request_cap=mutation_request_cap, evidence_sink=evidence_sink,
+    )
+    directed = bool(getattr(config.grid, "hypothesis_scheduling", False))
+    rounds: tuple[str | int, ...] = ("breadth", 0, 1) if config.grid.coverage_first else (0, 1)
+    if directed:
+        rounds = ("breadth",) if config.grid.coverage_first else ()
+    for rnd in rounds:
         seen_ops: set[str] = set()
         for resource in balanced_resources:
-            if _mutation_cap_reached():
+            if mp.cap_reached():
                 return
             if not resource.collection_path:
                 continue
@@ -71,187 +85,361 @@ def stage_mutation_grid(
                 if resource.operation_path in seen_ops:
                     continue
                 seen_ops.add(resource.operation_path)
-            item_op = openapi.get("GET", resource.operation_path)
-            req_auth = item_op.requires_auth if item_op else None
-            other_actors = [a for a in client.actors.values() if not a.anonymous and a.name != resource.owner]
-            first, rest = split_tester_rounds(client.actors.get(resource.owner), other_actors)
-            write_method, write_mutations = executor.pick_write_mutations(resource, max_fields=config.grid.max_write_fields)
-            resolved_write = (
-                executor.fixtures.resolve_update_op(resource.item_path, method=write_method) if write_method else None
-            )
-            write_op = resolved_write[2] if resolved_write is not None else None
-            if (
-                write_method
-                and write_op is not None
-                and is_protected_operation(write_method, write_op.path, explicit_protected=config.safety.protected_operations)
-            ):
-                write_method, write_mutations, write_op = None, [], None
-            write_req_auth = write_op.requires_auth if write_op else req_auth
-            resolved_del = executor.fixtures.resolve_delete_op(resource.item_path)
-            del_op = resolved_del[1] if resolved_del is not None else None
-            if del_op is not None and is_protected_operation(
-                "DELETE", del_op.path, explicit_protected=config.safety.protected_operations
-            ):
-                del_op = None
-            del_req_auth = del_op.requires_auth if del_op else req_auth
-            post_actions = find_item_post_actions(openapi, resource.operation_path, priors=priors)
-            assoc_pairs = find_association_pairs(openapi, resource.operation_path)
-
-            if rnd == 0 and has_anon and config.grid.enable_write_delete and del_op is not None:
-                ad_key = ("DELETE_ANON", resource.operation_path, "anonymous")
-                if ad_key not in tested_mutation_ops and budget.can_afford(15):
-                    tested_mutation_ops.add(ad_key)
-                    for ev in resolver.resolve_case(
-                        resource=resource,
-                        tester_name="anonymous",
-                        action=Action.DELETE,
-                        spec_requires_auth=del_req_auth,
-                        declared_channels=declared_channels,
-                    ):
-                        cases.append(adjudicate_grid_evidence(ev))
-
-            for tester in first if rnd in ("breadth", 0) else rest:
+            plan = mp.plan(resource)
+            if rnd == 0:
+                mp.anonymous_delete(resource, plan)
+            for tester in plan.first if rnd in ("breadth", 0) else plan.rest:
                 deadline.check()
-                if _mutation_cap_reached():
+                if mp.cap_reached():
                     return
-                if rnd == "breadth" and tester is not first[0]:
+                if rnd == "breadth" and tester is not plan.first[0]:
                     break  # one tester per operation is enough for the breadth round
-                if config.grid.enable_write_delete:
-                    pair = f"{resource.owner}->{tester.name}"
-                    if write_method and write_mutations:
-                        # Fields the owner's own update was refused for are dropped before the next tester.
-                        fresh_method, fresh_mutations = executor.pick_write_mutations(
-                            resource, max_fields=config.grid.max_write_fields, methods=(write_method,)
-                        )
-                        if fresh_method == write_method and fresh_mutations:
-                            write_mutations = fresh_mutations
-                        for idx, changes in enumerate(write_mutations[:1] if rnd == "breadth" else write_mutations):
-                            field_tag = next(iter(changes.keys()), f"f{idx}")
-                            w_key = ("WRITE", resource.operation_path, pair, field_tag)
-                            if w_key in tested_mutation_ops:
-                                continue
-                            if not budget.can_afford(15):
-                                raise BudgetExhaustedError("Budget exhausted before WRITE case")
-                            tested_mutation_ops.add(w_key)
-                            for ev in resolver.resolve_case(
-                                resource=resource,
-                                tester_name=tester.name,
-                                action=Action.WRITE,
-                                spec_requires_auth=write_req_auth,
-                                declared_channels=declared_channels,
-                                write_changes=changes,
-                                write_method=write_method,
-                                case_suffix=field_tag if len(write_mutations) > 1 else "",
-                            ):
-                                cases.append(adjudicate_grid_evidence(ev))
-                        # PUT is its own handler in many frameworks: measured next to PATCH whatever PATCH showed.
-                        put_key = ("PUT", resource.operation_path, pair)
-                        if write_method == "PATCH" and put_key not in tested_mutation_ops:
-                            put_method, put_mutations = executor.pick_write_mutations(resource, max_fields=1, methods=("PUT",))
-                            if put_method == "PUT" and put_mutations and budget.can_afford(15):
-                                tested_mutation_ops.add(put_key)
-                                put_op = openapi.match_path("PUT", resource.item_path)
-                                put_req_auth = put_op.requires_auth if put_op else req_auth
-                                for ev in resolver.resolve_case(
-                                    resource=resource,
-                                    tester_name=tester.name,
-                                    action=Action.WRITE,
-                                    spec_requires_auth=put_req_auth,
-                                    declared_channels=declared_channels,
-                                    write_changes=put_mutations[0],
-                                    write_method="PUT",
-                                ):
-                                    cases.append(adjudicate_grid_evidence(ev))
+                mp.tester_cases(resource, plan, tester, rnd)
+    if directed:
+        mp.directed(balanced_resources)
 
-                    d_key = ("DELETE", resource.operation_path, f"{resource.owner}->{tester.name}")
-                    if d_key not in tested_mutation_ops and del_op is not None:
-                        if not budget.can_afford(15):
-                            raise BudgetExhaustedError("Budget exhausted before DELETE case")
-                        tested_mutation_ops.add(d_key)
-                        for ev in resolver.resolve_case(
-                            resource=resource,
-                            tester_name=tester.name,
-                            action=Action.DELETE,
-                            spec_requires_auth=del_req_auth,
-                            declared_channels=declared_channels,
-                        ):
-                            cases.append(adjudicate_grid_evidence(ev))
 
-                    for act_op in post_actions:
-                        p_key = (act_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
-                        if p_key in tested_mutation_ops:
-                            continue
-                        if not budget.can_afford(15):
-                            raise BudgetExhaustedError("Budget exhausted before POST sub-action case")
-                        tested_mutation_ops.add(p_key)
-                        pa_ev = resolver.resolve_post_action_case(
-                            resource=resource,
-                            tester_name=tester.name,
-                            action_op=act_op,
-                            spec_requires_auth=act_op.requires_auth,
-                            declared_channels=declared_channels,
-                        )
-                        cases.append(adjudicate_grid_evidence(pa_ev))
+@dataclass
+class _MutationPlan:
+    """What one seed offers the mutation pass: testers, the update fields, the delete and the sub-actions."""
 
-                    for assoc_tpl, post_assoc, del_assoc in assoc_pairs:
-                        tpl_parts = [p for p in assoc_tpl.strip("/").split("/") if p]
-                        rel_seg = tpl_parts[-2]
-                        ref_op = post_assoc or del_assoc
-                        if ref_op is None or len(ref_op.path_params) < 2:
-                            continue
-                        # The child is the route's last parameter; the parent is this resource's own concrete item path.
-                        p2_name = ref_op.path_params[-1]
-                        child_ids = resolve_assoc_child_ids(
-                            rel_seg,
-                            p2_name,
-                            pool=pool,
-                            identity=identity,
-                            actors=client.actors,
-                            owner=resource.owner,
-                            limit=2,
-                        )
-                        if not child_ids:
-                            continue
-                        concrete_paths = [
-                            match_trailing_slash(f"{resource.item_path.rstrip('/')}/{rel_seg}/{cid}", assoc_tpl)
-                            for cid in child_ids
-                        ]
-                        for a_op in (post_assoc, del_assoc):
-                            if a_op is None:
-                                continue
-                            a_key = (a_op.key, resource.resource_id, tester.name)
-                            if a_key in tested_mutation_ops:
-                                continue
-                            if not budget.can_afford(12):
-                                raise BudgetExhaustedError("Budget exhausted before association case")
-                            tested_mutation_ops.add(a_key)
-                            a_ev = resolver.resolve_association_case(
-                                parent_resource=resource,
-                                tester_name=tester.name,
-                                assoc_op=a_op,
-                                assoc_path=concrete_paths[0],
-                                fallback_paths=tuple(concrete_paths[1:]),
-                                spec_requires_auth=a_op.requires_auth,
-                                declared_channels=declared_channels,
-                            )
-                            cases.append(adjudicate_grid_evidence(a_ev))
+    req_auth: bool | None
+    first: list[Any]
+    rest: list[Any]
+    write_method: str | None
+    write_mutations: list[dict[str, Any]]
+    write_req_auth: bool | None
+    del_op: Operation | None
+    del_req_auth: bool | None
+    post_actions: list[Operation] = field(default_factory=list)
+    assoc_pairs: list[Any] = field(default_factory=list)
 
-                lc_key = ("LIFECYCLE", resource.operation_path, f"{resource.owner}->{tester.name}")
-                if (
-                    rnd != "breadth"
-                    and config.grid.enable_lifecycle_revoke
-                    and resource.operation_path in lifecycle_pairs
-                    and lc_key not in tested_mutation_ops
+
+class _MutationPass:
+    """The cases of the mutation pass, one (seed, tester) bundle at a time."""
+
+    def __init__(self, *, config: RunConfig, client: HTTPClient, openapi: OpenAPISpec, budget: RequestBudget,
+                 deadline: Deadline, pool: SeedPool, identity: IdentityBinder, priors: NamePriors,
+                 executor: CellExecutor, resolver: GridResolver, declared_channels: list[DeclaredChannel],
+                 lifecycle_pairs: dict[str, LifecycleGrantPair], cases: list[CaseResult],
+                 mutation_request_cap: int | None, evidence_sink: dict[int, GridEvidence] | None) -> None:
+        self.config = config
+        self.client = client
+        self.openapi = openapi
+        self.budget = budget
+        self.deadline = deadline
+        self.pool = pool
+        self.identity = identity
+        self.priors = priors
+        self.executor = executor
+        self.resolver = resolver
+        self.declared_channels = declared_channels
+        self.lifecycle_pairs = lifecycle_pairs
+        self.cases = cases
+        self.mutation_request_cap = mutation_request_cap
+        self.evidence_sink = evidence_sink
+        self.tested: set[tuple[str, str, str] | tuple[str, str, str, str]] = set()
+        self.has_anon = "anonymous" in client.actors
+
+    def cap_reached(self) -> bool:
+        return self.mutation_request_cap is not None and self.budget.used >= self.mutation_request_cap
+
+    def _append(self, ev: GridEvidence) -> None:
+        self.cases.append(adjudicate_grid_evidence(ev))
+        if self.evidence_sink is not None:
+            self.evidence_sink[len(self.cases) - 1] = ev
+
+    def plan(self, resource: Resource) -> _MutationPlan:
+        config, executor, protected = self.config, self.executor, self.config.safety.protected_operations
+        item_op = self.openapi.get("GET", resource.operation_path)
+        req_auth = item_op.requires_auth if item_op else None
+        other_actors = [a for a in self.client.actors.values() if not a.anonymous and a.name != resource.owner]
+        first, rest = split_tester_rounds(self.client.actors.get(resource.owner), other_actors)
+        write_method, write_mutations = executor.pick_write_mutations(resource, max_fields=config.grid.max_write_fields)
+        resolved_write = (
+            executor.fixtures.resolve_update_op(resource.item_path, method=write_method) if write_method else None
+        )
+        write_op = resolved_write[2] if resolved_write is not None else None
+        if (
+            write_method
+            and write_op is not None
+            and is_protected_operation(write_method, write_op.path, explicit_protected=protected)
+        ):
+            write_method, write_mutations, write_op = None, [], None
+        write_req_auth = write_op.requires_auth if write_op else req_auth
+        resolved_del = executor.fixtures.resolve_delete_op(resource.item_path)
+        del_op = resolved_del[1] if resolved_del is not None else None
+        if del_op is not None and is_protected_operation("DELETE", del_op.path, explicit_protected=protected):
+            del_op = None
+        del_req_auth = del_op.requires_auth if del_op else req_auth
+        return _MutationPlan(
+            req_auth=req_auth,
+            first=first,
+            rest=rest,
+            write_method=write_method,
+            write_mutations=write_mutations,
+            write_req_auth=write_req_auth,
+            del_op=del_op,
+            del_req_auth=del_req_auth,
+            post_actions=find_item_post_actions(self.openapi, resource.operation_path, priors=self.priors),
+            assoc_pairs=find_association_pairs(self.openapi, resource.operation_path),
+        )
+
+    def anonymous_delete(self, resource: Resource, plan: _MutationPlan) -> None:
+        if not (self.has_anon and self.config.grid.enable_write_delete and plan.del_op is not None):
+            return
+        ad_key = ("DELETE_ANON", resource.operation_path, "anonymous")
+        if ad_key not in self.tested and self.budget.can_afford(15):
+            self.tested.add(ad_key)
+            for ev in self.resolver.resolve_case(
+                resource=resource,
+                tester_name="anonymous",
+                action=Action.DELETE,
+                spec_requires_auth=plan.del_req_auth,
+                declared_channels=self.declared_channels,
+            ):
+                self._append(ev)
+
+    def tester_cases(self, resource: Resource, plan: _MutationPlan, tester: Any, rnd: str | int) -> None:
+        """Every mutation case of one tester on one seed (one update field only in the breadth round)."""
+        if self.config.grid.enable_write_delete:
+            self._write_cases(resource, plan, tester, rnd)
+            self._delete_case(resource, plan, tester)
+            self._post_action_cases(resource, plan, tester)
+            self._association_cases(resource, plan, tester)
+        self._lifecycle_case(resource, tester, rnd)
+
+    def _write_cases(self, resource: Resource, plan: _MutationPlan, tester: Any, rnd: str | int) -> None:
+        if not (plan.write_method and plan.write_mutations):
+            return
+        pair = f"{resource.owner}->{tester.name}"
+        # Fields the owner's own update was refused for are dropped before the next tester.
+        fresh_method, fresh_mutations = self.executor.pick_write_mutations(
+            resource, max_fields=self.config.grid.max_write_fields, methods=(plan.write_method,)
+        )
+        if fresh_method == plan.write_method and fresh_mutations:
+            plan.write_mutations = fresh_mutations
+        write_mutations = plan.write_mutations
+        for idx, changes in enumerate(write_mutations[:1] if rnd == "breadth" else write_mutations):
+            field_tag = next(iter(changes.keys()), f"f{idx}")
+            w_key = ("WRITE", resource.operation_path, pair, field_tag)
+            if w_key in self.tested:
+                continue
+            if not self.budget.can_afford(15):
+                raise BudgetExhaustedError("Budget exhausted before WRITE case")
+            self.tested.add(w_key)
+            for ev in self.resolver.resolve_case(
+                resource=resource,
+                tester_name=tester.name,
+                action=Action.WRITE,
+                spec_requires_auth=plan.write_req_auth,
+                declared_channels=self.declared_channels,
+                write_changes=changes,
+                write_method=plan.write_method,
+                case_suffix=field_tag if len(write_mutations) > 1 else "",
+            ):
+                self._append(ev)
+        # PUT is its own handler in many frameworks: measured next to PATCH whatever PATCH showed.
+        put_key = ("PUT", resource.operation_path, pair)
+        if plan.write_method == "PATCH" and put_key not in self.tested:
+            put_method, put_mutations = self.executor.pick_write_mutations(resource, max_fields=1, methods=("PUT",))
+            if put_method == "PUT" and put_mutations and self.budget.can_afford(15):
+                self.tested.add(put_key)
+                put_op = self.openapi.match_path("PUT", resource.item_path)
+                put_req_auth = put_op.requires_auth if put_op else plan.req_auth
+                for ev in self.resolver.resolve_case(
+                    resource=resource,
+                    tester_name=tester.name,
+                    action=Action.WRITE,
+                    spec_requires_auth=put_req_auth,
+                    declared_channels=self.declared_channels,
+                    write_changes=put_mutations[0],
+                    write_method="PUT",
                 ):
-                    if not budget.can_afford(10):
-                        raise BudgetExhaustedError("Budget exhausted before lifecycle case")
-                    tested_mutation_ops.add(lc_key)
-                    lc_ev = resolver.resolve_lifecycle_case(
-                        resource=resource,
-                        tester_name=tester.name,
-                        pair=lifecycle_pairs[resource.operation_path],
-                    )
-                    cases.append(adjudicate_grid_evidence(lc_ev))
+                    self._append(ev)
+
+    def _delete_case(self, resource: Resource, plan: _MutationPlan, tester: Any) -> None:
+        d_key = ("DELETE", resource.operation_path, f"{resource.owner}->{tester.name}")
+        if d_key in self.tested or plan.del_op is None:
+            return
+        if not self.budget.can_afford(15):
+            raise BudgetExhaustedError("Budget exhausted before DELETE case")
+        self.tested.add(d_key)
+        for ev in self.resolver.resolve_case(
+            resource=resource,
+            tester_name=tester.name,
+            action=Action.DELETE,
+            spec_requires_auth=plan.del_req_auth,
+            declared_channels=self.declared_channels,
+        ):
+            self._append(ev)
+
+    def _post_action_cases(self, resource: Resource, plan: _MutationPlan, tester: Any) -> None:
+        for act_op in plan.post_actions:
+            p_key = (act_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
+            if p_key in self.tested:
+                continue
+            if not self.budget.can_afford(15):
+                raise BudgetExhaustedError("Budget exhausted before POST sub-action case")
+            self.tested.add(p_key)
+            pa_ev = self.resolver.resolve_post_action_case(
+                resource=resource,
+                tester_name=tester.name,
+                action_op=act_op,
+                spec_requires_auth=act_op.requires_auth,
+                declared_channels=self.declared_channels,
+            )
+            self._append(pa_ev)
+
+    def _association_cases(self, resource: Resource, plan: _MutationPlan, tester: Any) -> None:
+        for assoc_tpl, post_assoc, del_assoc in plan.assoc_pairs:
+            tpl_parts = [p for p in assoc_tpl.strip("/").split("/") if p]
+            rel_seg = tpl_parts[-2]
+            ref_op = post_assoc or del_assoc
+            if ref_op is None or len(ref_op.path_params) < 2:
+                continue
+            # The child is the route's last parameter; the parent is this resource's own concrete item path.
+            p2_name = ref_op.path_params[-1]
+            child_ids = resolve_assoc_child_ids(
+                rel_seg,
+                p2_name,
+                pool=self.pool,
+                identity=self.identity,
+                actors=self.client.actors,
+                owner=resource.owner,
+                limit=2,
+            )
+            if not child_ids:
+                continue
+            concrete_paths = [
+                match_trailing_slash(f"{resource.item_path.rstrip('/')}/{rel_seg}/{cid}", assoc_tpl)
+                for cid in child_ids
+            ]
+            for a_op in (post_assoc, del_assoc):
+                if a_op is None:
+                    continue
+                a_key = (a_op.key, resource.resource_id, tester.name)
+                if a_key in self.tested:
+                    continue
+                if not self.budget.can_afford(12):
+                    raise BudgetExhaustedError("Budget exhausted before association case")
+                self.tested.add(a_key)
+                a_ev = self.resolver.resolve_association_case(
+                    parent_resource=resource,
+                    tester_name=tester.name,
+                    assoc_op=a_op,
+                    assoc_path=concrete_paths[0],
+                    fallback_paths=tuple(concrete_paths[1:]),
+                    spec_requires_auth=a_op.requires_auth,
+                    declared_channels=self.declared_channels,
+                )
+                self._append(a_ev)
+
+    def _lifecycle_case(self, resource: Resource, tester: Any, rnd: str | int) -> None:
+        lc_key = ("LIFECYCLE", resource.operation_path, f"{resource.owner}->{tester.name}")
+        if (
+            rnd != "breadth"
+            and self.config.grid.enable_lifecycle_revoke
+            and resource.operation_path in self.lifecycle_pairs
+            and lc_key not in self.tested
+        ):
+            if not self.budget.can_afford(10):
+                raise BudgetExhaustedError("Budget exhausted before lifecycle case")
+            self.tested.add(lc_key)
+            lc_ev = self.resolver.resolve_lifecycle_case(
+                resource=resource,
+                tester_name=tester.name,
+                pair=self.lifecycle_pairs[resource.operation_path],
+            )
+            self._append(lc_ev)
+
+    def _bundle_open(self, resource: Resource, plan: _MutationPlan, name: str) -> bool:
+        """Whether the (seed, tester) bundle still has a case to run (anonymous: the anonymous delete)."""
+        if name == "anonymous":
+            return (
+                self.has_anon and self.config.grid.enable_write_delete and plan.del_op is not None
+                and ("DELETE_ANON", resource.operation_path, "anonymous") not in self.tested
+            )
+        pair = f"{resource.owner}->{name}"
+        keys: list[tuple[str, ...]] = [("DELETE", resource.operation_path, pair)] if plan.del_op is not None else []
+        if plan.write_method and plan.write_mutations:
+            keys += [("WRITE", resource.operation_path, pair, next(iter(c.keys()), f"f{i}"))
+                     for i, c in enumerate(plan.write_mutations)]
+        keys += [(op.key, resource.operation_path, pair) for op in plan.post_actions]
+        if resource.operation_path in self.lifecycle_pairs and self.config.grid.enable_lifecycle_revoke:
+            keys.append(("LIFECYCLE", resource.operation_path, pair))
+        return any(k not in self.tested for k in keys)
+
+    def _bundle_score(self, tracker: HypothesisTracker, resource: Resource, plan: _MutationPlan, name: str) -> int:
+        """Alive-intent pairs the tester's update and delete of this seed would split."""
+        actions: list[tuple[str, Action, bool | None]] = []
+        if plan.write_method and plan.write_mutations and name != "anonymous":
+            actions.append((f"{plan.write_method} {resource.operation_path}", Action.WRITE, plan.write_req_auth))
+        if plan.del_op is not None:
+            actions.append((f"DELETE {resource.operation_path}", Action.DELETE, plan.del_req_auth))
+        return sum(
+            tracker.score(operation=op, resource_id=resource.resource_id, owner=resource.owner, action=act,
+                          actor_name=name, spec_requires_auth=auth)
+            for op, act, auth in actions
+        )
+
+    def _run_bundle(self, resource: Resource, plan: _MutationPlan, name: str) -> None:
+        if name == "anonymous":
+            self.anonymous_delete(resource, plan)
+            # A skipped (unaffordable) anonymous delete is not offered again.
+            self.tested.add(("DELETE_ANON", resource.operation_path, "anonymous"))
+            return
+        tester = self.client.actors[name]
+        self.tester_cases(resource, plan, tester, 0)
+        # Whatever stayed open (an update field dropped on the way) is not offered again.
+        pair = f"{resource.owner}->{name}"
+        self.tested.add(("DELETE", resource.operation_path, pair))
+        for i, c in enumerate(plan.write_mutations):
+            self.tested.add(("WRITE", resource.operation_path, pair, next(iter(c.keys()), f"f{i}")))
+        for op in plan.post_actions:
+            self.tested.add((op.key, resource.operation_path, pair))
+        self.tested.add(("LIFECYCLE", resource.operation_path, pair))
+
+    def directed(self, balanced_resources: list[Resource]) -> None:
+        """Depth directed by alive intents, then the bundles nothing split in the baseline order."""
+        tracker = HypothesisTracker(self.client.actors)
+        tracker.observe(self.cases)
+        seeds = [r for r in balanced_resources if r.collection_path]
+        plans: dict[int, _MutationPlan] = {}
+        while True:
+            progressed = False
+            for idx, resource in enumerate(seeds):
+                if self.cap_reached():
+                    return
+                plan = plans.setdefault(idx, self.plan(resource))
+                names = (["anonymous"] if self.has_anon else []) + [t.name for t in plan.first + plan.rest]
+                scored = [
+                    (n, self._bundle_score(tracker, resource, plan, n))
+                    for n in names
+                    if self._bundle_open(resource, plan, n)
+                ]
+                pick = pick_directed(scored)
+                if pick is None:
+                    continue
+                self.deadline.check()
+                start = len(self.cases)
+                self._run_bundle(resource, plan, pick)
+                tracker.observe(self.cases[start:])
+                progressed = True
+            if not progressed:
+                break
+        for in_first in (True, False):
+            for idx, resource in enumerate(seeds):
+                plan = plans.setdefault(idx, self.plan(resource))
+                names = ((["anonymous"] if self.has_anon else []) + [t.name for t in plan.first]) if in_first else [
+                    t.name for t in plan.rest
+                ]
+                for n in names:
+                    self.deadline.check()
+                    if self.cap_reached():
+                        return
+                    if self._bundle_open(resource, plan, n):
+                        self._run_bundle(resource, plan, n)
 
 
 def seed_private_owner_filter_fixtures(
