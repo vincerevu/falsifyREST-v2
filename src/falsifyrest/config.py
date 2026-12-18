@@ -62,6 +62,14 @@ class GridConfig:
     # ``anchor_budget_share`` of the request budget. Off for a hand-built ``GridConfig``, on for a YAML config.
     anchor_seeking: bool = False
     anchor_budget_share: float = 0.08
+    # State-complete synthesis (extra objects in reachable non-default lifecycle states, at most
+    # ``ownership_max_states`` per type) and sharing-relation synthesis (objects shared with a peer). Both spend
+    # the ownership budget share, so they need ``ownership_budget_share > 0``. Off for a hand-built ``GridConfig``.
+    state_synthesis: bool = False
+    sharing_synthesis: bool = False
+    ownership_max_states: int = 2
+    # Passive channel discovery: seed objects found in other operations' recorded responses become read channels.
+    channel_discovery: bool = False
 
 
 @dataclass(frozen=True)
@@ -287,9 +295,12 @@ def load_config(
         grid=GridConfig(
             coverage_first=True,
             deep_grounding=True,
-            ownership_budget_share=0.06,
+            ownership_budget_share=0.08,
             hypothesis_scheduling=True,
             anchor_seeking=True,
+            state_synthesis=True,
+            sharing_synthesis=True,
+            channel_discovery=True,
         ),
         state_reset=raw.get("state_reset"),
     )

@@ -1,6 +1,7 @@
 """Closed vocabulary of the 4 evidence axes (Actor x Channel x State x Action) and Cell."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -57,6 +58,31 @@ class DeclaredChannel:
     def __post_init__(self) -> None:
         if not self.name.startswith(DECLARED_CHANNEL_PREFIX):
             raise ValueError(f"DeclaredChannel.name must start with {DECLARED_CHANNEL_PREFIX!r}")
+
+
+DeclaredChannelProvider = Callable[[Any], "list[DeclaredChannel]"]
+_DECLARED_CHANNEL_PROVIDERS: dict[str, DeclaredChannelProvider] = {}
+
+
+def register_declared_channel_provider(name: str, provider: DeclaredChannelProvider) -> None:
+    """Register a named source of runtime data-declared read channels (re-registering a name replaces it)."""
+    _DECLARED_CHANNEL_PROVIDERS[name] = provider
+
+
+def declared_channels_from_providers(context: Any, only: tuple[str, ...] | None = None) -> list[DeclaredChannel]:
+    """Channels of every registered provider (or those named in ``only``) for ``context``, de-duplicated by name.
+    A provider that raises contributes nothing."""
+    out: dict[str, DeclaredChannel] = {}
+    for name, provider in _DECLARED_CHANNEL_PROVIDERS.items():
+        if only is not None and name not in only:
+            continue
+        try:
+            found = provider(context)
+        except Exception:  # a broken provider must not stop the scan
+            continue
+        for decl in found:
+            out.setdefault(decl.name, decl)
+    return list(out.values())
 
 
 @dataclass(frozen=True)

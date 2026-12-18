@@ -23,8 +23,15 @@ from falsifyrest.engine.fixture_payloads import ProvisionedFixture
 from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.engine.observer import EffectObserver
 from falsifyrest.engine.queries import QueryCarrier
+from falsifyrest.grid.axes import declared_channels_from_providers
 from falsifyrest.grid.primitives import CellExecutor
 from falsifyrest.grid.resolver import GridResolver
+from falsifyrest.grounding.channel_discovery import (
+    ChannelDiscoveryContext,
+    ChannelDiscoveryReport,
+    ChannelScopedResolver,
+    ScopedDeclaredChannel,
+)
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.llm_proposer import LLMProposer
 from falsifyrest.grounding.seed_pool import SeedPool
@@ -89,6 +96,8 @@ def _write_seed_inventory(output_dir: Path, pool: SeedPool) -> Path:
             "owner": r.owner,
             "parent_id": r.parent_id,
             "parent_path": r.parent_path,
+            "state": pool.state_of(r),
+            "tags": pool.tags_for(r),
         }
         for r in pool.all_resources()
     ]
@@ -167,6 +176,8 @@ def run_scan(
         anchor_report = AnchorSeekReport(enabled=False)
         pre_grid_spent = 0
         executor: CellExecutor | None = None
+        channel_report = ChannelDiscoveryReport()
+        channel_discovery_on = False
         try:
             verified_identities, declared_channels, lifecycle_pairs = stage_grounding(
                 config=config,
@@ -210,7 +221,23 @@ def run_scan(
                     protected=tuple(config.safety.protected_operations),
                     budget_share=config.grid.ownership_budget_share,
                     disposable=config.target.disposable,
+                    state_synthesis=config.grid.state_synthesis,
+                    max_states=config.grid.ownership_max_states,
+                    sharing=config.grid.sharing_synthesis,
+                    identity=identity,
                 )
+
+            # Channel discovery: seed objects found in other operations' recorded responses become read channels.
+            if config.grid.channel_discovery:
+                channel_discovery_on = True
+                discovery = ChannelDiscoveryContext(ledger=client.ledger, pool=pool, openapi=openapi)
+                found = declared_channels_from_providers(discovery, only=("object_fingerprint",))
+                known = {(d.path_template, tuple(sorted(d.query.items()))) for d in declared_channels}
+                declared_channels = [
+                    *declared_channels,
+                    *(d for d in found if (d.path_template, tuple(sorted(d.query.items()))) not in known),
+                ]
+                channel_report = discovery.report or channel_report
 
             pre_grid_spent = budget.used - pre_grid_mark
             executor = CellExecutor(
@@ -239,6 +266,8 @@ def run_scan(
                 enable_state_axis=config.grid.enable_state_axis,
                 allow_non_refusal_owner_field=config.grid.allow_non_refusal_owner_field,
             )
+            if any(isinstance(d, ScopedDeclaredChannel) for d in declared_channels):
+                resolver = ChannelScopedResolver(resolver)  # discovered channels reach only the types they carry
             balanced_resources = select_balanced_resources(
                 pool,
                 max_per_operation=config.grid.max_seeds_per_operation,
@@ -409,6 +438,7 @@ def run_scan(
         "effective_settings": config.effective_settings(),
         "state_reset": config.state_reset,
         "ownership_matrix": ownership_report.to_dict(),
+        "channel_discovery": channel_report.to_dict() if channel_discovery_on else {"enabled": False},
         "grounding": {"binding_fields": dict(pool.binding_fields), "bound_queries": dict(pool.bound_queries)},
         "pre_grid_spent": pre_grid_spent,
         "hypothesis_coverage": hypothesis_coverage(cases, client.actors),

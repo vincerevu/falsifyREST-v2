@@ -56,6 +56,8 @@ class SeedPool:
         self.binding_fields: dict[str, str] = {}
         # Query dictionaries that made a listing answer 2xx (operation key -> query), learned by query binding.
         self.bound_queries: dict[str, dict[str, Any]] = {}
+        # Synthesis tags per seed: ``state`` (lifecycle state it was put in), ``relation`` and ``shared_with``.
+        self._tags: dict[tuple[str, ...], dict[str, Any]] = {}
 
     def record_container_id(self, collection_path: str, actor: str, resource_id: str) -> None:
         """Index an observed ID from any 0-param GET collection (even without a GET /{id} item route)."""
@@ -136,10 +138,31 @@ class SeedPool:
             self.record_container_id(resource.collection_path, resource.owner, resource.resource_id)
             self._index_body_fields(resource.collection_path, resource.body)
 
+    def tag(self, resource: Resource, **tags: Any) -> None:
+        """Attach synthesis tags to a seed (``state=...``, ``relation="shared"``, ``shared_with=(actor, ...)``)."""
+        self._tags.setdefault(self._key(resource), {}).update(tags)
+
+    def tags_for(self, resource: Resource) -> dict[str, Any]:
+        return dict(self._tags.get(self._key(resource), {}))
+
+    def state_of(self, resource: Resource) -> str:
+        """Lifecycle state a seed was synthesised in; ``default`` for harvested and freshly created seeds."""
+        return str(self._tags.get(self._key(resource), {}).get("state", "default"))
+
+    def relation_of(self, resource: Resource, actor: str) -> str:
+        """``owned`` (actor created it), ``shared`` (its owner granted the actor access) or ``foreign``."""
+        if resource.owner == actor:
+            return "owned"
+        if actor in self._tags.get(self._key(resource), {}).get("shared_with", ()):
+            return "shared"
+        return "foreign"
+
     def replace(self, old: Resource, new: Resource) -> None:
         """Put ``new`` in the place of ``old`` (a re-addressed seed keeps its order)."""
         old_key = self._key(old)
         new_key = self._key(new)
+        if old_key in self._tags and new_key not in self._tags:
+            self._tags[new_key] = self._tags[old_key]
         if old_key in self._by_key and new_key not in self._by_key:
             self._order[self._order.index(old_key)] = new_key
             del self._by_key[old_key]

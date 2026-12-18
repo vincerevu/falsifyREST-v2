@@ -119,29 +119,49 @@ class OwnershipMatrix:
     types: list[str]
     owned: dict[str, dict[str, int]] = field(default_factory=dict)
     seen: dict[str, dict[str, int]] = field(default_factory=dict)
+    # Seeds put into a non-default lifecycle state: actor -> type -> state -> count (the State dimension).
+    states: dict[str, dict[str, dict[str, int]]] = field(default_factory=dict)
+    # Seeds by relation to the actor: actor -> type -> {owned, shared, foreign} (the relation dimension).
+    relations: dict[str, dict[str, dict[str, int]]] = field(default_factory=dict)
 
     def owns(self, actor: str, template: str) -> bool:
         return self.owned.get(actor, {}).get(template, 0) > 0
 
     def to_dict(self) -> dict[str, Any]:
-        return {"actors": self.actors, "types": self.types, "owned": self.owned, "seen": self.seen}
+        return {
+            "actors": self.actors, "types": self.types, "owned": self.owned, "seen": self.seen,
+            "states": self.states, "relations": self.relations,
+        }
 
 
 def compute_matrix(
     types: dict[str, ResourceType], pool: SeedPool, actors: Iterable[str]
 ) -> OwnershipMatrix:
     """Count seeds per (actor, type). Ownership is the seed's recorded owner; ``seen`` counts ids the actor listed
-    in the seed's collection that it does not own (shared or other actors' objects)."""
+    in the seed's collection that it does not own (shared or other actors' objects). ``owned`` counts default-state
+    seeds only; seeds synthesised into another lifecycle state are counted in ``states``, and ``relations`` splits
+    every type's seeds into owned / shared-with-actor / foreign."""
     actor_list = list(actors)
     m = OwnershipMatrix(actors=actor_list, types=sorted(types))
     for a in actor_list:
         m.owned[a] = {t: 0 for t in types}
         m.seen[a] = {t: 0 for t in types}
+        m.states[a] = {t: {} for t in types}
+        m.relations[a] = {t: {"owned": 0, "shared": 0, "foreign": 0} for t in types}
     for res in pool.all_resources():
         t = types.get(res.operation_path)
-        if t is None or res.owner not in m.owned:
+        if t is None:
             continue
-        m.owned[res.owner][t.template] += 1
+        for a in actor_list:
+            m.relations[a][t.template][pool.relation_of(res, a)] += 1
+        if res.owner not in m.owned:
+            continue
+        state = pool.state_of(res)
+        if state == "default":
+            m.owned[res.owner][t.template] += 1
+        else:
+            by_state = m.states[res.owner][t.template]
+            by_state[state] = by_state.get(state, 0) + 1
     for res in pool.all_resources():
         t = types.get(res.operation_path)
         if t is None or not res.collection_path:
