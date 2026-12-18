@@ -275,6 +275,7 @@ def run_scan(
                 max_per_operation=config.grid.max_seeds_per_operation,
                 priors=priors,
                 scatter=config.grid.coverage_first,
+                deep=config.grid.deep_grounding,
             )
             for tfx in temp_seed_fixtures:
                 if tfx.resource not in balanced_resources:

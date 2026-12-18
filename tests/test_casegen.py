@@ -650,3 +650,22 @@ def test_swap_reaches_every_parent_level_and_a_parent_scoped_admin() -> None:
     ids = {c.case_id for c in found[True]}
     assert ids == {f"swap:GET /orgs/{{org}}/teams/{{team}}/docs/{{doc}}:d1:{t}:L1" for t in ("bob", "padm")}
     assert all(c.owner == "alice" and c.resource_id == "d1" for c in found[True])
+
+
+# --- the owner's non-public objects first ---------------------------------------------------------------------------
+
+def test_seed_selection_prefers_objects_private_by_a_nested_flag_or_an_empty_share_list() -> None:
+    from falsifyrest.stages.selection import select_balanced_resources
+
+    pool = SeedPool()
+    for rid, body in (("p-open", {"metadata": {"public": "true"}}), ("p-closed", {"metadata": {"public": "false"}})):
+        pool.add(Resource(rid, "alice", "/projects/{id}", f"/projects/{rid}", "/projects", body={"id": rid, **body}))
+    for rid, shared in (("r-shared", ["bob"]), ("r-private", [])):
+        pool.add(Resource(rid, "alice", "/recipes/{id}", f"/recipes/{rid}", "/recipes",
+                          body={"id": rid, "shared": shared}))
+    priors = NamePriors(enabled=True)
+    off = {r.resource_id for r in select_balanced_resources(pool, max_per_operation=1, priors=priors)}
+    on = {r.resource_id for r in select_balanced_resources(pool, max_per_operation=1, priors=priors, deep=True)}
+    assert off == {"p-open", "r-shared"}  # neither flag is read without deep grounding: insertion order
+    assert on == {"p-closed", "r-private"}
+

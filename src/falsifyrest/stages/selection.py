@@ -66,6 +66,38 @@ def resource_access_priority(res: Resource, priors: NamePriors | None) -> int:
     return 1
 
 
+def deep_access_priority(res: Resource, priors: NamePriors | None) -> int:
+    """``resource_access_priority`` reading every access-control field, one nested object deep
+    (``{"metadata": {"public": "false"}}``), with ``"true"``/``"false"`` text read as a flag and a share list read
+    as shared (empty: private): public anywhere (2) < private (0) < shared with named actors or unknown (1)."""
+    if priors is None or not priors.enabled:
+        return 1
+    body = unwrap_object(res.body)
+    if body is None:
+        return 1
+    fields = list(body.items()) + [
+        (k, v) for nested in body.values() if isinstance(nested, dict) for k, v in nested.items()
+    ]
+    found: set[int] = set()
+    for k, v in fields:
+        if not priors.is_access_control_field(k):
+            continue
+        if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+            v = v.strip().lower() == "true"
+        if isinstance(v, bool):
+            is_priv_key = "private" in k.lower()
+            found.add(0 if (is_priv_key and v) or (not is_priv_key and not v) else 2)
+        elif isinstance(v, str):
+            cls = priors.classify_access_enum_value(v)
+            if cls is not None:
+                found.add(0 if cls == "RESTRICTED" else 2)
+        elif isinstance(v, list):
+            found.add(1 if v else 0)
+    if 2 in found:
+        return 2
+    return 0 if found == {0} else 1
+
+
 def _scatter_key(op_path: str) -> str:
     """Stable pseudo-random order of operations: a budget cut then drops a scattered subset, not an alphabet tail."""
     return hashlib.sha1(op_path.encode("utf-8")).hexdigest()
@@ -77,10 +109,13 @@ def select_balanced_resources(
     max_per_operation: int,
     priors: NamePriors | None = None,
     scatter: bool = False,
+    deep: bool = False,
 ) -> list[Resource]:
     """Select up to ``max_per_operation`` seeds per operation (preferring restricted & diverse owners) and interleave.
 
-    Operations are ordered alphabetically, or by a stable hash when ``scatter`` is set."""
+    Operations are ordered alphabetically, or by a stable hash when ``scatter`` is set. With ``deep`` (deep grounding)
+    the owner's non-public objects are recognised also through nested flags and share lists (``deep_access_priority``)."""
+    rank = deep_access_priority if deep else resource_access_priority
     cap = max(1, max_per_operation)
     by_op: dict[str, list[Resource]] = defaultdict(list)
     for res in pool.all_resources():
@@ -88,7 +123,7 @@ def select_balanced_resources(
 
     selected_by_op: list[list[Resource]] = []
     for op_path in sorted(by_op, key=_scatter_key if scatter else None):
-        group = sorted(by_op[op_path], key=lambda r: resource_access_priority(r, priors))
+        group = sorted(by_op[op_path], key=lambda r: rank(r, priors))
         chosen: list[Resource] = []
         seen_owners: set[str] = set()
         for res in group:
