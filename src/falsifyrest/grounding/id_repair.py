@@ -60,9 +60,11 @@ def repair_alternate_identifiers(
     field of the same object, re-address every seed of that route by that field. One trial seed per route.
 
     ``deep`` widens the trial: every item route is tried, 400/422/410 count as "not addressed", every identifier-like
-    field (``name``, ``slug``, ``uuid``, ``<entity>_id`` ...) is a candidate, and when no field works but another
-    actor reads the same address, the seed is re-owned by that actor. The field that worked is remembered per
-    route in ``pool.binding_fields``. Returns the number of seeds re-addressed or re-owned."""
+    field (``name``, ``slug``, ``uuid``, ``<entity>_id`` ...) is a candidate, and when the recorded owner's own read
+    did not address the record (400/404/410/422), no field works, and another actor reads the same address, the
+    seed is re-owned by that actor. A seed its recorded owner reads is never re-owned: another actor's successful
+    read of it is visibility (the very thing the grids test), not ownership. The field that worked is remembered
+    per route in ``pool.binding_fields``. Returns the number of seeds re-addressed or re-owned."""
     by_op: dict[str, list[Resource]] = defaultdict(list)
     for res in pool.all_resources():
         if not res.operation_path.rstrip("/").endswith("}"):
@@ -75,9 +77,9 @@ def repair_alternate_identifiers(
             break
         trial = seeds[0]
         query = queries.queries_for(f"GET {op_path}", trial.owner)
-        key = _working_key(client, trial, query, next_probe_id, deep=deep)
+        unbound, key = _working_key(client, trial, query, next_probe_id, deep=deep)
         if key is None:
-            if deep:
+            if deep and unbound:
                 repaired += _reassign_owner(client, pool, seeds, query, next_probe_id)
             continue
         pool.binding_fields[op_path] = key
@@ -106,20 +108,24 @@ def _reassign_owner(client: HTTPClient, pool: SeedPool, seeds: list[Resource], q
     return 0
 
 
-def _working_key(client: HTTPClient, trial: Resource, query: dict[str, Any], next_probe_id: Any, *, deep: bool = False) -> str | None:
+def _working_key(
+    client: HTTPClient, trial: Resource, query: dict[str, Any], next_probe_id: Any, *, deep: bool = False
+) -> tuple[bool, str | None]:
+    """``(unbound, key)``: ``unbound`` is True only when the owner's own read of the trial seed answered a
+    not-addressed status; ``key`` is the identifier field that then read back, if any."""
     alternates = _alternate_ids(trial.body, current=trial.resource_id, broad=deep)
     if not client.budget.can_afford(1 + len(alternates)):
-        return None
+        return False, None
     bad = _UNBOUND_STATUSES if deep else (404,)
     try:
         first = client.send(Probe(next_probe_id("idcheck"), trial.owner, "GET", trial.item_path, query=query, tag="acquisition"))
         if first.status_code not in bad:
-            return None
+            return False, None
         for key, value in alternates:
             path = _swap_last_segment(trial.item_path, value)
             obs = client.send(Probe(next_probe_id("idalt"), trial.owner, "GET", path, query=query, tag="acquisition"))
             if obs.is_2xx and obs.is_json and not obs.is_html:
-                return key
+                return True, key
     except ProtectedOperationError:
-        return None
-    return None
+        return False, None
+    return True, None

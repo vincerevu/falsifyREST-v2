@@ -14,6 +14,8 @@ lifecycle states (``ownership_state``), and ``sharing`` creates objects an owner
 """
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -42,6 +44,28 @@ MAX_CHAIN_DEPTH = 4
 # Requests a creation needs at the least (create plus read-back); below this the stage stops.
 _MIN_COST = 4
 _TIME_SHARE = 0.3
+# Body fields that say who may see an object. A created object takes the server's default for them.
+_VISIBILITY_KEY_RE = re.compile(r"(?i)^(access_?control|visibility|privacy|is_?public|public|is_?private|private|is_?shared|shared)$")
+
+
+def _visibility(body: Any) -> dict[str, str]:
+    if not isinstance(body, dict):
+        return {}
+    return {k.lower(): json.dumps(v, sort_keys=True, default=str) for k, v in body.items() if _VISIBILITY_KEY_RE.match(k)}
+
+
+def visibility_differs(made: Resource, harvested: list[Resource]) -> bool:
+    """True when ``made`` (a synthesised object) shows visibility fields whose values no harvested object of its
+    type shares. Such an object sits in a sharing state the target's own data does not show (``access_control:
+    null``, i.e. public, where the lab's objects are group-restricted): another principal reading it says nothing
+    about the type's policy, so it is not used as a seed. Nothing to compare with means no difference."""
+    mine = _visibility(made.body)
+    if not mine:
+        return False
+    sibs = [v for v in (_visibility(r.body) for r in harvested) if any(k in v for k in mine)]
+    if not sibs:
+        return False
+    return all(any(sib[k] != val for k, val in mine.items() if k in sib) for sib in sibs)
 
 
 @dataclass
@@ -168,6 +192,16 @@ class _Synthesizer:
             )
             if fx is None:
                 continue
+            made_keys = {(c.resource.operation_path, c.resource.resource_id) for c in self.created}
+            harvested = [
+                r for r in self.pool.for_operation(template)
+                if not self.pool.tags_for(r) and (r.operation_path, r.resource_id) not in made_keys
+            ]
+            if visibility_differs(fx.resource, harvested):
+                self.created.append(fx)  # removed with the others at the end, never a seed
+                self.dead.add((actor, template))
+                self.report.failed.append({"actor": actor, "type": template, "reason": "visibility_differs"})
+                return None
             self.pool.add(fx.resource)
             self.created.append(fx)
             self.report.created.append({"actor": actor, "type": template, "path": fx.resource.item_path})

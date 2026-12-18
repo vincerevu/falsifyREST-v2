@@ -170,6 +170,8 @@ def acquire_live_seeds(
     unmatched_col_items: list[tuple[str, str | None, str, dict[str, Any]]] = []
     query_scoped_candidates: list[Operation] = []
     mandatory_scope_paths: set[str] = set()
+    # (item route, id, actor) seen only on a later page of the actor's listing (deep paging).
+    paged_only: set[tuple[str, str, str]] = set()
 
     index = ValueIndex()
     deep_spent = 0  # requests the deep passes (paging, chaining, id repair) used; they share ``deep_request_cap``
@@ -208,6 +210,7 @@ def acquire_live_seeds(
             if not obs.is_2xx or not obs.is_json or obs.is_html:
                 continue
             items = extract_items(obs.body_json) or (extract_keyed_items(obs.body_json) if item_op is not None else [])
+            first_page_len = len(items)  # list_all_pages keeps the first page's items first, in order
             if deep and items and deep_spent < deep_request_cap:
                 paged_from = client.budget.used
                 items = list_all_pages(
@@ -228,7 +231,7 @@ def acquire_live_seeds(
                     seen_by.setdefault((item_op.path, created.resource_id), []).append((actor.name, created))
                 continue
             item_param = item_op.path_params[-1] if item_op is not None else None
-            for item in items:
+            for pos, item in enumerate(items):
                 rid = extract_param_value(item, item_param) if item_param else extract_resource_id(item)
                 if not rid:
                     continue
@@ -239,6 +242,10 @@ def acquire_live_seeds(
                     alt = extract_resource_id(item)
                     if alt and alt != rid:
                         pool.record_container_id(col_op.path, actor.name, alt)
+                        # A foreign key names the record by its id, not by the value its route is addressed by.
+                        pool.record_fk_id(rid, alt)
+                if item_op is not None and pos >= first_page_len:
+                    paged_only.add((item_op.path, rid, actor.name))
                 if item_op is None:
                     unmatched_col_items.append((actor.name, actor.tenant, col_op.path, item))
                     continue
@@ -259,8 +266,11 @@ def acquire_live_seeds(
             if saw_client_error:
                 mandatory_scope_paths.add(col_norm)
 
-    for (_op_path, _rid), entries in seen_by.items():
-        pool.add(pick_best_owner_entry(entries, identity_binder))
+    for (op_path, rid), entries in seen_by.items():
+        # Ownership is judged on what each actor's own first listing shows (as without paging). An actor that only
+        # reached the object by paging further saw it (visibility), which is not evidence that it owns it.
+        first = [e for e in entries if (op_path, rid, e[0]) not in paged_only]
+        pool.add(pick_best_owner_entry(first or entries, identity_binder))
 
     if unmatched_col_items:
         seed_composite_from_items(openapi=openapi, pool=pool, raw_items=unmatched_col_items)

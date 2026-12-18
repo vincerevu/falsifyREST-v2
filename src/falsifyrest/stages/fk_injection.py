@@ -282,11 +282,13 @@ def stage_fk_injection(
                 if lowest is not None and lowest not in picked:
                     picked.append(lowest)
 
+                # The foreign record is named by its id even when its route is addressed by a slug or name.
+                parent_ref = pool.fk_value(parent.resource_id)
                 if isinstance(prop_schema, dict) and prop_schema.get("type") == "array":
                     item_schema = prop_schema.get("items") if isinstance(prop_schema.get("items"), dict) else None
-                    coerced_val: Any = [coerce_fk_value(parent.resource_id, item_schema)]
+                    coerced_val: Any = [coerce_fk_value(parent_ref, item_schema)]
                 else:
-                    coerced_val = coerce_fk_value(parent.resource_id, prop_schema)
+                    coerced_val = coerce_fk_value(parent_ref, prop_schema)
                 for tester in picked:
                     deadline.check()
                     if not budget.can_afford(12):

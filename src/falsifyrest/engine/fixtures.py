@@ -169,7 +169,7 @@ class FixtureManager:
                     del filled[key]
                     continue
             if chosen_id is not None:
-                filled[key] = coerce_fk_value(chosen_id, prop_schema)
+                filled[key] = coerce_fk_value(self.seed_pool.fk_value(chosen_id), prop_schema)
                 continue
             if (
                 explicit_paths

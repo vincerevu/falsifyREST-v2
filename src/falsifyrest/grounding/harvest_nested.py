@@ -7,6 +7,7 @@ from falsifyrest.engine.queries import QueryCarrier
 from falsifyrest.grounding.routes import (
     extract_listing_items,
     extract_param_value,
+    extract_resource_id,
     fill_path,
     find_item_operation,
     find_item_sub_gets,
@@ -189,6 +190,7 @@ def harvest_nested_children(
                 cid = extract_param_value(item, item_param, strip_prefixes=prefixes)
                 if not cid:
                     continue
+                pool.record_fk_id(cid, extract_resource_id(item) or cid)
                 pool.record_container_id(concrete_col, parent.owner, cid)
                 pool.record_container_id(child_col_op.path, parent.owner, cid)
                 if child_item_op is not None:

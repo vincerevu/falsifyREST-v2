@@ -58,6 +58,27 @@ class SeedPool:
         self.bound_queries: dict[str, dict[str, Any]] = {}
         # Synthesis tags per seed: ``state`` (lifecycle state it was put in), ``relation`` and ``shared_with``.
         self._tags: dict[tuple[str, ...], dict[str, Any]] = {}
+        # Route-binding value (slug, name) -> the record's own id, for records addressed by another field than id.
+        self._fk_ids: dict[str, str] = {}
+        self._fk_ambiguous: set[str] = set()
+
+    def record_fk_id(self, binding_value: str, record_id: str) -> None:
+        """Remember that the record addressed by ``binding_value`` has id ``record_id`` (a value two records share
+        is dropped: it names no single record)."""
+        key, rid = str(binding_value).strip(), str(record_id).strip()
+        if not key or not rid or key == rid or key in self._fk_ambiguous:
+            return
+        prev = self._fk_ids.get(key)
+        if prev is not None and prev != rid:
+            self._fk_ambiguous.add(key)
+            del self._fk_ids[key]
+            return
+        self._fk_ids[key] = rid
+
+    def fk_value(self, value: str) -> str:
+        """The value a foreign-key field takes for the record ``value`` names: its id when ``value`` is the slug or
+        name its route is addressed by, else ``value`` itself."""
+        return self._fk_ids.get(str(value).strip(), str(value))
 
     def record_container_id(self, collection_path: str, actor: str, resource_id: str) -> None:
         """Index an observed ID from any 0-param GET collection (even without a GET /{id} item route)."""

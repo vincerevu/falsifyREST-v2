@@ -175,6 +175,7 @@ def harvest_layered_response_dict(
                         item_rid = extract_param_value(item, child_item_op.path_params[-1])
                         if not item_rid:
                             continue
+                        pool.record_fk_id(item_rid, extract_resource_id(item) or item_rid)
                         pool.record_container_id(concrete, actor.name, item_rid)
                         item_fill = {**param_vals, child_item_op.path_params[-1]: item_rid}
                         c_item = fill_path(child_item_op.path, item_fill)
@@ -245,6 +246,7 @@ def harvest_param_collections_by_stem(
                     rid = extract_param_value(item, child_item_op.path_params[-1])
                     if not rid:
                         continue
+                    pool.record_fk_id(rid, extract_resource_id(item) or rid)
                     pool.record_container_id(concrete_col, actor.name, rid)
                     concrete_item = fill_path(
                         child_item_op.path,

@@ -294,7 +294,9 @@ def repair_payload_from_error(
             # "Invalid pk \"1\" - object does not exist": the value must be a real id of that record type.
             ids = seed_pool.ids_for_stem(fname, actor=owner) or seed_pool.ids_for_stem(fname)
             if ids:
-                return coerce_fk_value(ids[0], props.get(fname) if isinstance(props.get(fname), dict) else None)
+                return coerce_fk_value(
+                    seed_pool.fk_value(ids[0]), props.get(fname) if isinstance(props.get(fname), dict) else None
+                )
         choices = QUOTED_CHOICE_RE.findall(msg)
         if choices and ("should be" in low_msg or "one of" in low_msg or "enum" in low_msg or "valid" in low_msg):
             return choices[0]
@@ -302,7 +304,7 @@ def repair_payload_from_error(
             if seed_pool is not None:
                 ids = seed_pool.ids_for_stem(fname, actor=owner) or seed_pool.ids_for_stem(fname)
                 if ids:
-                    return ids[0]
+                    return seed_pool.fk_value(ids[0])
             return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{fname}:{seed}"))
         if "date" in low_msg and "time" not in low_msg:
             return "2025-01-15"
