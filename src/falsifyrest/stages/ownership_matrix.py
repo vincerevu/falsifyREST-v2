@@ -61,6 +61,23 @@ def _skip_reason(openapi: OpenAPISpec, priors: NamePriors, protected: Iterable[s
     return ""
 
 
+def _shape(segs: list[str]) -> tuple[str, ...]:
+    return tuple("{}" if _is_param(s) else s for s in segs)
+
+
+def _parent_read_op(openapi: OpenAPISpec, parent_segs: list[str]) -> Any:
+    """The GET item route of the enclosing object: same segments, parameter names and trailing slash aside
+    (``/a/{x}`` names the parent of ``/a/{id}/b/{y}`` as well as ``/a/{x}/``)."""
+    exact = openapi.get("GET", "/" + "/".join(parent_segs))
+    if exact is not None:
+        return exact
+    want = _shape(parent_segs)
+    for op in openapi.operations_by_method("GET"):
+        if _shape([s for s in op.path.strip("/").split("/") if s]) == want:
+            return op
+    return None
+
+
 def build_producer_graph(
     openapi: OpenAPISpec, priors: NamePriors, protected: Iterable[str] = ()
 ) -> dict[str, ResourceType]:
@@ -83,11 +100,11 @@ def build_producer_graph(
         parent = None
         reason = _skip_reason(openapi, priors, protected, create_op.method, create_op.path, collection)
         if len(param_idx) >= 2:
-            parent_tpl = "/" + "/".join(segs[: param_idx[-2] + 1])
-            if openapi.get("GET", parent_tpl) is None:
+            parent_op = _parent_read_op(openapi, segs[: param_idx[-2] + 1])
+            if parent_op is None:
                 reason = reason or "parent_unreadable"
             else:
-                parent = parent_tpl
+                parent = parent_op.path
         types[op.path] = ResourceType(
             template=op.path,
             collection=collection,

@@ -37,7 +37,7 @@ from falsifyrest.stages.selection import is_soft_capped
 from falsifyrest.substrate.budget import Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import Resource
-from falsifyrest.substrate.openapi import OpenAPISpec
+from falsifyrest.substrate.openapi import OpenAPISpec, match_trailing_slash
 
 # Parents created for one object at most (root, child, grandchild, great-grandchild).
 MAX_CHAIN_DEPTH = 4
@@ -182,8 +182,14 @@ class _Synthesizer:
             if parent is not None and rt.parent is not None:
                 params = self.openapi.extract_path_params(rt.parent, parent.item_path)
                 collection = fill_path(rt.collection, params)
+                if "{" in collection:
+                    collection = _under_parent(rt, parent)
             if "{" in collection:
                 continue
+            # The type's collection is rebuilt from path segments and loses the spec's trailing slash; a framework
+            # that routes ``/things/`` only (Django) refuses or redirects the bare path, so align it with the create
+            # route the spec declares for this very collection.
+            collection = _align_with_create_route(collection, rt)
             fx = self.fixtures.create_fixture(
                 owner=actor,
                 collection_path=collection,
@@ -209,6 +215,27 @@ class _Synthesizer:
         self.dead.add((actor, template))
         self.report.failed.append({"actor": actor, "type": template})
         return None
+
+
+def _under_parent(rt: ResourceType, parent: Resource) -> str:
+    """``rt``'s collection under ``parent``'s concrete path when the two templates name their parameters differently:
+    the collection template is the parent template plus literal segments, so those segments follow the parent."""
+    parent_segs = [s for s in parent.item_path.strip("/").split("/") if s]
+    tpl_segs = [s for s in (rt.parent or "").strip("/").split("/") if s]
+    coll_segs = [s for s in rt.collection.strip("/").split("/") if s]
+    if len(parent_segs) != len(tpl_segs) or any(s.startswith("{") for s in coll_segs[len(tpl_segs):]):
+        return rt.collection
+    return "/" + "/".join([*parent_segs, *coll_segs[len(tpl_segs):]])
+
+
+def _align_with_create_route(collection: str, rt: ResourceType) -> str:
+    """``collection`` with the trailing slash of ``rt``'s create route when that route posts to the collection."""
+    create = [seg for seg in rt.create_path.strip("/").split("/") if seg]
+    coll = [seg for seg in rt.collection.strip("/").split("/") if seg]
+    same_route = len(create) == len(coll) and all(
+        c == t or (c.startswith("{") and t.startswith("{")) for c, t in zip(create, coll, strict=True)
+    )
+    return match_trailing_slash(collection, rt.create_path) if same_route else collection
 
 
 def synthesize_ownership(
