@@ -137,3 +137,184 @@ def test_sub_read_case_reads_a_reference_parent_and_drops_static_content() -> No
     assert any(p.actor == "bob" and p.path == "/orgs/globex1/summary" for p in static_sent)
     assert static_outcome != CellOutcome.SHOWN
     assert outcomes[False][0] == CellOutcome.SHOWN
+
+
+# --- fixture creation: valid create bodies (deep payloads) -------------------------------------------------------
+
+def _manager(spec: OpenAPISpec, handler: Any, *, deep: bool, actors: tuple[str, ...] = ("alice", "bob")):
+    client, _budget = _client(spec, handler, actors)
+    pool = SeedPool()
+    fm = FixtureManager(client=client, openapi=spec, seed_pool=pool, queries=QueryCarrier(), deep_payloads=deep)
+    return client, pool, fm
+
+
+def _posts(client: Any, path_prefix: str) -> list[Any]:
+    return [o for o in client.ledger if o.probe.method == "POST" and o.probe.path.startswith(path_prefix)]
+
+
+ITEM_SPEC = _spec({
+    "/places": {"get": {"responses": _OK}, "post": {"requestBody": _body({"name": {"type": "string"}}), "responses": _CREATED}},
+    "/places/{id}": {"get": {"responses": _OK}},
+    "/labels": {"get": {"responses": _OK}},
+    "/items": {"get": {"responses": _OK}, "post": {"requestBody": _body({
+        "name": {"type": "string"}, "placeId": {"type": "string"},
+        "labelIds": {"type": "array", "items": {"type": "string"}},
+    }, ["name"]), "responses": _CREATED}},
+    "/items/{id}": {"get": {"responses": _OK}, "delete": {"responses": _OK}},
+})
+
+
+def test_create_adds_the_owners_own_optional_parent_when_the_bare_body_crashes() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content or b"{}")
+        seen.append(body)
+        if body.get("placeId") not in ("p-alice",) or body.get("labelIds", ["l-alice"]) != ["l-alice"]:
+            return httpx.Response(500, json={"error": "Unknown Error"})  # a missing parent or a made-up label
+        return httpx.Response(201, json={"id": "it-1", **body})
+
+    results = {}
+    for deep in (False, True):
+        seen.clear()
+        client, pool, fm = _manager(ITEM_SPEC, handler, deep=deep)
+        pool.record_container_id("/places", "bob", "p-bob")
+        pool.record_container_id("/places", "alice", "p-alice")
+        pool.record_container_id("/labels", "alice", "l-alice")
+        fx = fm.create_fixture(owner="alice", collection_path="/items")
+        results[deep] = (fx, [dict(b) for b in seen])
+    assert results[False][0] is None
+    fx, bodies = results[True]
+    assert fx is not None and fx.resource.owner == "alice"
+    ok = bodies[-1]
+    assert ok["placeId"] == "p-alice" and ok["labelIds"] == ["l-alice"]
+    # never another actor's record
+    assert all(b.get("placeId") != "p-bob" for b in bodies)
+
+
+SLUG_SPEC = _spec({
+    "/projects": {"get": {"responses": _OK}},
+    "/projects/{name}": {"get": {"responses": _OK}},
+    "/projects/{name}/hooks": {"get": {"responses": _OK}, "post": {"requestBody": _body({
+        "title": {"type": "string"}, "project_id": {"type": "integer"},
+    }, ["title"]), "responses": _CREATED}},
+    "/projects/{name}/hooks/{hid}": {"get": {"responses": _OK}},
+    "/labels": {"get": {"responses": _OK}, "post": {"requestBody": _body({
+        "title": {"type": "string"}, "project_id": {"type": "integer"},
+    }, ["title", "project_id"]), "responses": _CREATED}},
+    "/labels/{id}": {"get": {"responses": _OK}},
+})
+
+
+def test_integer_reference_never_carries_a_slug_and_follows_the_parent_in_the_path() -> None:
+    sent: list[tuple[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content or b"{}")
+        sent.append((req.url.path, body))
+        if not isinstance(body.get("project_id"), int):
+            return httpx.Response(422, json={"message": "cannot unmarshal string into project_id of type int64"})
+        return httpx.Response(201, json={"id": 50 + len(sent), **body})
+
+    client, pool, fm = _manager(SLUG_SPEC, handler, deep=True)
+    for slug, pid in (("alpha-proj", 7), ("beta-proj", 8)):
+        pool.add(Resource(slug, "alice", "/projects/{name}", f"/projects/{slug}", "/projects",
+                          body={"id": pid, "name": slug}))
+    fm.register_seed_template("/labels", {"title": "x", "project_id": "alpha-proj"})
+    hook = fm.create_fixture(owner="alice", collection_path="/projects/beta-proj/hooks",
+                             parent_id="beta-proj", parent_path="/projects/beta-proj")
+    label = fm.create_fixture(owner="alice", collection_path="/labels")
+    assert hook is not None and label is not None
+    slugs = {"alpha-proj", "beta-proj"}
+    assert all(str(b.get("project_id")) not in slugs for _p, b in sent)
+    hook_body = next(b for p, b in sent if p.startswith("/projects/beta-proj/hooks"))
+    assert hook_body.get("project_id", 8) == 8  # the parent the path names, by its id
+
+
+UNIQUE_SPEC = _spec({
+    "/teams": {"get": {"responses": _OK}, "post": {"requestBody": _body({
+        "team_name": {"type": "string", "example": "demo-team"}, "public": {"type": "boolean"},
+    }, ["team_name"]), "responses": _CREATED}},
+    "/teams/{id}": {"get": {"responses": _OK}},
+})
+
+
+def test_duplicate_value_is_varied_and_the_next_create_starts_varied() -> None:
+    names: set[str] = {"demo-team"}
+    posts: list[dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content or b"{}")
+        posts.append(body)
+        name = body.get("team_name")
+        if not name:
+            return httpx.Response(400, json={"errors": [{"message": "Team name is illegal in length"}]})
+        if name in names:
+            return httpx.Response(409, json={"errors": [{"code": "CONFLICT",
+                                                         "message": f"The team named {name} already exists"}]})
+        names.add(name)
+        return httpx.Response(201, json={"id": len(names), "team_name": name})
+
+    client, _pool, fm = _manager(UNIQUE_SPEC, handler, deep=True)
+    first = fm.create_fixture(owner="alice", collection_path="/teams")
+    n_first = len(posts)
+    second = fm.create_fixture(owner="alice", collection_path="/teams")
+    assert first is not None and second is not None
+    assert all("team_name" in b for b in posts)  # the name is varied, never dropped
+    assert len(posts) - n_first == 1  # the learned duplicate field is varied on the first body
+
+
+def test_error_repair_meets_bounds_unique_sets_and_password_rules_without_envelope_keys() -> None:
+    from falsifyrest.engine.fixture_payloads import deep_error_repair
+
+    schema = {"type": "object", "properties": {"weight": {"type": "string"}, "date": {"type": "string"},
+                                               "category": {"type": "integer"}, "password": {"type": "string"}}}
+    fixed = deep_error_repair({"weight": "1"}, {"weight": ["Ensure this value is greater than or equal to 30."]},
+                              "", status=400, schema=schema, seed="fx_a_12")
+    assert fixed == {"weight": "30"}
+    body = {"category": 4, "date": "2026-11-28", "value": 2}
+    err = {"non_field_errors": ["The fields date, category must make a unique set."]}
+    fixed = deep_error_repair(body, err, json.dumps(err), status=400, schema=schema, seed="fx_a_12",
+                              pick_reference=lambda name, exclude: 3 if name == "category" else None)
+    assert fixed is not None and "non_field_errors" not in fixed
+    assert fixed["category"] == 3 and fixed["date"] != "2026-11-28"
+    pw_err = {"errors": [{"message": "the password must be longer than 8 chars with at least 1 uppercase letter"}]}
+    fixed = deep_error_repair({"username": "u1", "password": "pw-val"}, pw_err, json.dumps(pw_err), status=400,
+                              schema=schema, seed="fx_a_12")
+    assert fixed is not None and len(fixed["password"]) >= 12 and any(c.isupper() for c in fixed["password"])
+
+
+UPLOAD_SPEC = _spec({
+    "/files": {"get": {"responses": _OK}, "post": {"requestBody": _body({"fileName": {"type": "string"}}),
+                                                   "responses": _CREATED}},
+    "/files/{id}": {"get": {"responses": _OK}},
+})
+
+
+def test_unsupported_media_type_is_resent_as_multipart() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        if not req.headers.get("content-type", "").startswith("multipart/form-data"):
+            return httpx.Response(415, json={"message": "Expected CONTENT-TYPE to be 'multipart/form-data'"})
+        return httpx.Response(201, json={"id": 3, "fileName": "x"})
+
+    for deep, expect in ((False, False), (True, True)):
+        client, _pool, fm = _manager(UPLOAD_SPEC, handler, deep=deep)
+        fx = fm.create_fixture(owner="alice", collection_path="/files")
+        assert (fx is not None) is expect
+
+
+def test_create_path_takes_the_create_routes_trailing_slash() -> None:
+    spec = _spec({
+        "/api/notes/": {"get": {"responses": _OK}, "post": {"requestBody": _body({"title": {"type": "string"}}),
+                                                            "responses": _CREATED}},
+        "/api/notes/{id}/": {"get": {"responses": _OK}},
+    })
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if not req.url.path.endswith("/"):
+            return httpx.Response(403, text="<html>CSRF</html>", headers={"content-type": "text/html"})
+        return httpx.Response(201, json={"id": 4, "title": "t"})
+
+    for deep, expect in ((False, False), (True, True)):
+        client, _pool, fm = _manager(spec, handler, deep=deep)
+        assert (fm.create_fixture(owner="alice", collection_path="/api/notes") is not None) is expect

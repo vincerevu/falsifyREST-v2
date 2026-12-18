@@ -80,6 +80,44 @@ class SeedPool:
         name its route is addressed by, else ``value`` itself."""
         return self._fk_ids.get(str(value).strip(), str(value))
 
+    def reference_id(self, value: str) -> str:
+        """The id a reference field takes for the record ``value`` names. Beyond ``fk_value``: a seed addressed by
+        ``value`` whose own body carries a different primary id (a slug-addressed record) is referenced by that id."""
+        mapped = self.fk_value(value)
+        if mapped != str(value):
+            return mapped
+        for key in self._order:
+            if key[1] != str(value):
+                continue
+            body = self._by_key[key].body
+            source = body.get("data") if isinstance(body, dict) and isinstance(body.get("data"), dict) else body
+            if isinstance(source, dict):
+                for pk in ("id", "uuid", "_id"):
+                    raw = source.get(pk)
+                    if isinstance(raw, (str, int)) and not isinstance(raw, bool) and str(raw).strip():
+                        return str(raw).strip()
+            break
+        return str(value)
+
+    def own_ids_for_stem(self, raw_name: str, actor: str, *, loose: bool = False) -> list[str]:
+        """Ids ``actor`` itself created or listed in collections whose stem is ``raw_name``'s (never another actor's
+        records). ``loose`` also accepts the compound stems ``ids_for_stem`` falls back to."""
+        stem = normalize_stem(raw_name)
+        if not stem:
+            return []
+        paths = list(self._stem_to_paths.get(stem, []))
+        if not paths and loose and len(stem) >= 4:
+            for cand_stem, cand_paths in self._stem_to_paths.items():
+                if cand_stem.startswith(stem) or stem.endswith(cand_stem) or cand_stem.endswith(stem):
+                    paths = list(cand_paths)
+                    break
+        out: list[str] = []
+        for p in paths:
+            for rid in self.ids_for_path(p, actor=actor):
+                if rid not in out:
+                    out.append(rid)
+        return out
+
     def record_container_id(self, collection_path: str, actor: str, resource_id: str) -> None:
         """Index an observed ID from any 0-param GET collection (even without a GET /{id} item route)."""
         norm_path = collection_path.rstrip("/") or "/"

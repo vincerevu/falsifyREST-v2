@@ -8,12 +8,24 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from falsifyrest.engine.create_route import item_path_for, resolve_create_op, scalar_identifier
+from falsifyrest.engine.fixture_deep import (
+    DEEP_CREATE_STAGES,
+    DeepPayloads,
+)
+from falsifyrest.engine.fixture_deep import STAGES_NEEDING_ERROR as _STAGES_NEEDING_ERROR
+from falsifyrest.engine.fixture_deep import CreateContext as _CreateContext
+from falsifyrest.engine.fixture_deep import canonical_body as _canonical
+from falsifyrest.engine.fixture_deep import is_placeholder as _is_placeholder
+from falsifyrest.engine.fixture_deep import rejected_body as _rejected_body
 from falsifyrest.engine.fixture_payloads import (
+    NON_FIELD_ERROR_KEYS,
     SKIP_FK_KEYS,
     UNIQUE_LIKE_KEYS,
     ProvisionedFixture,
+    clone_nested_for_create,
     clone_seed_body_for_create,
     coerce_fk_value,
+    deep_error_repair,
     is_fk_field,
     rejected_fields,
     repair_payload_from_error,
@@ -41,7 +53,7 @@ from falsifyrest.substrate.openapi import (
 )
 
 
-class FixtureManager:
+class FixtureManager(DeepPayloads):
     """Creates fresh server fixtures (JSON or multipart) for WRITE/DELETE/STATE/LIFECYCLE tests."""
 
     def __init__(
@@ -72,6 +84,8 @@ class FixtureManager:
         self._learned_unique: set[str] = set()
         # Write fields an owner's own update was refused for, by update operation: never picked again as a canary.
         self._rejected_write: dict[str, set[str]] = {}
+        # Status of each remembered rejected body (deep payloads): a repair stage needs it when the body is not resent.
+        self._rejected_status: dict[tuple[str, str, str], int | None] = {}
 
     def rejected_write_fields(self, op_key: str) -> frozenset[str]:
         """Fields the server named when it refused an update on ``op_key`` (learned from its own messages)."""
@@ -130,12 +144,30 @@ class FixtureManager:
         body: Any,
         overrides: dict[str, Any] | None = None,
         collection_path: str | None = None,
+        seed: str = "",
     ) -> Any:
         """Populate foreign-key and untyped required fields in ``body`` with real observed values from ``seed_pool``."""
         if not isinstance(body, dict):
             return body
         if self.seed_pool is None:
             return dict(body)
+        if self.deep_payloads:
+            return self._fill_references_deep(
+                op, owner, body, overrides=overrides, collection_path=collection_path or op.path, seed=seed,
+                path_refs=self._path_references(op, collection_path),
+            )
+        return self._fill_foreign_keys_flat(op, owner, body, overrides, collection_path)
+
+    def _fill_foreign_keys_flat(
+        self,
+        op: Operation,
+        owner: str,
+        body: dict[str, Any],
+        overrides: dict[str, Any] | None,
+        collection_path: str | None,
+    ) -> Any:
+        """The baseline filling: observed ids of any actor for foreign keys, dictionary/observed values for text."""
+        assert self.seed_pool is not None
         filled = dict(body)
         override_keys = set(overrides.keys()) if overrides else set()
         props = (
@@ -223,13 +255,24 @@ class FixtureManager:
         that last succeeded for this operation goes first, and after the first request no body the server already
         rejected for this owner is sent again."""
         query = self.queries.queries_for(post_op.key, owner) if self.queries is not None else {}
+        if self.deep_payloads and not (
+            "multipart/form-data" in post_op.request_media_type.lower() or _has_binary_field(post_op.request_schema)
+        ):
+            try:
+                return self._send_create_deep(
+                    owner=owner, collection_path=collection_path, post_op=post_op, seed=seed, overrides=overrides,
+                    tag=tag, lookup=lookup_collection or collection_path, query=query,
+                )
+            except ProtectedOperationError:
+                return None
         try:
             if "multipart/form-data" in post_op.request_media_type.lower() or _has_binary_field(post_op.request_schema):
                 form_data, files = generate_multipart(post_op.request_schema, seed=seed)
                 for k, v in (overrides or {}).items():
                     form_data[k] = str(v)
                 filled_form = self._fill_foreign_keys(
-                    post_op, owner, form_data, overrides=overrides, collection_path=lookup_collection or collection_path
+                    post_op, owner, form_data, overrides=overrides, collection_path=lookup_collection or collection_path,
+                    seed=seed,
                 )
                 form_data = {k: str(v) for k, v in filled_form.items()}
                 return self.client.send(
@@ -274,7 +317,7 @@ class FixtureManager:
             return None
 
     def _create_stage_order(self, op_key: str) -> list[str]:
-        order = list(_CREATE_STAGES)
+        order = list(DEEP_CREATE_STAGES if self.deep_payloads else _CREATE_STAGES)
         winner = self._create_winners.get(op_key)
         if winner and winner not in _STAGES_NEEDING_ERROR:
             order.remove(winner)
@@ -286,9 +329,27 @@ class FixtureManager:
         op, owner, overrides, seed = ctx.op, ctx.owner, ctx.overrides, ctx.seed
         if stage == "create":
             body = ctx.payload(self)
+        elif stage == "create_refs":
+            # The server crashed or refused without naming a field: it may need a parent the spec marks optional.
+            if ctx.last_status is None or not (ctx.last_status >= 500 or ctx.last_status in (400, 422)):
+                return None
+            base = ctx.payload(self)
+            if not isinstance(base, dict):
+                return None
+            refs = self._optional_references(op, owner, base, ctx.lookup)
+            return {**base, **refs} if refs else None
         elif stage == "create_repair":
             basis = ctx.last_sent if isinstance(ctx.last_sent, dict) else ctx.payload(self)
-            body = repair_payload_from_error(basis, last_error, op.request_schema, self.seed_pool, owner, seed)
+            body = None
+            if self.deep_payloads:
+                body = deep_error_repair(
+                    basis, last_error, json.dumps(last_error, default=str), status=ctx.last_status,
+                    schema=op.request_schema, seed=seed, pick_reference=self._pick_reference(op, owner, ctx.lookup),
+                )
+            if body is None:
+                body = repair_payload_from_error(basis, last_error, op.request_schema, self.seed_pool, owner, seed)
+            if body is not None and self.deep_payloads and isinstance(basis, dict):
+                body = {k: v for k, v in body.items() if k in basis or k not in NON_FIELD_ERROR_KEYS}
             if body is None:
                 body = sanitize_named_identifier(basis, json.dumps(last_error, default=str))
             if body is None:
@@ -304,6 +365,8 @@ class FixtureManager:
             cloned = clone_seed_body_for_create(
                 template, overrides=overrides, seed=seed, unique_keys=self._learned_unique
             )
+            if self.deep_payloads:
+                cloned = clone_nested_for_create(template, cloned)
             body = {**base, **_writable_only(cloned, op.request_schema)}
         elif stage == "create_full":
             # The minimal body crashed the server (5xx): servers that assume the usual optional fields are present
@@ -327,7 +390,7 @@ class FixtureManager:
             return None
         if stage == "create":
             return body
-        return self._fill_foreign_keys(op, owner, body, overrides=overrides, collection_path=ctx.lookup)
+        return self._fill_foreign_keys(op, owner, body, overrides=overrides, collection_path=ctx.lookup, seed=seed)
 
     def _find_nested_create_path(self, collection_path: str, parent_path: str | None) -> tuple[Operation, str] | None:
         """If ``POST <collection_path>`` is absent, look for ``POST <parent_path>/<child_seg>`` matching stem."""
@@ -373,6 +436,10 @@ class FixtureManager:
             return None
         if not self.client.budget.can_afford(2):
             return None
+        if self.deep_payloads:
+            # The collection path may come from a seed without the create route's trailing slash (``/things``
+            # for ``POST /things/``); frameworks that route only one form refuse or redirect the other.
+            post_target_path = match_trailing_slash(post_target_path, post_op.path)
 
         seed = f"fx_{owner}_{self._seq + 1}"
         create_obs = self._send_create(
@@ -665,13 +732,7 @@ _CREATE_STAGES = (
     "create", "create_repair", "create_retry", "create_full", "create_repair", "create_sample", "create_repair",
     "create_llm_repair",
 )
-_STAGES_NEEDING_ERROR = frozenset({"create_repair", "create_llm_repair"})
 
-
-def _rejected_body(obs: Observation) -> bool:
-    """The server refused the body itself (validation, or an internal error such as a uniqueness clash surfacing
-    as a 500), so another body may succeed. Gateway errors (502-504) are transient and say nothing about the body."""
-    return obs.status_code in (400, 409, 422, 500) or is_soft_error_obs(obs)
 
 
 def _has_binary_field(schema: Any) -> bool:
@@ -697,30 +758,3 @@ def _writable_only(body: dict[str, Any], schema: Any) -> dict[str, Any]:
     if not isinstance(props, dict) or not props:
         return body
     return {k: v for k, v in body.items() if k in props and not (isinstance(props[k], dict) and props[k].get("readOnly"))}
-
-
-def _is_placeholder(value: Any) -> bool:
-    """A value the payload generator made up (``<field>-val`` text, or the bare default integer)."""
-    return value == 1 or (isinstance(value, str) and value.endswith("-val"))
-
-
-def _canonical(body: Any) -> str:
-    return json.dumps(body, sort_keys=True, default=str)
-
-
-class _CreateContext:
-    """One create call's inputs; the generated payload is built once, on first use."""
-
-    def __init__(self, owner: str, op: Operation, seed: str, overrides: dict[str, Any] | None, lookup: str) -> None:
-        self.owner, self.op, self.seed, self.overrides, self.lookup = owner, op, seed, overrides, lookup
-        self.base: Any = generate_payload(op.request_schema, overrides=overrides, seed=seed, required_only=True)
-        self._payload: Any = None
-        self.last_sent: Any = None
-        self.last_status: int | None = None
-
-    def payload(self, manager: FixtureManager) -> Any:
-        if self._payload is None:
-            self._payload = manager._fill_foreign_keys(
-                self.op, self.owner, self.base, overrides=self.overrides, collection_path=self.lookup
-            )
-        return self._payload
