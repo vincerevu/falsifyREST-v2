@@ -31,7 +31,14 @@ def _resolve_pointer(doc: dict[str, Any], ref: str) -> Any:
 def deref(doc: dict[str, Any], node: Any, *, _seen: frozenset[str] = frozenset(), _depth: int = 0) -> Any:
     """Resolve local JSON pointer ``$ref`` and merge ``allOf`` schemas safely."""
     if _depth > 20:
-        return {}
+        # Preserve the node's type at the recursion bound. Returning {} for every node
+        # corrupts scalars -- notably the strings inside a "required" list, which then
+        # becomes a list of dicts and breaks every consumer downstream.
+        if isinstance(node, dict):
+            return {}
+        if isinstance(node, list):
+            return []
+        return node
     if isinstance(node, list):
         return [deref(doc, item, _seen=_seen, _depth=_depth + 1) for item in node]
     if not isinstance(node, dict):
@@ -390,7 +397,8 @@ def generate_payload(
         props = schema.get("properties")
         if not isinstance(props, dict):
             return dict(overrides) if overrides else {}
-        required = set(schema.get("required") or [])
+        # JSON Schema defines "required" as an array of strings; tolerate malformed specs.
+        required = {r for r in (schema.get("required") or []) if isinstance(r, str)}
         if required_only and not required:
             # No declared list: a field that may not be empty (minLength >= 1) is the spec's own "required".
             required = _non_empty_fields(props)

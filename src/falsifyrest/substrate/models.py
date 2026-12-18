@@ -9,6 +9,9 @@ from typing import Any
 
 PRIMARY_ID_KEYS: tuple[str, ...] = ("id", "uuid", "_id", "key", "slug")
 COLLECTION_ENVELOPE_KEYS: tuple[str, ...] = ("items", "data", "results", "records", "entries", "rows")
+# Hypermedia formats (HAL, application/hal+json) nest the item list one level deeper,
+# under a container keyed by the relation name rather than at the top level.
+NESTED_COLLECTION_KEYS: tuple[str, ...] = ("_embedded", "embedded")
 OBJECT_WRAPPER_KEYS: tuple[str, ...] = ("data", "payload", "item", "result", "record")
 SOFT_REFUSAL_PHRASES: tuple[str, ...] = (
     "insufficient permission",
@@ -49,6 +52,17 @@ def extract_collection_list(body_json: Any) -> list[Any] | None:
             val = body_json.get(key)
             if isinstance(val, list):
                 return val
+        for key in NESTED_COLLECTION_KEYS:
+            nested = body_json.get(key)
+            if not isinstance(nested, dict):
+                continue
+            for item_key in COLLECTION_ENVELOPE_KEYS:
+                val = nested.get(item_key)
+                if isinstance(val, list):
+                    return val
+            nested_lists = [v for v in nested.values() if isinstance(v, list)]
+            if len(nested_lists) == 1:
+                return nested_lists[0]
         list_vals = [v for v in body_json.values() if isinstance(v, list)]
         if len(list_vals) == 1:
             return list_vals[0]
