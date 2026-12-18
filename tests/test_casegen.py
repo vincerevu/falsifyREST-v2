@@ -522,3 +522,72 @@ def test_query_filters_send_the_parents_id_never_its_slug() -> None:
     assert ("alice", "alpha") in sent[False]  # the baseline sends the slug
     assert sent[True] and all(pid == "7" for _a, pid in sent[True])
     assert any(a == "bob" for a, _p in sent[True])  # the filter case itself still runs
+
+
+# --- foreign-key injection: the same-tenant peer, nested references, file paths ----------------------------------
+
+FK_SPEC = _spec({
+    "/boards/{id}": {"get": {"responses": _OK}},
+    "/files/{id}": {"get": {"responses": _OK}},
+    "/cards": {"post": {"requestBody": _body({
+        "title": {"type": "string"},
+        "members": {"type": "array", "items": {"type": "object", "properties": {
+            "board_id": {"type": "integer"}, "role": {"type": "string"}}, "required": ["board_id"]}},
+    }, ["title"]), "responses": _CREATED}},
+    "/cards/{id}": {"get": {"responses": _OK}, "delete": {"responses": _OK}},
+    "/notes": {"post": {"requestBody": _body({
+        "title": {"type": "string"}, "attachment_path": {"type": "string"},
+    }, ["title"]), "responses": _CREATED}},
+    "/notes/{id}": {"get": {"responses": _OK}, "delete": {"responses": _OK}},
+})
+
+
+def _fk_server():
+    store: dict[str, dict[str, Any]] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        actor = req.headers.get("x-actor", "")
+        parts = [p for p in req.url.path.split("/") if p]
+        if parts[0] in ("boards", "files"):  # private records: only the owner reads them
+            return httpx.Response(200, json={"id": int(parts[1])}) if actor == "alice" else httpx.Response(403)
+        if req.method == "POST":
+            rid = f"{parts[0]}-{len(store) + 1}"
+            store[rid] = {"id": rid, **json.loads(req.content or b"{}")}  # stores any reference it is given
+            return httpx.Response(201, json=store[rid])
+        if parts[1] not in store:
+            return httpx.Response(404)
+        if req.method == "DELETE":
+            store.pop(parts[1])
+            return httpx.Response(204)
+        return httpx.Response(200, json=store[parts[1]])
+    return handler
+
+
+def test_fk_injection_adds_the_same_tenant_peer_nested_references_and_file_paths() -> None:
+    from falsifyrest.stages.fk_injection import stage_fk_injection
+    from falsifyrest.substrate.budget import Deadline
+
+    tenants = {"alice": "t1", "carol": "t1"}
+    found: dict[bool, list[Any]] = {}
+    for deep in (False, True):
+        client, budget, pool, fixtures, executor, _r = _stack(
+            FK_SPEC, _fk_server(), ("alice", "carol"), deep=deep, tenants=tenants, limit=1500
+        )
+        pool.add(Resource("11", "alice", "/boards/{id}", "/boards/11", "/boards", body={"id": 11}, tenant="t1"))
+        pool.add(Resource("5", "alice", "/files/{id}", "/files/5", "/files",
+                          body={"id": 5, "attachment_path": "uploads/alice/report.pdf"}, tenant="t1"))
+        cases: list[Any] = []
+        stage_fk_injection(
+            client=client, openapi=FK_SPEC, budget=budget, deadline=Deadline(timeout_seconds=60.0), pool=pool,
+            fixtures=fixtures, runner=executor.runner, executor=executor, priors=executor.priors,
+            verified_identities={}, cases=cases, deep=deep,
+        )
+        found[deep] = cases
+    assert not found[False]
+    by_op = {c.operation: c for c in found[True]}
+    assert set(by_op) == {"POST /cards", "POST /notes"}
+    assert all(c.tester == "carol" and c.owner == "alice" for c in found[True])  # a peer of the owner's tenant
+    assert by_op["POST /cards"].measurements["fk_field"] == "members[].board_id"
+    assert by_op["POST /cards"].resource_id == "11"
+    assert by_op["POST /notes"].measurements["fk_field"] == "attachment_path"
+    assert by_op["POST /notes"].resource_id == "5"

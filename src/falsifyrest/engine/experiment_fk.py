@@ -44,8 +44,13 @@ class ForeignKeyExperiments(ActionExperiments):
         repetitions: int = 2,
         disposable: bool = True,
         tag: str = "fk_inject_create",
+        fk_path: tuple[str, ...] | None = None,
+        target_value: str | None = None,
     ) -> ExperimentOutcome:
-        """Controlled POST FK-injection experiment: test whether ``tester`` can bind a new resource to a foreign parent."""
+        """Controlled POST FK-injection experiment: test whether ``tester`` can bind a new resource to a foreign parent.
+
+        ``fk_path`` (deep targets) places the reference below the top-level key ``fk_path[0]`` (``foreign_value``
+        is then that key's whole value) and ``target_value`` is what the created record must hold there."""
         pre = self._check_mutation_preconditions(
             owner=parent_owner,
             tester=tester,
@@ -57,14 +62,14 @@ class ForeignKeyExperiments(ActionExperiments):
         if pre is not None:
             return pre
 
-        target_id = str(foreign_value).strip()
+        target_id = str(foreign_value).strip() if target_value is None else target_value
         t_obs: list[Observation] = []
         t_effects: list[EffectResult] = []
         for _ in range(repetitions):
             fx = self.fixtures.create_fixture(
                 owner=tester,
                 collection_path=collection_path,
-                overrides={fk_field: foreign_value},
+                overrides={(fk_path[0] if fk_path else fk_field): foreign_value},
             )
             if fx is None:
                 return ExperimentOutcome(
@@ -75,7 +80,9 @@ class ForeignKeyExperiments(ActionExperiments):
                 )
             try:
                 persisted = extract_field_id(fx.resource.body, fk_field)
-                if persisted != target_id:
+                if fk_path:
+                    persisted = target_id if self._holds_at(fx, fk_path, target_id, (tester, parent_owner)) else None
+                elif persisted != target_id:
                     persisted = self._read_fk_value(
                         fx.resource.item_path,
                         f"GET {fx.resource.operation_path}",
@@ -238,6 +245,23 @@ class ForeignKeyExperiments(ActionExperiments):
             treatment_effects=tuple(t_effects),
         )
 
+    def _holds_at(self, fx: Any, path: tuple[str, ...], target: str, readers: tuple[str, ...]) -> bool:
+        """The created record holds ``target`` at ``path``, in the create response or a read-back."""
+        if reference_at(fx.resource.body, path, target):
+            return True
+        op_key = f"GET {fx.resource.operation_path}"
+        for reader in readers:
+            if not reader or not self.client.budget.can_afford(1):
+                continue
+            try:
+                obs = self.client.send(Probe(self._next_id("fk_read"), reader, "GET", fx.resource.item_path,
+                                             query=self.queries.queries_for(op_key, reader), tag="observe"))
+            except ProtectedOperationError:
+                continue
+            if obs.is_2xx and obs.is_json and not obs.is_html and not is_soft_error_obs(obs):
+                return reference_at(obs.body_json, path, target)
+        return False
+
     def run_reference_create(
         self,
         *,
@@ -349,3 +373,16 @@ def reference_held(body: Any, field: str, target: str) -> bool:
             if got is not None and not isinstance(got, bool) and str(got).strip() == target:
                 return True
     return False
+
+
+def reference_at(body: Any, path: tuple[str, ...], target: str) -> bool:
+    """The record ``body`` holds ``target`` at ``path`` (any element of a list on the way)."""
+    source = unwrap_object(body) if isinstance(body, dict) else body
+    if len(path) == 1:
+        return reference_held(source, path[0], target) or (
+            isinstance(source, dict) and str(source.get(path[0], "")).strip() == target
+        )
+    head, rest = path[0], path[1:]
+    if head == "[]":
+        return isinstance(source, list) and any(reference_at(x, rest, target) for x in source)
+    return isinstance(source, dict) and reference_at(source.get(head), rest, target)

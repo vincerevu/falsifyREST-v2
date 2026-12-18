@@ -375,6 +375,7 @@ def run_scan(
                         priors=priors,
                         verified_identities=verified_identities,
                         cases=cases,
+                        deep=config.grid.deep_grounding,
                     )
             stage_cross_parent_and_fk_read(
                 client=client,

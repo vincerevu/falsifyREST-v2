@@ -82,3 +82,7 @@ META_ONLY_KEYS: frozenset[str] = frozenset(
 NAMED_CONTAINER_PARAMS: tuple[str, ...] = ("repo", "repository", "project", "org", "organization", "team")
 # Query parameters that name the caller or the record itself, never a foreign parent.
 NON_FK_QUERY_PARAMS: frozenset[str] = frozenset({"id"}) | OWNER_FIELD_KEYS
+# Last words of a text field that stores a file's location (FK injection of another owner's stored path).
+FILE_PATH_FIELD_TOKENS: frozenset[str] = frozenset(
+    {"path", "file", "filename", "filepath", "image", "avatar", "attachment", "document", "upload", "photo", "picture"}
+)

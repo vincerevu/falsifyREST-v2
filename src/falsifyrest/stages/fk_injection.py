@@ -5,7 +5,7 @@ from collections import defaultdict
 from typing import Any
 
 from falsifyrest.engine.experiment import ExperimentRunner
-from falsifyrest.engine.fixture_payloads import coerce_fk_value, is_fk_field
+from falsifyrest.engine.fixture_payloads import coerce_fk_value, id_shaped, is_fk_field, typed_reference
 from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.grid.axes import (
     Action,
@@ -23,6 +23,13 @@ from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.vocabulary import (
     AUTH_FLOW_PATH_RE,
+)
+from falsifyrest.stages.fk_targets import (
+    FkTarget,
+    file_path_targets,
+    nested_fk_targets,
+    nested_override,
+    set_leaf,
 )
 from falsifyrest.substrate.budget import Deadline, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
@@ -126,6 +133,37 @@ def resolve_fk_parent_resources(
 
 
 
+def pick_fk_testers(auth_actors: list[Any], parent: Resource, parent_tenant: str | None, *, deep: bool) -> list[Any]:
+    """Up to 3 representative testers: distinct cross-tenant low-role actors + the lowest-privilege actor; with
+    ``deep`` also a non-admin peer of the parent's own tenant when none was picked."""
+    candidates = [a for a in auth_actors if a.name != parent.owner]
+    candidates.sort(
+        key=lambda a: (
+            0 if (parent_tenant is not None and a.tenant is not None and a.tenant != parent_tenant) else 1,
+            role_rank(a.role),
+            a.name,
+        )
+    )
+    picked: list[Any] = []
+    seen_tenants: set[str | None] = set()
+    for cand in candidates:
+        if cand.tenant not in seen_tenants:
+            seen_tenants.add(cand.tenant)
+            picked.append(cand)
+            if len(picked) >= 2:
+                break
+    lowest = min(candidates, key=lambda a: (role_rank(a.role), a.name), default=None)
+    if lowest is not None and lowest not in picked:
+        picked.append(lowest)
+    if deep and parent_tenant is not None and not any(
+        a.tenant == parent_tenant and not is_admin_actor(a) for a in picked
+    ):
+        peer = next((a for a in candidates if a.tenant == parent_tenant and not is_admin_actor(a)), None)
+        if peer is not None:
+            picked.append(peer)
+    return picked
+
+
 def _fk_case(
     op_key: str, fk_field: str, parent: Resource, tester: str, anchor: Anchor, out: Any
 ) -> CaseResult | None:
@@ -163,8 +201,13 @@ def stage_fk_injection(
     priors: NamePriors,
     verified_identities: dict[str, Any],
     cases: list[CaseResult],
+    deep: bool = False,
 ) -> None:
-    """Stage 3 Pass 3: Refusal-anchored Cross-Scope Foreign-Key Injection on POST / PATCH / PUT."""
+    """Stage 3 Pass 3: Refusal-anchored Cross-Scope Foreign-Key Injection on POST / PATCH / PUT.
+
+    With ``deep`` (deep grounding): a non-admin peer of the parent's tenant is a tester too (a direct refusal of the
+    parent anchors it like a cross-tenant one), and creates also inject references inside nested objects and lists
+    of objects and file-path-like fields set to the path another owner's record stores."""
     auth_actors = [a for a in client.actors.values() if not a.anonymous]
     if len(auth_actors) < 2:
         return
@@ -200,6 +243,7 @@ def stage_fk_injection(
         allow_by_id_check = (
             (parent_tenant is not None and tester.tenant != parent_tenant)
             or (parent_tenant is None and not is_admin_actor(tester))
+            or (deep and parent_tenant is not None and tester.tenant == parent_tenant and not is_admin_actor(tester))
         )
         if allow_by_id_check and budget.can_afford(3):
             by_id_cell = Cell(ActorSlot.TESTER, Channel.BY_ID.value, StateChange.DEFAULT, Action.READ)
@@ -213,6 +257,44 @@ def stage_fk_injection(
                 return m_item.anchor
         scope_cache[key] = None
         return None
+
+    def _inject_deep(post_op: Any, col_norm: str) -> None:
+        """Deep targets on create: nested references and file-path-like fields (one finding per create)."""
+        jobs: list[tuple[FkTarget, Resource, Any, str]] = []
+        for tgt in nested_fk_targets(post_op, fixtures._param_producers, known_stems):
+            for parent in resolve_fk_parent_resources(
+                col_path=col_norm, op_key=post_op.key, fk_field=tgt.path[-1], pool=pool, fixtures=fixtures,
+                tenant_exclusive=tenant_exclusive,
+            ):
+                ref = pool.reference_id(parent.resource_id)
+                if id_shaped(ref, tgt.leaf_schema):
+                    leaf = typed_reference(ref, tgt.leaf_schema)
+                    jobs.append((tgt, parent, leaf, str(leaf[0] if isinstance(leaf, list) else leaf)))
+        for tgt, holder, path_value in file_path_targets(post_op, pool.all_resources()):
+            jobs.append((tgt, holder, path_value, path_value))
+        for tgt, parent, leaf, target in jobs:
+            parent_tenant = tenant_exclusive.get(parent.resource_id) or parent.tenant
+            for tester in pick_fk_testers(auth_actors, parent, parent_tenant, deep=True):
+                deadline.check()
+                if post_op.key in violated_ops:
+                    return
+                if not budget.can_afford(12):
+                    return
+                anchor = _verify_foreign_parent_anchor(parent, tester.name)
+                if anchor is None or tester.name == parent.owner:
+                    continue
+                top = nested_override(post_op, tgt, leaf, seed=f"fk_{tester.name}")
+                filled = fixtures._fill_foreign_keys(post_op, tester.name, {tgt.path[0]: top}, seed=f"fk_{tester.name}")
+                top = set_leaf(filled.get(tgt.path[0], top) if isinstance(filled, dict) else top, tgt, leaf)
+                out = runner.run_fk_create(
+                    tester=tester.name, parent_owner=parent.owner, collection_path=post_op.path, fk_field=tgt.label,
+                    foreign_value=top, repetitions=2, disposable=True, fk_path=tgt.path, target_value=target,
+                )
+                fk_case = _fk_case(post_op.key, tgt.label, parent, tester.name, anchor, out)
+                if fk_case is not None:
+                    violated_ops.add(post_op.key)
+                    cases.append(fk_case)
+                    return
 
     for post_op in openapi.operations_by_method("POST"):
         deadline.check()
@@ -244,7 +326,7 @@ def stage_fk_injection(
                 or is_fk_field(fname, fschema if isinstance(fschema, dict) else None, known_stems)
             )
         ]
-        if not fk_fields:
+        if not fk_fields and not deep:
             continue
 
         for fk_field, prop_schema in fk_fields:
@@ -261,29 +343,12 @@ def stage_fk_injection(
 
             for parent in parents:
                 parent_tenant = tenant_exclusive.get(parent.resource_id) or parent.tenant
-                # Select up to 3 representative testers: distinct cross-tenant low-role actors + lowest-privilege actor.
-                candidates = [a for a in auth_actors if a.name != parent.owner]
-                candidates.sort(
-                    key=lambda a: (
-                        0 if (parent_tenant is not None and a.tenant is not None and a.tenant != parent_tenant) else 1,
-                        role_rank(a.role),
-                        a.name,
-                    )
-                )
-                picked: list[Any] = []
-                seen_tenants: set[str | None] = set()
-                for cand in candidates:
-                    if cand.tenant not in seen_tenants:
-                        seen_tenants.add(cand.tenant)
-                        picked.append(cand)
-                        if len(picked) >= 2:
-                            break
-                lowest = min(candidates, key=lambda a: (role_rank(a.role), a.name), default=None)
-                if lowest is not None and lowest not in picked:
-                    picked.append(lowest)
+                picked = pick_fk_testers(auth_actors, parent, parent_tenant, deep=deep)
 
                 # The foreign record is named by its id even when its route is addressed by a slug or name.
-                parent_ref = pool.fk_value(parent.resource_id)
+                parent_ref = pool.reference_id(parent.resource_id) if deep else pool.fk_value(parent.resource_id)
+                if deep and not id_shaped(parent_ref, prop_schema):
+                    continue  # never a slug in an integer or uuid reference
                 if isinstance(prop_schema, dict) and prop_schema.get("type") == "array":
                     item_schema = prop_schema.get("items") if isinstance(prop_schema.get("items"), dict) else None
                     coerced_val: Any = [coerce_fk_value(parent_ref, item_schema)]
@@ -306,6 +371,9 @@ def stage_fk_injection(
                             foreign_value=coerced_val,
                             repetitions=2,
                             disposable=True,
+                            # a list reference is found in the created record element-wise
+                            fk_path=(fk_field,) if deep and isinstance(coerced_val, list) else None,
+                            target_value=str(coerced_val[0]) if deep and isinstance(coerced_val, list) else None,
                         )
                         fk_case = _fk_case(post_op.key, fk_field, parent, tester.name, parent_anchor, create_out)
                         if fk_case is not None:
@@ -337,3 +405,5 @@ def stage_fk_injection(
                         if fk_case is not None:
                             violated_ops.add(m_op.key)
                             cases.append(fk_case)
+        if deep:
+            _inject_deep(post_op, col_norm)
