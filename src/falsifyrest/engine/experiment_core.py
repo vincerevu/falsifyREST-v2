@@ -73,6 +73,60 @@ class ExperimentCore:
             )
         return None
 
+    def _check_sub_read_specific(
+        self, resource: Resource, tester: str, ctrl_effect: EffectResult, needed: int
+    ) -> EffectResult:
+        """A sub-read control that matched by content alone: read the same route under one other parent (the
+        tester's own first) unless two parents were already seen, and drop the control when that content is the
+        same, since content the route shows for every parent is no evidence about this one."""
+        if self.observer.sub_read_parents_seen(resource.operation_path) < 2:
+            self._read_sub_read_reference(resource, tester, needed)
+        if self.observer.sub_read_not_specific(resource, ctrl_effect.fingerprint):
+            return EffectResult(
+                False, "READ", matched_resource=False, fingerprint=ctrl_effect.fingerprint,
+                detail="SUB_READ_CONTENT_NOT_SPECIFIC",
+            )
+        return ctrl_effect
+
+    def _read_sub_read_reference(self, resource: Resource, tester: str, needed: int) -> None:
+        pool = getattr(self.fixtures, "seed_pool", None)
+        if pool is None or not resource.parent_path or not self.client.budget.can_afford(needed + 1):
+            return
+        base = resource.parent_path.rstrip("/")
+        if not resource.item_path.startswith(base + "/"):
+            return
+        tail = resource.item_path[len(base):]
+        parent = pool.find_by_item_path(resource.parent_path)
+        if parent is None:
+            return
+        others = [
+            r for r in pool.for_operation(parent.operation_path)
+            if r.item_path.rstrip("/") != base and r.owner in self.client.actors
+        ]
+        if not others:
+            return
+        others.sort(key=lambda r: (r.owner != tester, r.owner != resource.owner))
+        ref = others[0]
+        ref_res = Resource(
+            resource_id=ref.resource_id,
+            owner=ref.owner,
+            operation_path=resource.operation_path,
+            item_path=ref.item_path.rstrip("/") + tail,
+            collection_path=ref.collection_path,
+            parent_id=ref.resource_id,
+            parent_path=ref.item_path,
+            tenant=ref.tenant,
+            body=ref.body,
+        )
+        query = self.queries.queries_for(f"GET {resource.operation_path}", ref.owner)
+        try:
+            obs = self.client.send(
+                Probe(self._next_id("ctrl_ref"), ref.owner, "GET", ref_res.item_path, query=query, tag="control")
+            )
+        except (ProtectedOperationError, BudgetExhaustedError):
+            return
+        self.observer.observe_read(obs, expected_resource=ref_res)
+
     def run_read(
         self,
         *,
@@ -133,6 +187,8 @@ class ExperimentCore:
             expected_resource=resource,
             collection_mode=collection_mode,
         )
+        if ctrl_effect.detail == "SUB_READ_CONTENT":
+            ctrl_effect = self._check_sub_read_specific(resource, tester, ctrl_effect, needed)
         if not ctrl_effect.has_effect:
             return ExperimentOutcome(
                 status="CONTROL_FAILED",

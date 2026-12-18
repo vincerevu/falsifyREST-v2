@@ -207,6 +207,30 @@ class EffectObserver:
 
     def __init__(self, *, sub_read_content: bool = False) -> None:
         self.sub_read_content = sub_read_content
+        # Sub-read content seen per route template: content fingerprint -> the parents (item paths) it was read under.
+        # Content seen under two different parents is the route's static or global content, not either parent's.
+        self._sub_read_seen: dict[str, dict[str, set[str]]] = {}
+
+    def note_sub_read_content(self, resource: Resource, content_fp: str) -> None:
+        """Record that ``resource``'s sub-read (under its parent) showed content ``content_fp``."""
+        if not content_fp or not resource.parent_path:
+            return
+        seen = self._sub_read_seen.setdefault(resource.operation_path, {})
+        seen.setdefault(content_fp, set()).add(resource.parent_path.rstrip("/"))
+
+    def sub_read_parents_seen(self, operation_path: str) -> int:
+        """How many different parents a sub-read route has been read under (any content)."""
+        parents: set[str] = set()
+        for under in self._sub_read_seen.get(operation_path, {}).values():
+            parents |= under
+        return len(parents)
+
+    def sub_read_not_specific(self, resource: Resource, content_fp: str) -> bool:
+        """``content_fp`` was also read under another parent than ``resource``'s: it says nothing about this one."""
+        if not content_fp or not resource.parent_path:
+            return False
+        under = self._sub_read_seen.get(resource.operation_path, {}).get(content_fp, set())
+        return bool(under - {resource.parent_path.rstrip("/")})
 
     def observe_read(
         self,
@@ -256,6 +280,15 @@ class EffectObserver:
         if not matched and self.sub_read_content and obs.is_json and _is_sub_read_of(obs, expected_resource):
             content = _sub_read_content(obs.body_json)
             content_fp = canonical_fingerprint(content) if content is not None else ""
+            if content is not None:
+                self.note_sub_read_content(expected_resource, content_fp)
+                if self.sub_read_not_specific(expected_resource, content_fp):
+                    # The same content under two different parents (or the tester's own parent) is the route's
+                    # static or global content: it shows neither record.
+                    return EffectResult(
+                        False, "READ", matched_resource=False, fingerprint=content_fp,
+                        detail="SUB_READ_CONTENT_NOT_SPECIFIC",
+                    )
             if content is not None and control_fingerprint in (None, content_fp):
                 return EffectResult(
                     True, "READ", matched_resource=True, fingerprint=content_fp, detail="SUB_READ_CONTENT"

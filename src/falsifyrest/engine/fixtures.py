@@ -51,11 +51,15 @@ class FixtureManager:
         openapi: OpenAPISpec,
         seed_pool: SeedPool | None = None,
         queries: QueryCarrier | None = None,
+        deep_payloads: bool = False,
     ) -> None:
         self.client = client
         self.openapi = openapi
         self.seed_pool = seed_pool
         self.queries = queries
+        # Deep grounding: create and action bodies built from the owner's own records, typed foreign keys, and
+        # repairs read from the server's error (see ``fixture_payloads``). Off for a hand-built ``GridConfig``.
+        self.deep_payloads = deep_payloads
         self._seq = 0
         self._seed_templates: dict[str, dict[str, Any]] = {}
         self._param_producers: dict[tuple[str, str], list[str]] = {}

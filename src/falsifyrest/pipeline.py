@@ -159,7 +159,9 @@ def run_scan(
     ) as client:
         identity = IdentityBinder(client=client, openapi=openapi, priors=priors)
         pool = SeedPool()
-        fixtures = FixtureManager(client=client, openapi=openapi, seed_pool=pool, queries=queries)
+        fixtures = FixtureManager(
+            client=client, openapi=openapi, seed_pool=pool, queries=queries, deep_payloads=config.grid.deep_grounding
+        )
         runner = ExperimentRunner(
             client=client,
             identity=identity,
