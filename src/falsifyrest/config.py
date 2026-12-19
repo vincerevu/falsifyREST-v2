@@ -82,6 +82,22 @@ class GridConfig:
     owner_filters: bool = True
     # Authenticated testers send creates that reference the owner's record (``mutation_grid``).
     reference_creates: bool = True
+    # False-positive guards for data shared by design. All off, for a hand-built ``GridConfig`` and for a YAML
+    # config alike, so a scan is unchanged until one is switched on in code.
+    # M1: the NOAUTH shared-content check compares listed ids with the ids shared in the same collection only.
+    fp_ids_by_collection: bool = False
+    # M2: the NOAUTH probe sends anonymous the query an authenticated caller was sent, and compares like with like.
+    fp_noauth_same_query: bool = False
+    # M3: a declared security requirement alone is a prior for NOAUTH; VIOLATED also needs an observed anonymous
+    # refusal on a comparable read (the same collection or its item route).
+    fp_noauth_observed_refusal: bool = False
+    # M4: a security requirement repeated on nearly every operation (no anonymous alternative) is a generator
+    # default and, for NOAUTH, a prior only.
+    fp_default_security_prior: bool = False
+    # M5: the object-exposure oracle skips objects whose owner copy marks them public.
+    fp_skip_public_objects: bool = False
+    # M6 (reference only): a read whose every refusal anchor sits on another operation's item route is SUSPECTED.
+    fp_cross_route_reads_suspected: bool = False
 
 
 @dataclass(frozen=True)
@@ -317,6 +333,12 @@ def load_config(
             deep_action_bodies=False,
             owner_filters=True,
             reference_creates=True,
+            fp_ids_by_collection=False,
+            fp_noauth_same_query=False,
+            fp_noauth_observed_refusal=False,
+            fp_default_security_prior=False,
+            fp_skip_public_objects=False,
+            fp_cross_route_reads_suspected=False,
         ),
         state_reset=raw.get("state_reset"),
     )

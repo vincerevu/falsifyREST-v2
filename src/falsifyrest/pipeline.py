@@ -58,7 +58,7 @@ from falsifyrest.stages.read_grid import stage_read_grid
 from falsifyrest.stages.selection import (
     select_balanced_resources,
 )
-from falsifyrest.stages.zero_param import probe_zero_param_functions
+from falsifyrest.stages.zero_param import probe_zero_param_functions, readjudicate_noauth
 from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, DeadlineExpiredError, RequestBudget
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
@@ -67,6 +67,7 @@ from falsifyrest.substrate.models import (
 )
 from falsifyrest.substrate.openapi import load_openapi
 from falsifyrest.substrate.sanitizer import Sanitizer
+from falsifyrest.verdict.adjudicator import downgrade_cross_route_reads
 from falsifyrest.verdict.reporter import write_run_outputs
 from falsifyrest.verdict.scorer import ablation_summary, group_findings
 
@@ -184,6 +185,7 @@ def run_scan(
         ownership_fixtures: list[ProvisionedFixture] = []
         ownership_report = OwnershipReport(skipped="not_run")
         evidence_sink: dict[int, Any] | None = {} if config.grid.anchor_seeking else None
+        noauth_evidence: dict[str, Any] | None = {} if config.grid.fp_noauth_observed_refusal else None
         anchor_report = AnchorSeekReport(enabled=False)
         pre_grid_spent = 0
         executor: CellExecutor | None = None
@@ -213,6 +215,10 @@ def run_scan(
                     seed_pool=pool,
                     fixtures=fixtures,
                     disposable=config.target.disposable,
+                    ids_by_collection=config.grid.fp_ids_by_collection,
+                    same_query=config.grid.fp_noauth_same_query,
+                    default_security_prior=config.grid.fp_default_security_prior,
+                    noauth_evidence=noauth_evidence,
                 )
             )
 
@@ -422,6 +428,12 @@ def run_scan(
                 budget_share=config.grid.anchor_budget_share,
             )
 
+        if noauth_evidence is not None:
+            # M3: decided once every anonymous request of the run is recorded.
+            readjudicate_noauth(
+                cases, noauth_evidence, openapi=openapi, observations=client.ledger, actors=client.actors
+            )
+
         stage_global_oracles(
             config=config,
             client=client,
@@ -429,6 +441,8 @@ def run_scan(
             cases=cases,
             seeds=pool.all_resources(),
         )
+        if config.grid.fp_cross_route_reads_suspected:
+            cases[:] = downgrade_cross_route_reads(cases)
 
     findings = group_findings(cases)
     ablation = ablation_summary(cases)

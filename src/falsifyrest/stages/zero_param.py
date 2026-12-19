@@ -1,6 +1,7 @@
 """Probe of parameter-free GET and safe POST operations for the role lattice and missing authentication."""
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any
 
@@ -16,9 +17,12 @@ from falsifyrest.substrate.budget import BudgetExhaustedError
 from falsifyrest.substrate.http_client import HTTPClient, ProtectedOperationError
 from falsifyrest.substrate.models import (
     PRIMARY_ID_KEYS,
+    Actor,
+    Anchor,
     CaseResult,
     Observation,
     Probe,
+    ScopeEvidenceSource,
     is_soft_error_obs,
 )
 from falsifyrest.substrate.openapi import OpenAPISpec
@@ -102,6 +106,70 @@ def uniform_non_subject(
     return not (_scalars(anon[0]) & markers)
 
 
+def _item_route_of(collection: str, template: str) -> bool:
+    """``template`` is ``collection`` followed by exactly one path parameter segment."""
+    parts = template.rstrip("/").split("/")
+    return len(parts) >= 2 and parts[-1].startswith("{") and parts[-1].endswith("}") and (
+        "/".join(parts[:-1]).rstrip("/") == collection
+    )
+
+
+def comparable_read_keys(openapi: OpenAPISpec, operation_key: str) -> set[str]:
+    """Reads comparable to a collection read for anonymous access: the read itself and its item route."""
+    method, _, path = operation_key.partition(" ")
+    collection = path.rstrip("/")
+    out = {operation_key}
+    for op in openapi.operations_by_method(method or "GET"):
+        if op.path.rstrip("/") == collection or _item_route_of(collection, op.path):
+            out.add(op.key)
+    return out
+
+
+def observed_anonymous_refusal(
+    openapi: OpenAPISpec, operation_key: str, observations: list[Observation], actors: dict[str, Actor]
+) -> Anchor | None:
+    """The first anonymous 401/403 recorded on a read comparable to ``operation_key``, as an anchor (M3)."""
+    keys = comparable_read_keys(openapi, operation_key)
+    for obs in observations:
+        actor = actors.get(obs.probe.actor)
+        anonymous = actor.anonymous if actor is not None else obs.probe.actor == "anonymous"
+        if not anonymous or obs.status_code not in (401, 403) or obs.operation_key not in keys:
+            continue
+        return Anchor(
+            kind="SERVER_REFUSAL",
+            source=ScopeEvidenceSource.SERVER_REFUSAL,
+            operation=obs.operation_key,
+            actor=obs.probe.actor,
+            statuses=(obs.status_code,),
+            detail=f"Anonymous refused on {obs.probe.method} {obs.probe.path}",
+        )
+    return None
+
+
+def readjudicate_noauth(
+    cases: list[CaseResult],
+    evidence: dict[str, StageProbeEvidence],
+    *,
+    openapi: OpenAPISpec,
+    observations: list[Observation],
+    actors: dict[str, Actor],
+) -> None:
+    """M3: decide each NOAUTH case again, in place, once the whole run's anonymous refusals are recorded."""
+    for i, case in enumerate(cases):
+        ev = evidence.get(case.case_id)
+        if ev is None:
+            continue
+        again = adjudicate_stage_probe(
+            dataclasses.replace(
+                ev,
+                require_observed_refusal=True,
+                anonymous_refusal=observed_anonymous_refusal(openapi, ev.operation, observations, actors),
+            )
+        )
+        if again is not None:
+            cases[i] = again
+
+
 def zero_param_get_targets(
     openapi: OpenAPISpec,
     identity: IdentityBinder,
@@ -149,15 +217,27 @@ def probe_zero_param_functions(
     seed_pool: SeedPool | None = None,
     fixtures: FixtureManager | None = None,
     disposable: bool = False,
+    ids_by_collection: bool = False,
+    same_query: bool = False,
+    default_security_prior: bool = False,
+    noauth_evidence: dict[str, StageProbeEvidence] | None = None,
 ) -> list[CaseResult]:
-    """Probe 0-param GETs, enum/observed 1-param static-suffix GETs, and safe 0-param POSTs for Role Lattice & NoAuth."""
+    """Probe 0-param GETs, enum/observed 1-param static-suffix GETs, and safe 0-param POSTs for Role Lattice & NoAuth.
+
+    False-positive guards (all off by default): ``ids_by_collection`` (M1) checks listed ids against the ids shared
+    in the probed collection only; ``same_query`` (M2) sends anonymous an authenticated caller's query and compares
+    content obtained with that query only; ``default_security_prior`` (M4) marks the spec-wide default requirement
+    as a prior. ``noauth_evidence``, when given, receives each NOAUTH case's evidence for a later decision (M3).
+    """
     get_targets, zero_get_paths = zero_param_get_targets(openapi, identity, priors, seed_pool)
+    default_security = openapi.default_security_keys() if default_security_prior else frozenset()
     cases: list[CaseResult] = []
     seq = 0
     for op, concrete_path in get_targets:
         if is_soft_capped(client.deadline, fraction=0.25):
             break
         auth_contents: list[Any] = []
+        auth_queries: list[dict[str, Any]] = []  # the query each entry of ``auth_contents`` was obtained with
         every_auth_served = True  # every authenticated caller got a 2xx: the content is the same for all
         for actor in client.actors.values():
             if actor.anonymous or not client.budget.can_afford(1) or is_soft_capped(client.deadline, fraction=0.25):
@@ -178,12 +258,20 @@ def probe_zero_param_functions(
                     break
                 if obs.is_2xx and not is_soft_error_obs(obs):
                     auth_contents.append(_content(obs))
+                    auth_queries.append(dict(actor_query))
                 else:
                     every_auth_served = False
 
         if op.path_params or not client.budget.can_afford(2) or is_soft_capped(client.deadline, fraction=0.25):
             continue
         anon_query = queries.queries_for(op.key, "anonymous") if queries is not None else {}
+        compared = auth_contents
+        if same_query:
+            # Like with like: anonymous is sent the query the first authenticated caller was sent, and only content
+            # obtained with that same query is compared.
+            if auth_queries:
+                anon_query = dict(auth_queries[0])
+            compared = [c for c, q in zip(auth_contents, auth_queries, strict=True) if _canonical(q) == _canonical(anon_query)]
         anon_obs = []
         for _ in range(2):
             seq += 1
@@ -195,33 +283,41 @@ def probe_zero_param_functions(
                 break
         reproduced = len(anon_obs) == 2 and all(observer.observe_read(o).has_effect for o in anon_obs)
         statuses = tuple(o.status_code for o in anon_obs if o.status_code is not None)
+        if seed_pool is None:
+            shared: set[str] | frozenset[str] = frozenset()
+        elif ids_by_collection:
+            shared = seed_pool.shared_ids_in(concrete_path)
+        else:
+            shared = seed_pool.shared_ids()
         uniform = reproduced and every_auth_served and uniform_non_subject(
             [_content(o) for o in anon_obs],
-            auth_contents,
+            compared,
             _subject_markers(seed_pool, identity),
-            seed_pool.shared_ids() if seed_pool is not None else frozenset(),
+            shared,
         )
-        noauth = adjudicate_stage_probe(
-            StageProbeEvidence(
-                kind="NOAUTH",
-                case_id=f"noauth:{op.key}:anonymous",
-                operation=op.key,
-                tester="anonymous",
-                reproduced=reproduced,
-                spec_requires_auth=op.requires_auth,
-                explicit_security=isinstance(op.raw, dict) and "security" in op.raw,
-                uniform_non_subject=uniform,
-                statuses=statuses,
-                measurements={
-                    "primary_statuses": list(statuses),
-                    "spec_requires_auth": op.requires_auth,
-                    "uniform_non_subject": uniform,
-                    "authenticated_samples": len(auth_contents),
-                },
-            )
+        evidence = StageProbeEvidence(
+            kind="NOAUTH",
+            case_id=f"noauth:{op.key}:anonymous",
+            operation=op.key,
+            tester="anonymous",
+            reproduced=reproduced,
+            spec_requires_auth=op.requires_auth,
+            explicit_security=isinstance(op.raw, dict) and "security" in op.raw,
+            uniform_non_subject=uniform,
+            spec_security_default=op.key in default_security,
+            statuses=statuses,
+            measurements={
+                "primary_statuses": list(statuses),
+                "spec_requires_auth": op.requires_auth,
+                "uniform_non_subject": uniform,
+                "authenticated_samples": len(auth_contents),
+            },
         )
+        noauth = adjudicate_stage_probe(evidence)
         if noauth is not None:
             cases.append(noauth)
+            if noauth_evidence is not None:
+                noauth_evidence[noauth.case_id] = evidence
 
     if disposable and fixtures is not None:
         auth_actor_names = [a.name for a in client.actors.values() if not a.anonymous]

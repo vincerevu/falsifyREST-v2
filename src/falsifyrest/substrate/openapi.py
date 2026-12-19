@@ -116,6 +116,24 @@ def _effective_requires_auth(doc: dict[str, Any], op_raw: dict[str, Any]) -> boo
     return not any(isinstance(entry, dict) and len(entry) == 0 for entry in sec)
 
 
+# Share of all operations one security requirement list must cover to count as the spec-wide default.
+DEFAULT_SECURITY_MIN_SHARE = 0.9
+
+
+def _security_signature(doc: dict[str, Any], op_raw: dict[str, Any]) -> tuple[Any, ...]:
+    """The operation's effective security requirement list, order-free; ``()`` stands for an anonymous ``{}`` entry
+    and an empty tuple for no or an empty declaration."""
+    sec = op_raw["security"] if "security" in op_raw else doc.get("security")
+    if not isinstance(sec, list):
+        return ()
+    entries = []
+    for entry in sec:
+        if not isinstance(entry, dict):
+            continue
+        entries.append(tuple(sorted((str(k), tuple(sorted(map(str, v or ())))) for k, v in entry.items())))
+    return tuple(sorted(set(entries)))
+
+
 def _extract_request_body(doc: dict[str, Any], container: dict[str, Any] | None) -> tuple[dict[str, Any] | None, str]:
     """Extract request body schema and media type (preferring JSON, falling back to multipart/form)."""
     if not isinstance(container, dict):
@@ -258,6 +276,28 @@ class OpenAPISpec:
             alt = path.rstrip("/") if path.endswith("/") else f"{path.rstrip('/')}/"
             return self._by_key.get(f"{m} {alt}")
         return None
+
+    def default_security_keys(self, min_share: float = DEFAULT_SECURITY_MIN_SHARE) -> frozenset[str]:
+        """Keys of the operations whose security requirement is the spec-wide default.
+
+        The default is one requirement list, with no anonymous ``{}`` alternative, carried (stated on the operation
+        or inherited from the root) by at least ``min_share`` of all operations. Such a list is what a generator
+        repeats from the framework's default authentication classes; it does not say which operations the server
+        actually protects. Empty when the spec is untrusted or no list is that dominant.
+        """
+        if not self.trust_security or not self.operations:
+            return frozenset()
+        lists = {op.key: _security_signature(self.raw, op.raw) for op in self.operations}
+        counts: dict[tuple[Any, ...], int] = {}
+        for sig in lists.values():
+            if sig:
+                counts[sig] = counts.get(sig, 0) + 1
+        if not counts:
+            return frozenset()
+        dominant, n = max(counts.items(), key=lambda kv: kv[1])
+        if () in dominant or n < min_share * len(self.operations):
+            return frozenset()
+        return frozenset(k for k, sig in lists.items() if sig == dominant)
 
     def operations_by_method(self, method: str) -> list[Operation]:
         target = method.upper()

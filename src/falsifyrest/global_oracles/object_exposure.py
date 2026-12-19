@@ -44,6 +44,35 @@ class ObjectExposureEvent:
     anchor: Anchor
 
 
+# Fields through which a server states that an object is visible to everyone: a true flag, or a visibility-like
+# field whose value is "public". Names are compared lower-cased without separators.
+_PUBLIC_FLAG_KEYS = frozenset({"public", "ispublic", "publiclyvisible", "publiclyaccessible", "publicaccess"})
+_VISIBILITY_KEYS = frozenset({"visibility", "privacy", "accesslevel", "access", "sharing", "audience"})
+
+
+def _norm_key(key: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(key).lower())
+
+
+def _flag_true(val: Any) -> bool:
+    return val is True or (isinstance(val, str) and val.strip().lower() == "true")
+
+
+def marks_public(body: Any) -> bool:
+    """True when the object (top level, or a settings/metadata dict directly inside it) marks itself public."""
+    if not isinstance(body, dict):
+        return False
+    levels = [body, *(v for v in body.values() if isinstance(v, dict))]
+    for level in levels:
+        for key, val in level.items():
+            name = _norm_key(key)
+            if name in _PUBLIC_FLAG_KEYS and _flag_true(val):
+                return True
+            if name in _VISIBILITY_KEYS and isinstance(val, str) and val.strip().lower() == "public":
+                return True
+    return False
+
+
 def _distinctive_values(body: Any) -> set[str]:
     """Top-level string values long enough to identify one object (timestamps excluded)."""
     if not isinstance(body, dict):
@@ -134,12 +163,19 @@ def analyze_object_exposure(
     observations: list[Observation],
     actors: dict[str, Actor],
     seeds: list[Resource],
+    skip_public: bool = False,
 ) -> list[ObjectExposureEvent]:
-    """Find objects refused by id to a tester but returned to that tester by another read operation."""
+    """Find objects refused by id to a tester but returned to that tester by another read operation.
+
+    With ``skip_public`` (M5), an object whose owner copy marks it public is no target: a refusal on one route of
+    an object the server itself calls public speaks for that route's scope, not for the object.
+    """
     seeds_by_path = {r.item_path: r for r in seeds if r.owner in actors}
     refusals, owner_bodies = _refusals_and_owner_bodies(observations, seeds_by_path, actors)
     targets: dict[str, list[tuple[Resource, set[str], tuple[int, ...]]]] = defaultdict(list)
     for (tester, item_path), statuses in refusals.items():
+        if skip_public and marks_public(owner_bodies.get(item_path)):
+            continue
         values = _distinctive_values(owner_bodies.get(item_path))
         if len(statuses) >= MIN_REFUSALS and len(values) >= MIN_SHARED_VALUES:
             targets[tester].append((seeds_by_path[item_path], values, tuple(statuses[:4])))

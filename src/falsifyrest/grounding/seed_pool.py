@@ -158,6 +158,15 @@ class SeedPool:
                 out |= set.intersection(*buckets)
         return out - self.restricted_ids()
 
+    def shared_ids_in(self, collection_path: str) -> set[str]:
+        """IDs every actor listing ``collection_path`` sees there, where at least two actors listed it.
+
+        IDs of other collections play no part: small integer ids recur across tables, so a per-user record elsewhere
+        says nothing about this collection's records."""
+        by_actor = self._container_ids.get(collection_path.rstrip("/") or "/")
+        buckets = [set(ids) for ids in (by_actor or {}).values() if ids]
+        return set.intersection(*buckets) if len(buckets) >= 2 else set()
+
     def _index_body_fields(self, collection_path: str, body: Any) -> None:
         if not collection_path or not isinstance(body, dict):
             return

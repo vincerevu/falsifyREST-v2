@@ -313,6 +313,12 @@ class StageProbeEvidence:
     spec_requires_auth: bool | None = None
     explicit_security: bool = False  # NOAUTH: the operation itself states its security requirement
     uniform_non_subject: bool = False  # NOAUTH: anonymous saw what every actor saw, with no seeded id or identity
+    # NOAUTH, M4: the operation's requirement is the spec-wide generator default, so it is a prior and no anchor.
+    spec_security_default: bool = False
+    # NOAUTH, M3: the declared requirement is a prior; VIOLATED also needs ``anonymous_refusal``, an observed
+    # anonymous 401/403 on a comparable read.
+    require_observed_refusal: bool = False
+    anonymous_refusal: Anchor | None = None
     statuses: tuple[int, ...] = ()
     measurements: dict[str, Any] = field(default_factory=dict)
 
@@ -334,6 +340,12 @@ def _noauth_verdict(ev: StageProbeEvidence, base: dict[str, Any]) -> CaseResult 
     # public page from a leak when every caller is served the same content naming no restricted record or principal.
     if ev.uniform_non_subject:
         return CaseResult(**base, verdict=Verdict.SUSPECTED, reason="ANONYMOUS_UNIFORM_NON_SUBJECT_CONTENT")
+    # A requirement every operation carries alike cannot tell the operations the server protects from those it
+    # serves to everyone; it stays a prior, as on the grid path.
+    if ev.spec_security_default:
+        return CaseResult(**base, verdict=Verdict.SUSPECTED, reason="SPEC_AUTHENTICATION_DEFAULT_PRIOR")
+    if ev.require_observed_refusal and ev.anonymous_refusal is None:
+        return CaseResult(**base, verdict=Verdict.SUSPECTED, reason="SPEC_AUTHENTICATION_NOT_OBSERVED")
     anchor = Anchor(
         kind="SPEC_AUTHENTICATION",
         source=None,
@@ -348,7 +360,7 @@ def _noauth_verdict(ev: StageProbeEvidence, base: dict[str, Any]) -> CaseResult 
         reason="SPEC_AUTHENTICATION_VIOLATION",
         violation_basis=ViolationBasis.SPEC_AUTHENTICATION,
         evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
-        anchors=[anchor],
+        anchors=[anchor] if ev.anonymous_refusal is None else [anchor, ev.anonymous_refusal],
     )
 
 
@@ -377,3 +389,40 @@ def adjudicate_stage_probe(ev: StageProbeEvidence) -> CaseResult | None:
         evidence_tier=EvidenceTier.REFUSAL_ANCHORED,
         anchors=[ev.anchor],
     )
+
+
+_ROUTE_REFUSAL_SOURCES = frozenset({ScopeEvidenceSource.SERVER_REFUSAL, ScopeEvidenceSource.CROSS_CHANNEL_DENIAL})
+
+
+def _template_path(operation: str) -> str:
+    return operation.partition(" ")[2].rstrip("/") or "/"
+
+
+def is_cross_route_read(case: CaseResult) -> bool:
+    """A VIOLATED read whose anchors are all route refusals on another operation's item route (``.../{param}``):
+    a listing or other channel returned what a detail route refused. Any other anchor (listing exclusion, spec,
+    role, owner field) keeps the case out."""
+    if case.verdict != Verdict.VIOLATED or not case.operation.upper().startswith("GET ") or not case.anchors:
+        return False
+    if any(a.source not in _ROUTE_REFUSAL_SOURCES for a in case.anchors):
+        return False
+    own = _template_path(case.operation)
+    for a in case.anchors:
+        path = _template_path(a.operation)
+        if path == own or not path.endswith("}"):
+            return False
+    return True
+
+
+def downgrade_cross_route_reads(cases: list[CaseResult]) -> list[CaseResult]:
+    """M6 (reference only): every cross-route read becomes SUSPECTED; the other cases are returned unchanged."""
+    out: list[CaseResult] = []
+    for case in cases:
+        if is_cross_route_read(case):
+            case = CaseResult(
+                case_id=case.case_id, operation=case.operation, tester=case.tester, owner=case.owner,
+                resource_id=case.resource_id, verdict=Verdict.SUSPECTED, reason="CROSS_ROUTE_REFUSAL_ONLY",
+                measurements=dict(case.measurements), anchors=list(case.anchors),
+            )
+        out.append(case)
+    return out

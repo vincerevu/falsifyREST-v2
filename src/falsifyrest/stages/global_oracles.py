@@ -50,5 +50,8 @@ def stage_global_oracles(
             cases.append(adjudicate_subject_exposure(event))
 
     if config.global_oracles.object_exposure and seeds:
-        for obj_event in analyze_object_exposure(observations=client.ledger, actors=client.actors, seeds=seeds):
+        for obj_event in analyze_object_exposure(
+            observations=client.ledger, actors=client.actors, seeds=seeds,
+            skip_public=config.grid.fp_skip_public_objects,
+        ):
             cases.append(adjudicate_object_exposure(obj_event))
