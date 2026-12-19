@@ -77,6 +77,8 @@ class CellExecutorBase:
         disposable: bool = False,
         anchor_same_object: bool = False,
         dedicated_fixtures: bool = False,
+        scope_flags: bool = False,
+        revoke_grants: bool = False,
     ) -> None:
         self.client = client
         self.openapi = openapi
@@ -92,6 +94,10 @@ class CellExecutorBase:
         self.anchor_same_object = anchor_same_object
         # Side-effect safeguard: a destructive association control runs on a parent made for the cell only.
         self.dedicated_fixtures = dedicated_fixtures
+        # ``grid.scope_flag_channels``: a listing omission is re-read with the scope-widening flags set true.
+        self.scope_flags = scope_flags
+        # ``grid.safe_revoke_grants``: a shared-parent grant sub-action is revoked once its trials are measured.
+        self.revoke_grants = revoke_grants
         self._seq = 0
 
     def _with_objects(self, m: CellMeasurement, outcome: Any) -> CellMeasurement:

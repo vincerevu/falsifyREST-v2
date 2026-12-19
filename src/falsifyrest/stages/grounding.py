@@ -55,6 +55,7 @@ def stage_grounding(
         disposable=config.target.disposable,
         deep=config.grid.deep_grounding,
         deep_request_cap=int(config.budget.max_requests * 0.1),
+        seed_value_binding=bool(getattr(config.grid, "seed_value_binding", False)),
     )
     harvest_embedded_children(
         client=client,

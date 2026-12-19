@@ -9,17 +9,21 @@ from falsifyrest.engine.fixture_payloads import ProvisionedFixture
 from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.grid.axes import (
     Action,
+    CellOutcome,
     DeclaredChannel,
     LifecycleGrantPair,
 )
 from falsifyrest.grid.primitives import CellExecutor
 from falsifyrest.grid.resolver import GridResolver
-from falsifyrest.grid.resolver_support import GridEvidence
+from falsifyrest.grid.resolver_support import GridEvidence, is_admin_actor
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.routes import find_association_pairs, find_item_operation, find_item_post_actions
+from falsifyrest.grounding.seed_binding import find_orphan_param_actions, is_grant_action
 from falsifyrest.grounding.seed_pool import SeedPool
+from falsifyrest.grounding.value_index import name_tokens
+from falsifyrest.priors.lifecycle import DESTRUCTIVE_STATE_WORDS, STATE_ACTION_WORDS
 from falsifyrest.priors.naming import NamePriors
-from falsifyrest.priors.safety import is_protected_operation
+from falsifyrest.priors.safety import is_clone_operation, is_protected_operation
 from falsifyrest.priors.vocabulary import AUTH_FLOW_PATH_RE
 from falsifyrest.stages.hypothesis_scheduler import HypothesisTracker, pick_directed
 from falsifyrest.stages.selection import resolve_assoc_child_ids, split_tester_rounds
@@ -183,10 +187,73 @@ class _MutationPass:
             write_req_auth=write_req_auth,
             del_op=del_op,
             del_req_auth=del_req_auth,
-            post_actions=find_item_post_actions(self.openapi, resource.operation_path, priors=self.priors),
+            post_actions=self._post_actions(resource),
             assoc_pairs=find_association_pairs(self.openapi, resource.operation_path),
             ref_creates=self._reference_creates(resource),
         )
+
+    def _post_actions(self, resource: Resource) -> list[Operation]:
+        """The item's sub-actions; with ``grid.seed_value_binding`` also the write routes outside its path chain
+        whose one parameter is its identifier (``find_orphan_param_actions``), unless protected."""
+        actions = find_item_post_actions(self.openapi, resource.operation_path, priors=self.priors)
+        if getattr(self.config.grid, "seed_value_binding", False):
+            protected = self.config.safety.protected_operations
+            known = {op.key for op in actions}
+            actions += [
+                op for op in find_orphan_param_actions(self.openapi, resource.operation_path, priors=self.priors)
+                if op.key not in known and not is_protected_operation(op.method, op.path, explicit_protected=protected)
+                and not (getattr(self.config.grid, "safe_skip_clone_routes", False) and is_clone_operation(op))
+            ]
+        return actions
+
+    def _standing_seed(self, resource: Resource, tester: Any, action_op: Operation) -> Resource | None:
+        """A seed of the resource's type that the tester already reads (its 2xx JSON read of the item names the id)
+        and does not own, for a sub-action measured with the tester's standing (``grid.shared_parent_actions``).
+
+        Only grant-like POST sub-actions qualify (``is_grant_action``: inviting or adding a member, sharing), and
+        never one whose route names a state change or a destructive step: the action lands on a shared seed that
+        later stages still read."""
+        if not getattr(self.config.grid, "shared_parent_actions", False) or action_op.method.upper() != "POST":
+            return None
+        if getattr(tester, "anonymous", False) or is_admin_actor(tester):
+            return None
+        words = {w for seg in action_op.path.split("/") if seg and not seg.startswith("{") for w in name_tokens(seg)}
+        if words & (STATE_ACTION_WORDS | DESTRUCTIVE_STATE_WORDS) or not is_grant_action(action_op):
+            return None
+        if getattr(self.config.grid, "safe_skip_clone_routes", False) and is_clone_operation(action_op):
+            return None
+        candidates = [resource, *self.pool.for_operation(resource.operation_path)]
+        read_ok = self._tester_reads(tester.name)
+        for seed in candidates:
+            owner = self.client.actors.get(seed.owner)
+            if (
+                seed.owner == tester.name
+                or owner is None
+                or owner.anonymous
+                or not seed.collection_path
+                or seed.item_path not in read_ok
+            ):
+                continue
+            body = read_ok[seed.item_path]
+            if seed.resource_id in body:
+                return seed
+        return None
+
+    def _tester_reads(self, tester_name: str) -> dict[str, str]:
+        """Item paths the tester read with a 2xx JSON answer so far, with the body text of the first such read."""
+        out: dict[str, str] = {}
+        for obs in self.client.ledger:
+            probe = obs.probe
+            if (
+                probe.actor == tester_name
+                and probe.method == "GET"
+                and obs.is_2xx
+                and obs.is_json
+                and not obs.is_html
+                and probe.path not in out
+            ):
+                out[probe.path] = obs.body_text or ""
+        return out
 
     def _reference_creates(self, resource: Resource) -> list[tuple[Operation, str, Any]]:
         """Deep grounding with ``reference_creates``: the creates whose body references this seed's collection (not
@@ -329,6 +396,29 @@ class _MutationPass:
                 declared_channels=self.declared_channels,
             )
             self._append(pa_ev)
+            if pa_ev.primary_outcome == CellOutcome.WITHHELD:
+                self._shared_parent_case(resource, tester, act_op)
+
+    def _shared_parent_case(self, resource: Resource, tester: Any, act_op: Operation) -> None:
+        """The tester was refused the sub-action on the owner's fresh fixture, where it has no standing: measure it
+        again on a seed of the same type that the tester already reads (``grid.shared_parent_actions``)."""
+        seed = self._standing_seed(resource, tester, act_op)
+        if seed is None:
+            return
+        s_key = ("SHARED_PARENT", act_op.key, seed.resource_id, tester.name)
+        if s_key in self.tested or not self.budget.can_afford(15):
+            return
+        self.tested.add(s_key)
+        self._append(
+            self.resolver.resolve_post_action_case(
+                resource=seed,
+                tester_name=tester.name,
+                action_op=act_op,
+                spec_requires_auth=act_op.requires_auth,
+                declared_channels=self.declared_channels,
+                shared_parent=True,
+            )
+        )
 
     def _reference_create_cases(self, resource: Resource, plan: _MutationPlan, tester: Any) -> None:
         """The tester sends a create referencing the owner's record, after the owner's own create with it."""

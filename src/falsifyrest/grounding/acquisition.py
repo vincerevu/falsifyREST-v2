@@ -140,8 +140,12 @@ def acquire_live_seeds(
     disposable: bool = False,
     deep: bool = False,
     deep_request_cap: int = 2000,
+    seed_value_binding: bool = False,
 ) -> SeedPool:
-    """Harvest real resources and container IDs from a live staging target across authenticated actors."""
+    """Harvest real resources and container IDs from a live staging target across authenticated actors.
+
+    ``seed_value_binding`` (``grid.seed_value_binding``) binds qualified identifiers and required query parameters
+    from values observed on the target first (``grounding/seed_binding.py``)."""
     pool = seed_pool if seed_pool is not None else SeedPool()
     q_carrier = queries if queries is not None else QueryCarrier()
     name_priors = priors or NamePriors(enabled=True)
@@ -173,7 +177,7 @@ def acquire_live_seeds(
     # (item route, id, actor) seen only on a later page of the actor's listing (deep paging).
     paged_only: set[tuple[str, str, str]] = set()
 
-    index = ValueIndex()
+    index = ValueIndex(seed_binding=seed_value_binding)
     deep_spent = 0  # requests the deep passes (paging, chaining, id repair) used; they share ``deep_request_cap``
     if deep:
         # A listing with a required query parameter answers 400/422 without one: bind it from the spec first.

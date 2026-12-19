@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from falsifyrest.engine.grant_revoke import grant_cleanup_tags
 from falsifyrest.grid.axes import (
     Action,
     ActorSlot,
@@ -17,6 +18,7 @@ from falsifyrest.grid.cell_mutation import MutationCells
 from falsifyrest.grid.primitives_support import (
     CellMeasurement,
 )
+from falsifyrest.grounding.routes import match_normalized_prefix
 from falsifyrest.substrate.models import (
     Anchor,
     Operation,
@@ -73,12 +75,22 @@ class CellExecutor(MutationCells):
         resource: Resource,
         actor_name: str,
         action_op: Operation,
+        shared_parent: bool = False,
     ) -> CellMeasurement:
-        """Execute a controlled POST sub-action (e.g. ``POST /api/items/{id}/archive``)."""
+        """Execute a controlled POST sub-action (e.g. ``POST /api/items/{id}/archive``).
+
+        A route outside the item's path chain whose one parameter is the item's id (``POST /jobs/{fooId}``,
+        ``grid.seed_value_binding``) is filled with the fixture's id. ``shared_parent`` (``grid.shared_parent_actions``):
+        the tester acts on ``resource`` itself, an object it already reads, instead of on fresh fixtures."""
         cell = Cell(actor_slot=ActorSlot.TESTER, channel=Channel.BY_ID.value, state=StateChange.DEFAULT, action=Action.WRITE)
         if not resource.collection_path or not self.disposable:
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="POST_ACTION_UNAVAILABLE")
 
+        orphan_param = (
+            action_op.path_params[0]
+            if len(action_op.path_params) == 1 and match_normalized_prefix(action_op.path, resource.operation_path) is None
+            else None
+        )
         suffix = action_op.path.rstrip("/").split("/")[-1]
         body = generate_payload(action_op.request_schema, seed=f"act_{suffix}") if action_op.request_schema else {}
         files = None
@@ -98,15 +110,22 @@ class CellExecutor(MutationCells):
             tag=f"cell:{action_op.method.upper()}_ACTION:{suffix}",
             method=action_op.method,
             files=files,
+            action_template=action_op.path if orphan_param else None,
+            action_param=orphan_param,
+            target=resource if shared_parent else None,
+            revoke_grants=shared_parent and self.revoke_grants,
         )
+        cleanup_tags = grant_cleanup_tags(outcome.metadata.get("grant_cleanup"))
         if outcome.reproduced_effect:
             return self._with_objects(CellMeasurement(
                 cell,
                 actor_name,
                 CellOutcome.SHOWN,
                 statuses=outcome.treatment_statuses,
-                detail="POST_ACTION_REPRODUCED",
-                evidence_tags=outcome.evidence_tags,
+                detail="POST_ACTION_REPRODUCED_SHARED_PARENT" if shared_parent else "POST_ACTION_REPRODUCED",
+                evidence_tags=(
+                    (*outcome.evidence_tags, "shared_parent", *cleanup_tags) if shared_parent else outcome.evidence_tags
+                ),
             ), outcome)
         if outcome.reproduced_denial:
             anchor = Anchor(
@@ -124,8 +143,12 @@ class CellExecutor(MutationCells):
                 anchor=anchor,
                 statuses=outcome.treatment_statuses,
                 detail="POST_ACTION_DENIED",
+                evidence_tags=cleanup_tags,
             ), outcome)
-        return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
+        return CellMeasurement(
+            cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason,
+            evidence_tags=cleanup_tags,
+        )
 
     def execute_reference_create(
         self,

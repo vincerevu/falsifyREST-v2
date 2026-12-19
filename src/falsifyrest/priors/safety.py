@@ -91,3 +91,20 @@ def global_config_operations(operations: Iterable[object]) -> frozenset[str]:
         if words & GLOBAL_CONFIG_WORDS or (method in ("PUT", "PATCH") and words & GLOBAL_SCOPE_WORDS):
             out.add(f"{method} {path}")
     return frozenset(out)
+
+
+# Side-effect safeguard (``safe_skip_clone_routes``): words that name a copy of a whole object (and, for a container,
+# of everything below it). Path words before ``{`` segments and the operationId count; the summary does not.
+CLONE_WORDS: frozenset[str] = frozenset({"duplicate", "duplicates", "copy", "copies", "clone", "clones"})
+
+
+def is_clone_operation(op: object) -> bool:
+    """A write that copies an object (``POST /meta/duplicate/{fooId}``, ``POST /items/{id}/clone``,
+    operationId ``copyFoo``): each send leaves a new object, for a container a copy of its whole subtree, that no
+    cleanup in the scan removes."""
+    method = str(getattr(op, "method", "")).upper()
+    if method not in _DESTRUCTIVE_METHODS:
+        return False
+    path = str(getattr(op, "path", ""))
+    static = " ".join(seg for seg in path.split("/") if seg and not seg.startswith("{"))
+    return bool(_words(f"{static} {getattr(op, 'operation_id', '') or ''}") & CLONE_WORDS)

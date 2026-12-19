@@ -122,6 +122,28 @@ class GridConfig:
     # A hard deadline in any stage still writes (partial) artefacts instead of discarding the run.
     graceful_deadline: bool = False
     soft_deadline_fraction: float = 0.88
+    # Bind parameters from seed objects and the response-value index (``grounding/seed_binding.py``): capability-
+    # token query parameters (``key``) as a read channel of the type that carries the field, a qualified path
+    # identifier (``sharedViewUuid``) from the noun's field (``view.uuid``), operations whose only path parameter is
+    # a seeded type's identifier outside its path chain, and required query parameters from observed values before
+    # spec examples. Off for a hand-built ``GridConfig``, on for a YAML config.
+    seed_value_binding: bool = False
+    # Scope-widening boolean query flags (``withPartners``, ``shared``) set true as an extra read channel, and a
+    # listing omission re-checked with them before it counts as an exclusion (``grounding/scope_flags.py``).
+    # Off for a hand-built ``GridConfig``, on for a YAML config.
+    scope_flag_channels: bool = False
+    # A POST sub-action the tester was refused on the owner's fresh fixture is measured again on a seed object of
+    # the same type that the tester can already read (shared or member), so the tester acts with its standing.
+    # Off for a hand-built ``GridConfig``, on for a YAML config.
+    shared_parent_actions: bool = False
+    # Side-effect safeguards for the coverage channels above. Off for a hand-built ``GridConfig``, on in ``load_config``.
+    # A copy route (``is_clone_operation``: duplicate/copy/clone in a static path word or the operationId) is never
+    # bound as an orphan-route sub-action, nor measured on a shared seed: each send leaves a copy of a whole object.
+    safe_skip_clone_routes: bool = False
+    # After a ``shared_parent_actions`` case is recorded, each grant a trial made on the shared seed is revoked (a
+    # DELETE of the grant route's item, a DELETE of the grant route with the same body, or a revoke-named sibling
+    # sub-action; the tester first, then the owner), and whether that cleanup succeeded is recorded.
+    safe_revoke_grants: bool = False
 
 
 @dataclass(frozen=True)
@@ -370,6 +392,11 @@ def load_config(
             safe_global_config=True,
             safe_dedicated_fixtures=True,
             graceful_deadline=True,
+            seed_value_binding=True,
+            scope_flag_channels=True,
+            shared_parent_actions=True,
+            safe_skip_clone_routes=True,
+            safe_revoke_grants=True,
         ),
         state_reset=raw.get("state_reset"),
     )

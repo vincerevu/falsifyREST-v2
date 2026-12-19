@@ -42,14 +42,21 @@ def _values_for(
     openapi: OpenAPISpec, op: Operation, qp: dict[str, Any], index: ValueIndex, pool: SeedPool | None
 ) -> list[str]:
     """Candidate values of query parameter ``qp``: spec-declared, ids of seeds of the matching resource type,
-    values seen in responses, then a typed default."""
+    values seen in responses, then a typed default. With ``index.seed_binding`` the values observed on the target
+    (seed ids, response values) come before the spec's examples, which may name objects the target never had."""
     name = str(qp["name"])
-    vals = list(openapi.declared_param_values(op, "query").get(name, ()))
+    declared = list(openapi.declared_param_values(op, "query").get(name, ()))
+    observed: list[str] = []
     if pool is not None:
         for v in pool.ids_for_stem(name)[:2]:
-            if v not in vals:
-                vals.append(v)
+            if v not in observed:
+                observed.append(v)
     for v in index.candidates(name, limit=3):
+        if v not in observed:
+            observed.append(v)
+    first, second = (observed, declared) if getattr(index, "seed_binding", False) else (declared, observed)
+    vals: list[str] = []
+    for v in (*first, *second):
         if v not in vals:
             vals.append(v)
     fallback = _typed_default(openapi, qp)
@@ -92,6 +99,8 @@ def bind_required_query(
     for qp in _names_in_message(op, error_text, set(params)):
         params[str(qp["name"])] = qp
     variant = 0
+    seed_binding = bool(getattr(index, "seed_binding", False))
+    tried: list[dict[str, Any]] = []
     for _ in range(MAX_TRIES_PER_OP):
         query: dict[str, Any] = {}
         for name, qp in params.items():
@@ -101,6 +110,10 @@ def bind_required_query(
             query[name] = vals[min(variant, len(vals) - 1)]
         if not query:
             return False
+        if seed_binding:
+            if query in tried:
+                return False
+            tried.append(dict(query))
         if not client.budget.can_afford(1):
             return False
         try:
@@ -115,6 +128,10 @@ def bind_required_query(
             if pool is not None:
                 pool.bound_queries[op.key] = dict(query)
             return True
+        if seed_binding and obs.status_code == 404:
+            # The value names no object here (an example from the spec, another tenant's id): try the next one.
+            variant += 1
+            continue
         if obs.status_code in (401, 403, 404, 405) or (obs.status_code or 0) >= 500:
             return False
         named = _names_in_message(op, obs.body_text, set(params))

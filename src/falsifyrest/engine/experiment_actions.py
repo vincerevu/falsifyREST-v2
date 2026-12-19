@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
+from dataclasses import replace
 from typing import Any
 
 from falsifyrest.engine.experiment_delete import DeleteExperiments
@@ -12,9 +13,10 @@ from falsifyrest.engine.experiment_support import (
     with_instances,
 )
 from falsifyrest.engine.fixture_payloads import deep_error_repair, hal_fill_missing, repair_rejected_body
+from falsifyrest.engine.grant_revoke import revoke_trial_grants
 from falsifyrest.engine.observer import EffectResult
 from falsifyrest.substrate.http_client import ProtectedOperationError
-from falsifyrest.substrate.models import Observation, Probe, is_soft_error_obs
+from falsifyrest.substrate.models import Observation, Probe, Resource, is_soft_error_obs
 from falsifyrest.substrate.openapi import match_trailing_slash
 
 
@@ -37,10 +39,21 @@ class ActionExperiments(DeleteExperiments):
         parent_path: str | None = None,
         method: str = "POST",
         files: dict[str, tuple[str, bytes, str]] | None = None,
+        action_template: str | None = None,
+        action_param: str | None = None,
+        target: Resource | None = None,
+        revoke_grants: bool = False,
     ) -> ExperimentOutcome:
         """Controlled sub-action experiment (``POST /items/{id}/archive``, ``DELETE /projects/{id}/background``).
 
-        ``files`` makes the request a multipart upload (``body`` then holds the form fields)."""
+        ``files`` makes the request a multipart upload (``body`` then holds the form fields).
+        ``action_template`` / ``action_param``: a route outside the item's path chain whose one parameter takes the
+        item's id (``POST /jobs/{fooId}``) instead of ``<item path>/<suffix>``.
+        ``target``: the tester's trials act on this existing object (one the tester already reads) instead of fresh
+        fixtures; the owner's control still runs on a fresh fixture, the target is never deleted, and each trial
+        sends its own grantee values so a repeated grant on the same object is a new one.
+        ``revoke_grants`` (``grid.safe_revoke_grants``, with ``target``): once the trials are measured, each grant a
+        trial made on the target is revoked (``engine/grant_revoke.py``); the result is ``metadata["grant_cleanup"]``."""
         pre = self._check_mutation_preconditions(
             owner=owner,
             tester=tester,
@@ -69,16 +82,22 @@ class ActionExperiments(DeleteExperiments):
                 reason="FIXTURE_PROVISION_FAILED",
             )
         item_get_key = f"GET {ctrl_fx.resource.operation_path}"
-        raw_action_tpl = f"{ctrl_fx.resource.operation_path.rstrip('/')}/{suffix}"
+        raw_action_tpl = action_template or f"{ctrl_fx.resource.operation_path.rstrip('/')}/{suffix}"
         verb = method.upper()
         send_body = body if verb != "DELETE" else None
         action_op = self.client.openapi.get(verb, raw_action_tpl) if self.client.openapi else None
         action_tpl = action_op.path if action_op is not None else raw_action_tpl
+
+        def action_path(res: Resource) -> str:
+            if action_template and action_param:
+                return action_template.replace(f"{{{action_param}}}", res.resource_id)
+            return match_trailing_slash(f"{res.item_path.rstrip('/')}/{suffix}", action_tpl)
+
         action_key = f"{verb} {action_tpl}"
         owner_item_query = self.queries.queries_for(item_get_key, owner)
         owner_action_query = self.queries.queries_for(action_key, owner)
         tester_action_query = self.queries.queries_for(action_key, tester)
-        ctrl_action_path = match_trailing_slash(f"{ctrl_fx.resource.item_path.rstrip('/')}/{suffix}", action_tpl)
+        ctrl_action_path = action_path(ctrl_fx.resource)
         try:
             before_ctrl = self.client.send(
                 Probe(
@@ -163,15 +182,16 @@ class ActionExperiments(DeleteExperiments):
         t_obs: list[Observation] = []
         t_effects: list[EffectResult] = []
         treated: list[tuple[str, Any]] = []
+        grants: list[tuple[Observation, str, Any]] = []
         all_clean = True
-        for _ in range(repetitions):
-            fx = self.fixtures.create_fixture(
+        for rep in range(repetitions):
+            fx = None if target is not None else self.fixtures.create_fixture(
                 owner=owner,
                 collection_path=collection_path,
                 parent_id=parent_id,
                 parent_path=parent_path,
             )
-            if fx is None:
+            if fx is None and target is None:
                 return ExperimentOutcome(
                     status="INCONSISTENT",
                     control_ok=True,
@@ -181,26 +201,28 @@ class ActionExperiments(DeleteExperiments):
                     treatment_observations=tuple(t_obs),
                     treatment_effects=tuple(t_effects),
                 )
+            trial_res = target if fx is None else fx.resource
+            trial_body = vary_grantee_values(send_body, rep + 1) if target is not None else send_body
             try:
                 before = self.client.send(
                     Probe(
                         self._next_id("pa_before"),
                         owner,
                         "GET",
-                        fx.resource.item_path,
+                        trial_res.item_path,
                         query=owner_item_query,
                         tag="observe",
                     )
                 )
-                treated.append((fx.resource.item_path, owner_copy(before, fx.resource.body)))
+                treated.append((trial_res.item_path, owner_copy(before, trial_res.body)))
                 post_obs = self.client.send(
                     Probe(
                         self._next_id("pa_treat"),
                         tester,
                         verb,
-                        match_trailing_slash(f"{fx.resource.item_path.rstrip('/')}/{suffix}", action_tpl),
+                        action_path(trial_res),
                         query=tester_action_query,
-                        body=send_body,
+                        body=trial_body,
                         files=files,
                         tag=tag,
                     )
@@ -210,13 +232,15 @@ class ActionExperiments(DeleteExperiments):
                         self._next_id("pa_after"),
                         owner,
                         "GET",
-                        fx.resource.item_path,
+                        trial_res.item_path,
                         query=owner_item_query,
                         tag="observe",
                     )
                 )
                 t_obs.append(post_obs)
-                t_effects.append(self.observer.observe_post_action(post_obs, before, after, sent_body=send_body))
+                if target is not None:
+                    grants.append((post_obs, action_path(trial_res), trial_body))
+                t_effects.append(self.observer.observe_post_action(post_obs, before, after, sent_body=trial_body))
             except ProtectedOperationError as exc:
                 return ExperimentOutcome(
                     status="NOT_APPLICABLE",
@@ -226,8 +250,14 @@ class ActionExperiments(DeleteExperiments):
                     control_observation=post_ctrl,
                 )
             finally:
-                if self.fixtures.has_delete_operation(fx.resource.item_path):
+                if fx is not None and self.fixtures.has_delete_operation(fx.resource.item_path):
                     all_clean = self.fixtures.cleanup(fx) and all_clean
+
+        grant_cleanup = (
+            revoke_trial_grants(self, owner=owner, tester=tester, target=target, trials=grants)
+            if revoke_grants and target is not None
+            else None
+        )
 
         if not all_clean:
             return ExperimentOutcome(
@@ -240,7 +270,10 @@ class ActionExperiments(DeleteExperiments):
                 treatment_observations=tuple(t_obs),
                 treatment_effects=tuple(t_effects),
             )
-        return with_instances(summarize_trials(post_ctrl, t_obs, t_effects), treated, owner)
+        outcome = with_instances(summarize_trials(post_ctrl, t_obs, t_effects), treated, owner)
+        if grant_cleanup is not None:
+            outcome = replace(outcome, metadata={**outcome.metadata, "grant_cleanup": grant_cleanup})
+        return outcome
 
     def _deep_action_repair(
         self,
@@ -408,3 +441,17 @@ class ActionExperiments(DeleteExperiments):
                     _send_safe(owner, "DELETE", active_path, "assoc_clean", "cleanup")
 
         return summarize_trials(ctrl_obs, t_obs, t_effects)
+
+
+def vary_grantee_values(body: Any, trial: int) -> Any:
+    """``body`` with every e-mail-shaped string given a per-trial ``+t<n>`` tag (``a@x.test`` -> ``a+t1@x.test``):
+    a grant repeated on the same object names a new grantee instead of one already granted."""
+    if isinstance(body, dict):
+        return {k: vary_grantee_values(v, trial) for k, v in body.items()}
+    if isinstance(body, list):
+        return [vary_grantee_values(v, trial) for v in body]
+    if isinstance(body, str) and body.count("@") == 1 and " " not in body:
+        local, _, domain = body.partition("@")
+        if local and "." in domain:
+            return f"{local}+t{trial}@{domain}"
+    return body
