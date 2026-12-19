@@ -7,9 +7,11 @@ built from the request ledger, so it grows with every probe sent. Spec-declared 
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from falsifyrest.grounding.seed_pool import normalize_stem
+from falsifyrest.priors.vocabulary import ID_NAME_WORDS
 from falsifyrest.substrate.models import Observation
 from falsifyrest.substrate.openapi import OpenAPISpec
 
@@ -19,6 +21,26 @@ _MAX_LIST = 6
 # Parameter names that search or filter by free text: any name-like value seen anywhere fits them.
 _SEARCH_PARAM_STEMS = frozenset({"q", "query", "search", "term", "keyword", "filter", "text", "s"})
 _NAME_KEYS = ("name", "username", "login", "title", "slug")
+
+
+def name_tokens(name: str) -> list[str]:
+    """Lower-case words of a camelCase / snake_case / kebab-case name (``withPartners`` -> ``with``, ``partners``)."""
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(name))
+    return [t for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if t]
+
+
+def qualified_index_keys(param_name: str) -> list[str]:
+    """Index keys of the unqualified noun of an identifier name: ``sharedViewUuid`` -> ``view_uuid``."""
+    words = name_tokens(param_name)
+    if len(words) < 3 or words[-1] not in ID_NAME_WORDS:
+        return []
+    keys: list[str] = []
+    for start in range(1, len(words) - 1):
+        noun = normalize_stem("_".join(words[start:-1]))
+        key = f"{noun}_{words[-1]}" if noun else ""
+        if key and key not in keys:
+            keys.append(key)
+    return keys
 
 
 def _scalar_text(v: Any) -> str | None:
@@ -31,11 +53,16 @@ def _scalar_text(v: Any) -> str | None:
 
 
 class ValueIndex:
-    """``normalized field key -> distinct scalar values`` over every JSON body fed to :meth:`add_body`."""
+    """``normalized field key -> distinct scalar values`` over every JSON body fed to :meth:`add_body`.
 
-    def __init__(self) -> None:
+    ``seed_binding`` (``grid.seed_value_binding``) adds the unqualified-noun keys of a qualified identifier name
+    (``sharedViewUuid`` -> ``view_uuid``) as last candidates, and tells the query binder to try observed values
+    before spec examples (``grounding/query_binding.py``)."""
+
+    def __init__(self, *, seed_binding: bool = False) -> None:
         self._values: dict[str, list[str]] = {}
         self._fed = 0
+        self.seed_binding = seed_binding
 
     def __len__(self) -> int:
         return len(self._values)
@@ -87,6 +114,8 @@ class ValueIndex:
             keys += list(_NAME_KEYS)
         if low.endswith("_name_or_id") or low.endswith("nameorid"):
             keys.insert(1, f"{normalize_stem(low.split('_name')[0])}_name")
+        if self.seed_binding:
+            keys += [k for k in qualified_index_keys(param_name) if k not in keys]
         out: list[str] = []
         for k in keys:
             for v in self._values.get(k, ()):

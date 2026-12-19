@@ -82,6 +82,20 @@ class GridConfig:
     owner_filters: bool = True
     # Authenticated testers send creates that reference the owner's record (``mutation_grid``).
     reference_creates: bool = True
+    # Bind parameters from seed objects and the response-value index (``grounding/seed_binding.py``): capability-
+    # token query parameters (``key``) as a read channel of the type that carries the field, a qualified path
+    # identifier (``sharedViewUuid``) from the noun's field (``view.uuid``), operations whose only path parameter is
+    # a seeded type's identifier outside its path chain, and required query parameters from observed values before
+    # spec examples. Off for a hand-built ``GridConfig``, on for a YAML config.
+    seed_value_binding: bool = False
+    # Scope-widening boolean query flags (``withPartners``, ``shared``) set true as an extra read channel, and a
+    # listing omission re-checked with them before it counts as an exclusion (``grounding/scope_flags.py``).
+    # Off for a hand-built ``GridConfig``, on for a YAML config.
+    scope_flag_channels: bool = False
+    # A POST sub-action the tester was refused on the owner's fresh fixture is measured again on a seed object of
+    # the same type that the tester can already read (shared or member), so the tester acts with its standing.
+    # Off for a hand-built ``GridConfig``, on for a YAML config.
+    shared_parent_actions: bool = False
 
 
 @dataclass(frozen=True)
@@ -317,6 +331,9 @@ def load_config(
             deep_action_bodies=False,
             owner_filters=True,
             reference_creates=True,
+            seed_value_binding=True,
+            scope_flag_channels=True,
+            shared_parent_actions=True,
         ),
         state_reset=raw.get("state_reset"),
     )

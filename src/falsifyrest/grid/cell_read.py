@@ -16,10 +16,13 @@ from falsifyrest.grid.primitives_support import (
     extract_object_keys,
     looks_paginated_truncated,
 )
+from falsifyrest.grounding.scope_flags import scope_widening_params
+from falsifyrest.grounding.seed_binding import field_token_name
 from falsifyrest.substrate.models import (
     Anchor,
     Resource,
     ScopeEvidenceSource,
+    unwrap_object,
 )
 
 
@@ -66,7 +69,9 @@ class ReadCells(CellExecutorBase):
         elif cell.channel in declared_channels:
             decl = declared_channels[cell.channel]
             path = self._fill_declared_path(decl.path_template, resource)
-            query = dict(decl.query) if decl.query else None
+            query = _fill_declared_query(decl.query, resource) if decl.query else None
+            if decl.query and query is None:
+                path = None  # the object lacks the field a per-object query value names
 
         if not path:
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="CHANNEL_UNAVAILABLE")
@@ -236,6 +241,11 @@ class ReadCells(CellExecutorBase):
                     statuses=outcome.treatment_statuses,
                     detail="LISTING_OMITTED_PAGINATED",
                 )
+            narrowed = self._scope_flag_recheck(
+                cell, actor_name=actor_name, outcome=outcome, target_resource=target_resource
+            ) if self.scope_flags else None
+            if narrowed is not None:
+                return narrowed
             anchor = Anchor(
                 kind="LISTING_EXCLUSION",
                 source=ScopeEvidenceSource.LISTING_EXCLUSION,
@@ -254,6 +264,56 @@ class ReadCells(CellExecutorBase):
             )
 
         return None
+
+    def _scope_flag_recheck(
+        self, cell: Cell, *, actor_name: str, outcome: Any, target_resource: Resource
+    ) -> CellMeasurement | None:
+        """UNAVAILABLE when the omitting listing shows the record to the tester once its scope-widening flags are set
+        true (``withPartners``, ``shared``): the default listing was narrower than what the tester may see, so the
+        omission is no exclusion. None when the listing has no such flag or the widened read omits it too."""
+        first = outcome.treatment_observations[0]
+        path = first.probe.path
+        base_query = dict(first.probe.query or {})
+        flags = [f for f in scope_widening_params(self.openapi, self.openapi.match_path("GET", path))
+                 if f not in base_query]
+        if not flags:
+            return None
+        widened = self.runner.run_read(
+            resource=target_resource,
+            tester=actor_name,
+            path=path,
+            query=base_query,
+            repetitions=1,
+            collection_mode=True,
+            tag=f"cell:{cell.channel}_SCOPE_FLAGS:{cell.actor_slot.value}",
+            extra_query={f: "true" for f in flags},
+        )
+        if not widened.reproduced_effect:
+            return None
+        return CellMeasurement(
+            cell=cell,
+            actor=actor_name,
+            outcome=CellOutcome.UNAVAILABLE,
+            statuses=outcome.treatment_statuses,
+            detail="LISTING_OMITTED_SCOPE_FLAG",
+        )
+
+
+def _fill_declared_query(query: dict[str, Any], resource: Resource) -> dict[str, Any] | None:
+    """A declared channel's query with per-object values (``{field:<name>}``) taken from the object's own fields;
+    None when the object lacks one."""
+    fields = unwrap_object(resource.body) if isinstance(resource.body, dict) else None
+    out: dict[str, Any] = {}
+    for key, value in query.items():
+        name = field_token_name(value)
+        if name is None:
+            out[key] = value
+            continue
+        filled = (fields or {}).get(name)
+        if not isinstance(filled, str) or not filled.strip():
+            return None
+        out[key] = filled
+    return out
 
 
 def _is_sibling_view_listing(resource: Resource) -> bool:

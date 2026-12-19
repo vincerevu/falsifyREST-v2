@@ -88,3 +88,31 @@ FILE_PATH_FIELD_TOKENS: frozenset[str] = frozenset(
 )
 # Query-parameter words of a filter that takes a user (the owner filter of a listing), not an org or tenant.
 USER_FILTER_PARAM_MARKERS: tuple[str, ...] = ("owner", "user", "creator", "author", "account", "member")
+
+# Scope-widening boolean query flags (``grounding/scope_flags.py``). A boolean GET query parameter widens the set a
+# read returns when one of its name words (camelCase / snake_case split) is a scope word, or its description uses a
+# scope phrase: ``withPartners``, ``shared``, ``includeShared``, ``withArchived``, ``showAll``. A flag whose first
+# word is a state predicate (``isArchived``, ``hasLocation``) filters to that state instead, so it never qualifies.
+SCOPE_WIDENING_WORDS: frozenset[str] = frozenset(
+    {
+        "shared", "share", "partner", "partners", "archived", "all", "others", "other", "public", "global",
+        "everyone", "team", "teams", "member", "members", "collaborator", "collaborators", "group", "groups",
+        "inherited", "foreign",
+    }
+)
+SCOPE_FLAG_STATE_PREFIXES: tuple[str, ...] = ("is", "has", "can")
+SCOPE_WIDENING_DESCRIPTION_RE = re.compile(
+    r"(?i)\b(shared with|include[sd]? (?:the )?(?:shared|archived|partner|other|all)|partners?'|"
+    r"other users|all users|from (?:all|other) (?:users|members|teams))\b"
+)
+# Last name word of a query parameter that carries a capability token (``key``, ``shareKey``, ``accessToken``):
+# bound from a seed object field of the same name (``grounding/seed_binding.py``).
+CAPABILITY_PARAM_WORDS: frozenset[str] = frozenset({"key", "token", "secret"})
+# Routes of an authentication flow: a capability query parameter there is a credential exchange, not a read.
+CREDENTIAL_FLOW_PATH_RE = re.compile(
+    r"(?i)/(login|logout|signin|signup|register|token|refresh|password|reset|verify|oauth|auth)(/|$)"
+)
+# Path-parameter names too generic to identify one resource type across routes (orphan-route binding).
+GENERIC_ID_PARAM_NAMES: frozenset[str] = frozenset({"id", "uuid", "key", "slug", "name", "pk", "guid", "code"})
+# Last name word of an identifier parameter (``sharedViewUuid`` -> ``uuid``).
+ID_NAME_WORDS: frozenset[str] = frozenset({"id", "uuid", "key", "slug", "guid", "code"})

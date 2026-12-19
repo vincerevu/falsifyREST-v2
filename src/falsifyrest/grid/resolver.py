@@ -38,13 +38,21 @@ class GridResolver(CaseResolver):
         action_op: Operation,
         spec_requires_auth: bool | None = None,
         declared_channels: list[DeclaredChannel] | None = None,
+        shared_parent: bool = False,
     ) -> GridEvidence:
-        """Evaluate a POST sub-action on a resource (e.g. ``POST /api/items/{id}/archive``)."""
-        primary_m = self.executor.execute_post_action(
-            resource=resource,
-            actor_name=tester_name,
-            action_op=action_op,
-        )
+        """Evaluate a POST sub-action on a resource (e.g. ``POST /api/items/{id}/archive``).
+
+        ``shared_parent``: the tester acts on ``resource`` itself, an object it already reads (its own case id)."""
+        if shared_parent:
+            primary_m = self.executor.execute_post_action(
+                resource=resource, actor_name=tester_name, action_op=action_op, shared_parent=True
+            )
+        else:
+            primary_m = self.executor.execute_post_action(
+                resource=resource,
+                actor_name=tester_name,
+                action_op=action_op,
+            )
         return self._measured_write_evidence(
             resource=resource,
             tester_name=tester_name,
@@ -52,6 +60,7 @@ class GridResolver(CaseResolver):
             primary_m=primary_m,
             spec_requires_auth=spec_requires_auth,
             declared_channels=declared_channels,
+            case_suffix="shared_parent" if shared_parent else "",
         )
 
     def resolve_reference_create_case(

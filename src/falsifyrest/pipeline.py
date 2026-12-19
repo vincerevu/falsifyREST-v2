@@ -35,6 +35,8 @@ from falsifyrest.grounding.channel_discovery import (
 )
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.llm_proposer import LLMProposer
+from falsifyrest.grounding.scope_flags import scope_flag_channels
+from falsifyrest.grounding.seed_binding import capability_query_channels
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.priors.safety import is_protected_operation
@@ -189,6 +191,7 @@ def run_scan(
         executor: CellExecutor | None = None
         channel_report = ChannelDiscoveryReport()
         channel_discovery_on = False
+        coverage_channels: list[str] = []
         try:
             verified_identities, declared_channels, lifecycle_pairs = stage_grounding(
                 config=config,
@@ -250,6 +253,18 @@ def run_scan(
                 ]
                 channel_report = discovery.report or channel_report
 
+            # Coverage extensions: capability-token query channels and scope-widening flag channels (passive).
+            extra_channels: list[Any] = []
+            if config.grid.seed_value_binding:
+                extra_channels += capability_query_channels(openapi, pool)
+            if config.grid.scope_flag_channels:
+                extra_channels += scope_flag_channels(client.ledger, pool, openapi)
+            if extra_channels:
+                known = {declared_channel_key(d) for d in declared_channels}
+                added = [d for d in extra_channels if declared_channel_key(d) not in known]
+                declared_channels = [*declared_channels, *added]
+                coverage_channels = [d.name for d in added]
+
             pre_grid_spent = budget.used - pre_grid_mark
             executor = CellExecutor(
                 client=client,
@@ -260,6 +275,7 @@ def run_scan(
                 priors=priors,
                 observer=observer,
                 disposable=config.target.disposable,
+                scope_flags=config.grid.scope_flag_channels,
             )
             if config.target.disposable:
                 temp_seed_fixtures = seed_private_owner_filter_fixtures(
@@ -455,6 +471,11 @@ def run_scan(
         "state_reset": config.state_reset,
         "ownership_matrix": ownership_report.to_dict(),
         "channel_discovery": channel_report.to_dict() if channel_discovery_on else {"enabled": False},
+        **(
+            {"coverage_channels": coverage_channels}
+            if config.grid.seed_value_binding or config.grid.scope_flag_channels
+            else {}
+        ),
         "grounding": {"binding_fields": dict(pool.binding_fields), "bound_queries": dict(pool.bound_queries)},
         "pre_grid_spent": pre_grid_spent,
         "hypothesis_coverage": hypothesis_coverage(cases, client.actors),

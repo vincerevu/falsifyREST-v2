@@ -71,6 +71,7 @@ class CellExecutorBase:
         priors: NamePriors | None = None,
         observer: EffectObserver | None = None,
         disposable: bool = False,
+        scope_flags: bool = False,
     ) -> None:
         self.client = client
         self.openapi = openapi
@@ -80,6 +81,8 @@ class CellExecutorBase:
         self.priors = priors or NamePriors(enabled=True)
         self.observer = observer or EffectObserver()
         self.disposable = disposable
+        # ``grid.scope_flag_channels``: a listing omission is re-read with the scope-widening flags set true.
+        self.scope_flags = scope_flags
         self._seq = 0
 
     def _next_id(self, label: str) -> str:
