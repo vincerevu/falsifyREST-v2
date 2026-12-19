@@ -386,9 +386,10 @@ def load_config(
             fp_default_security_prior=False,
             fp_skip_public_objects=True,
             fp_cross_route_reads_suspected=False,
-            fp_anchor_same_object=True,
+            # QD-22: P1 and stage-object-identity off (offline leave-one-out: each removed real findings).
+            fp_anchor_same_object=False,
             fp_not_found_needs_existence=True,
-            fp_stage_object_identity=True,
+            fp_stage_object_identity=False,
             safe_global_config=True,
             safe_dedicated_fixtures=True,
             graceful_deadline=True,

@@ -43,15 +43,18 @@ from tests.test_object_exposure import TASK as EXPOSURE_TASK
 from tests.test_object_exposure import _obs as _exposure_obs
 
 QUALITY_FLAGS = (
-    "fp_anchor_same_object",
     "fp_not_found_needs_existence",
-    "fp_stage_object_identity",
     "safe_global_config",
     "safe_dedicated_fixtures",
     "graceful_deadline",
 )
 CHOSEN_FP_ON = ("fp_ids_by_collection", "fp_noauth_same_query", "fp_noauth_observed_refusal", "fp_skip_public_objects")
-CHOSEN_FP_OFF = ("fp_default_security_prior", "fp_cross_route_reads_suspected")
+CHOSEN_FP_OFF = (
+    "fp_default_security_prior",
+    "fp_cross_route_reads_suspected",
+    "fp_anchor_same_object",
+    "fp_stage_object_identity",
+)
 
 
 def _write_run_yaml(tmp_path: Path) -> Path:
