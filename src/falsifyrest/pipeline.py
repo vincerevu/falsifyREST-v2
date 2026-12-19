@@ -37,7 +37,7 @@ from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.grounding.llm_proposer import LLMProposer
 from falsifyrest.grounding.seed_pool import SeedPool
 from falsifyrest.priors.naming import NamePriors
-from falsifyrest.priors.safety import is_protected_operation
+from falsifyrest.priors.safety import global_config_operations, is_protected_operation
 from falsifyrest.stages.anchor_seek import AnchorSeekReport, bracketed_operations, stage_anchor_seek
 from falsifyrest.stages.coverage_cases import stage_anonymous_create_cases, stage_listing_read_cases
 from falsifyrest.stages.cross_parent import (
@@ -59,7 +59,14 @@ from falsifyrest.stages.selection import (
     select_balanced_resources,
 )
 from falsifyrest.stages.zero_param import probe_zero_param_functions, readjudicate_noauth
-from falsifyrest.substrate.budget import BudgetExhaustedError, Deadline, DeadlineExpiredError, RequestBudget
+from falsifyrest.substrate.budget import (
+    BudgetExhaustedError,
+    Deadline,
+    DeadlineExpiredError,
+    RequestBudget,
+    SoftDeadline,
+    SoftDeadlineReached,
+)
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
     CaseResult,
@@ -137,6 +144,21 @@ def _write_request_log(output_dir: Path, ledger: list[Any], sanitizer: Sanitizer
     return path
 
 
+def _is_global_config(openapi: Any, keys: frozenset[str], method: str, path: str) -> bool:
+    if not keys:
+        return False
+    op = openapi.match_path(method, path)
+    return op is not None and op.key in keys
+
+
+_STOPPED = {"SOFT_DEADLINE": "soft_deadline", "DEADLINE_EXPIRED": "hard_deadline", "BUDGET_EXHAUSTED": "budget"}
+
+
+def _stop_counts(cases: list[CaseResult], budget: RequestBudget, deadline: Deadline) -> dict[str, Any]:
+    """What the scan had collected when its grid passes stopped."""
+    return {"cases": len(cases), "requests": budget.used, "elapsed_seconds": round(deadline.elapsed_seconds(), 3)}
+
+
 def run_scan(
     config: RunConfig,
     *,
@@ -147,6 +169,15 @@ def run_scan(
     openapi = load_openapi(config.target.openapi, trust_security=config.target.spec_authoritative)
     budget = RequestBudget(limit=config.budget.max_requests)
     deadline = Deadline(timeout_seconds=config.budget.timeout_seconds)
+    # Graceful deadline: the grid stages stop at the soft limit, the post-grid stages keep the hard one.
+    graceful = config.grid.graceful_deadline
+    grid_deadline: Deadline = (
+        SoftDeadline.of(deadline, config.grid.soft_deadline_fraction) if graceful else deadline
+    )
+    stopped_at: dict[str, Any] | None = None
+    interrupted: list[str] = []
+    # Side-effect safeguard: singleton/global configuration operations are never sent.
+    global_config = global_config_operations(openapi.operations) if config.grid.safe_global_config else frozenset()
     sanitizer = Sanitizer(config.collect_secrets())
     priors = NamePriors(enabled=config.priors.enable_name_priors)
     observer = EffectObserver(
@@ -163,7 +194,8 @@ def run_scan(
         budget=budget,
         deadline=deadline,
         openapi=openapi,
-        is_protected=lambda m, p: is_protected_operation(m, p, explicit_protected=config.safety.protected_operations),
+        is_protected=lambda m, p: is_protected_operation(m, p, explicit_protected=config.safety.protected_operations)
+        or _is_global_config(openapi, global_config, m, p),
         transport=transport,
     ) as client:
         identity = IdentityBinder(client=client, openapi=openapi, priors=priors)
@@ -234,7 +266,7 @@ def run_scan(
                     fixtures=fixtures,
                     priors=priors,
                     budget=budget,
-                    deadline=deadline,
+                    deadline=grid_deadline,
                     protected=tuple(config.safety.protected_operations),
                     budget_share=config.grid.ownership_budget_share,
                     disposable=config.target.disposable,
@@ -266,6 +298,8 @@ def run_scan(
                 priors=priors,
                 observer=observer,
                 disposable=config.target.disposable,
+                anchor_same_object=config.grid.fp_anchor_same_object,
+                dedicated_fixtures=config.grid.safe_dedicated_fixtures,
             )
             if config.target.disposable:
                 temp_seed_fixtures = seed_private_owner_filter_fixtures(
@@ -302,7 +336,7 @@ def run_scan(
                     client=client,
                     openapi=openapi,
                     budget=budget,
-                    deadline=deadline,
+                    deadline=grid_deadline,
                     identity=identity,
                     priors=priors,
                     pool=pool,
@@ -315,7 +349,7 @@ def run_scan(
                         client=client,
                         openapi=openapi,
                         budget=budget,
-                        deadline=deadline,
+                        deadline=grid_deadline,
                         priors=priors,
                         fixtures=fixtures,
                         protected=list(config.safety.protected_operations),
@@ -340,7 +374,7 @@ def run_scan(
                 client=client,
                 openapi=openapi,
                 budget=budget,
-                deadline=deadline,
+                deadline=grid_deadline,
                 queries=queries,
                 priors=priors,
                 resolver=resolver,
@@ -366,7 +400,7 @@ def run_scan(
                     client=client,
                     openapi=openapi,
                     budget=budget,
-                    deadline=deadline,
+                    deadline=grid_deadline,
                     pool=pool,
                     identity=identity,
                     priors=priors,
@@ -383,7 +417,7 @@ def run_scan(
                         client=client,
                         openapi=openapi,
                         budget=budget,
-                        deadline=deadline,
+                        deadline=grid_deadline,
                         pool=pool,
                         fixtures=fixtures,
                         runner=runner,
@@ -392,12 +426,13 @@ def run_scan(
                         verified_identities=verified_identities,
                         cases=cases,
                         deep=config.grid.deep_grounding,
+                        typed_fallback=config.grid.fp_stage_object_identity,
                     )
             stage_cross_parent_and_fk_read(
                 client=client,
                 openapi=openapi,
                 budget=budget,
-                deadline=deadline,
+                deadline=grid_deadline,
                 pool=pool,
                 executor=executor,
                 priors=priors,
@@ -405,28 +440,45 @@ def run_scan(
                 reference_ids=config.grid.deep_grounding,
                 multi_level=config.grid.deep_grounding,
                 owner_filters=config.grid.owner_filters,
+                object_identity=config.grid.fp_stage_object_identity,
             )
         except BudgetExhaustedError:
             stopped_early = "BUDGET_EXHAUSTED"
+            stopped_at = _stop_counts(cases, budget, deadline)
+        except SoftDeadlineReached:
+            stopped_early = "SOFT_DEADLINE"
+            stopped_at = _stop_counts(cases, budget, deadline)
         except DeadlineExpiredError:
             stopped_early = "DEADLINE_EXPIRED"
+            stopped_at = _stop_counts(cases, budget, deadline)
         finally:
-            for tfx in temp_seed_fixtures:
-                fixtures.cleanup(tfx)
-            cleanup_synthesized(fixtures, ownership_fixtures, ownership_report)
+            try:
+                for tfx in temp_seed_fixtures:
+                    fixtures.cleanup(tfx)
+                cleanup_synthesized(fixtures, ownership_fixtures, ownership_report)
+            except (BudgetExhaustedError, DeadlineExpiredError):
+                if not graceful:
+                    raise
+                interrupted.append("cleanup")
 
-        if evidence_sink is not None and executor is not None:
-            anchor_report = stage_anchor_seek(
-                client=client,
-                openapi=openapi,
-                pool=pool,
-                executor=executor,
-                budget=budget,
-                deadline=deadline,
-                cases=cases,
-                evidence=evidence_sink,
-                budget_share=config.grid.anchor_budget_share,
-            )
+        try:
+            if evidence_sink is not None and executor is not None:
+                anchor_report = stage_anchor_seek(
+                    client=client,
+                    openapi=openapi,
+                    pool=pool,
+                    executor=executor,
+                    budget=budget,
+                    deadline=deadline,
+                    cases=cases,
+                    evidence=evidence_sink,
+                    budget_share=config.grid.anchor_budget_share,
+                    not_found_proof=config.grid.fp_not_found_needs_existence,
+                )
+        except (BudgetExhaustedError, DeadlineExpiredError):
+            if not graceful:
+                raise
+            interrupted.append("anchor_seek")
 
         if noauth_evidence is not None:
             # M3: decided once every anonymous request of the run is recorded.
@@ -477,6 +529,20 @@ def run_scan(
             "bracketing": bracketed_operations(client.ledger, actors=client.actors, pool=pool),
         },
     }
+    if config.grid.safe_global_config:
+        metadata["never_probed_global_config"] = sorted(global_config)
+    if graceful:
+        metadata["stopped"] = _STOPPED.get(stopped_early or "")
+        metadata["deadline_control"] = {
+            "graceful": True,
+            "soft_fraction": config.grid.soft_deadline_fraction,
+            "soft_seconds": getattr(grid_deadline, "soft_seconds", None),
+            "stopped_at": stopped_at,
+            "cases_final": len(cases),
+            "interrupted_stages": interrupted,
+            # Evidence collected before a hard stop is kept; the marker says the run did not reach its own end.
+            "partial": stopped_early == "DEADLINE_EXPIRED" or bool(interrupted),
+        }
     output_paths = write_run_outputs(
         output_dir=config.output_dir,
         cases=cases,

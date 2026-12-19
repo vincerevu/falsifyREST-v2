@@ -1,11 +1,11 @@
 """Outcome type and pure helpers shared by the experiment runners."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from falsifyrest.engine.observer import EffectResult, canonical_fingerprint
-from falsifyrest.substrate.models import Observation, is_soft_error_obs, unwrap_object
+from falsifyrest.substrate.models import Observation, access_signature, is_soft_error_obs, unwrap_object
 
 OPPOSITE_VALUE_PAIRS: dict[str, str] = {
     "PRIVATE": "PUBLIC",
@@ -100,6 +100,25 @@ class ExperimentOutcome:
                 if t not in tags:
                     tags.append(t)
         return tuple(tags)
+
+
+def with_instances(outcome: ExperimentOutcome, treated: list[tuple[str, Any]], owner: str) -> ExperimentOutcome:
+    """``outcome`` with the objects the tester's requests acted on (``metadata["instances"]``) and the protection
+    status the owner's own copy of each stated just before (``metadata["instance_access"]``)."""
+    if not treated:
+        return outcome
+    access = {path: access_signature(body, owner) for path, body in treated}
+    return replace(
+        outcome,
+        metadata={**outcome.metadata, "instances": tuple(dict.fromkeys(p for p, _ in treated)), "instance_access": access},
+    )
+
+
+def owner_copy(before: Observation, fallback: Any) -> Any:
+    """The owner's copy of a fixture: its read just before the treatment, else the body it was created with."""
+    if before.is_2xx and not is_soft_error_obs(before) and isinstance(before.body_json, dict):
+        return before.body_json
+    return fallback
 
 
 def extract_field_id(body: Any, field_name: str) -> str | None:

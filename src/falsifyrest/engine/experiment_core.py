@@ -6,7 +6,9 @@ from typing import Any
 from falsifyrest.engine.experiment_support import (
     ExperimentOutcome,
     adapt_changes_to_before,
+    owner_copy,
     summarize_trials,
+    with_instances,
 )
 from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.engine.observer import EffectObserver, EffectResult
@@ -343,6 +345,7 @@ class ExperimentCore:
         # 2. Repeated independent tester trials on separate fresh fixtures
         t_obs: list[Observation] = []
         t_effects: list[EffectResult] = []
+        treated: list[tuple[str, Any]] = []
         all_clean = True
         for _ in range(repetitions):
             fx = self.fixtures.create_fixture(
@@ -372,6 +375,7 @@ class ExperimentCore:
                         tag="observe",
                     )
                 )
+                treated.append((fx.resource.item_path, owner_copy(before, fx.resource.body)))
                 write_obs = self.fixtures.mutate_fixture(
                     fx, actor=tester, changes=effective_changes, method=method, tag=tag
                 )
@@ -412,4 +416,4 @@ class ExperimentCore:
                 treatment_observations=tuple(t_obs),
                 treatment_effects=tuple(t_effects),
             )
-        return summarize_trials(mut_ctrl, t_obs, t_effects)
+        return with_instances(summarize_trials(mut_ctrl, t_obs, t_effects), treated, owner)

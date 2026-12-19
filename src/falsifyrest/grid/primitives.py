@@ -100,14 +100,14 @@ class CellExecutor(MutationCells):
             files=files,
         )
         if outcome.reproduced_effect:
-            return CellMeasurement(
+            return self._with_objects(CellMeasurement(
                 cell,
                 actor_name,
                 CellOutcome.SHOWN,
                 statuses=outcome.treatment_statuses,
                 detail="POST_ACTION_REPRODUCED",
                 evidence_tags=outcome.evidence_tags,
-            )
+            ), outcome)
         if outcome.reproduced_denial:
             anchor = Anchor(
                 kind="SERVER_REFUSAL",
@@ -117,14 +117,14 @@ class CellExecutor(MutationCells):
                 statuses=outcome.treatment_statuses,
                 detail=f"sub-action {action_op.key} denied repeatedly",
             )
-            return CellMeasurement(
+            return self._with_objects(CellMeasurement(
                 cell,
                 actor_name,
                 CellOutcome.WITHHELD,
                 anchor=anchor,
                 statuses=outcome.treatment_statuses,
                 detail="POST_ACTION_DENIED",
-            )
+            ), outcome)
         return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
 
     def execute_reference_create(
@@ -195,6 +195,25 @@ class CellExecutor(MutationCells):
             body = self.fixtures._fill_foreign_keys(action_op, owner, body, collection_path=None, seed=seed)
         return body, None
 
+    def _dedicated_parent(
+        self, parent: Resource, paths: tuple[str, ...]
+    ) -> tuple[Any, list[str]]:
+        """A fresh parent of the same collection and owner, and ``paths`` re-pointed at it (empty if a path does not
+        start with the shared parent's item path)."""
+        prefix = parent.item_path.split("?", 1)[0].rstrip("/")
+        if not parent.collection_path or not prefix or not all(p.startswith(prefix + "/") for p in paths):
+            return None, []
+        fx = self.fixtures.create_fixture(
+            owner=parent.owner,
+            collection_path=parent.collection_path,
+            parent_id=parent.parent_id,
+            parent_path=parent.parent_path,
+        )
+        if fx is None:
+            return None, []
+        new_prefix = fx.resource.item_path.split("?", 1)[0].rstrip("/")
+        return fx, [new_prefix + p[len(prefix):] for p in paths]
+
     def execute_association(
         self,
         *,
@@ -211,17 +230,29 @@ class CellExecutor(MutationCells):
             return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="ASSOC_UNAVAILABLE")
 
         body = generate_payload(assoc_op.request_schema, seed="assoc") if assoc_op.request_schema else None
-        outcome = self.runner.run_association(
-            owner=parent_resource.owner,
-            tester=actor_name,
-            method=assoc_op.method,
-            assoc_path=assoc_path,
-            fallback_paths=fallback_paths,
-            body=body if isinstance(body, dict) else None,
-            repetitions=2,
-            disposable=self.disposable,
-            tag=f"cell:ASSOC:{assoc_op.method.upper()}",
-        )
+        dedicated = None
+        if self.dedicated_fixtures and act == Action.DELETE:
+            # Never remove a link from a shared parent: re-point the paths at a parent created for this cell.
+            dedicated, moved = self._dedicated_parent(parent_resource, (assoc_path, *fallback_paths))
+            if dedicated is None or not moved:
+                return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, detail="ASSOC_DELETE_NO_DEDICATED_PARENT")
+            assoc_path, fallback_paths = moved[0], tuple(moved[1:])
+        try:
+            outcome = self.runner.run_association(
+                owner=parent_resource.owner,
+                tester=actor_name,
+                method=assoc_op.method,
+                assoc_path=assoc_path,
+                fallback_paths=fallback_paths,
+                body=body if isinstance(body, dict) else None,
+                repetitions=2,
+                disposable=self.disposable,
+                tag=f"cell:ASSOC:{assoc_op.method.upper()}",
+                require_restorable=dedicated is not None,
+            )
+        finally:
+            if dedicated is not None:
+                self.fixtures.cleanup(dedicated)
         if outcome.reproduced_effect:
             return CellMeasurement(
                 cell,

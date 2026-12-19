@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Any
 
 from falsifyrest.engine.experiment import ExperimentRunner
@@ -10,12 +11,15 @@ from falsifyrest.engine.fixtures import FixtureManager
 from falsifyrest.engine.observer import EffectObserver
 from falsifyrest.grid.primitives_support import (
     PREFERRED_EDIT_TEXT_FIELDS,
+    CellMeasurement,
 )
 from falsifyrest.grounding.identity import IdentityBinder
 from falsifyrest.priors.naming import NamePriors
 from falsifyrest.substrate.http_client import HTTPClient
 from falsifyrest.substrate.models import (
     Resource,
+    access_signature,
+    extract_collection_list,
 )
 from falsifyrest.substrate.openapi import OpenAPISpec
 
@@ -71,6 +75,8 @@ class CellExecutorBase:
         priors: NamePriors | None = None,
         observer: EffectObserver | None = None,
         disposable: bool = False,
+        anchor_same_object: bool = False,
+        dedicated_fixtures: bool = False,
     ) -> None:
         self.client = client
         self.openapi = openapi
@@ -80,7 +86,38 @@ class CellExecutorBase:
         self.priors = priors or NamePriors(enabled=True)
         self.observer = observer or EffectObserver()
         self.disposable = disposable
+        # P1: record on each measurement (and its anchor) which concrete objects it acted on, and the protection
+        # status the owner's copy of each stated, so the adjudicator can tell a refusal of the treated object from a
+        # refusal of a sibling.
+        self.anchor_same_object = anchor_same_object
+        # Side-effect safeguard: a destructive association control runs on a parent made for the cell only.
+        self.dedicated_fixtures = dedicated_fixtures
         self._seq = 0
+
+    def _with_objects(self, m: CellMeasurement, outcome: Any) -> CellMeasurement:
+        """``m`` with the objects a fixture experiment (``outcome``) acted on (its anchor, if any, is about them)."""
+        meta = getattr(outcome, "metadata", None) or {}
+        instances = tuple(meta.get("instances") or ())
+        if not self.anchor_same_object or not instances:
+            return m
+        return replace(m, instances=instances, instance_access=dict(meta.get("instance_access") or {}))
+
+    def _with_read_object(self, m: CellMeasurement, resource: Resource, outcome: Any) -> CellMeasurement:
+        """``m`` measured on ``resource`` itself: the owner's own copy from the control read when it is the object,
+        else the body the resource was found with."""
+        if not self.anchor_same_object or not resource.item_path:
+            return m
+        ctrl = getattr(outcome, "control_observation", None)
+        body = resource.body
+        if ctrl is not None and ctrl.is_2xx and isinstance(ctrl.body_json, dict) and extract_collection_list(
+            ctrl.body_json
+        ) is None:
+            body = ctrl.body_json
+        return replace(
+            m,
+            instances=(resource.item_path,),
+            instance_access={resource.item_path: access_signature(body, resource.owner)},
+        )
 
     def _next_id(self, label: str) -> str:
         self._seq += 1

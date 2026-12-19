@@ -13,6 +13,10 @@ class DeadlineExpiredError(RuntimeError):
     """Raised when the scan exceeds its wall-clock time limit."""
 
 
+class SoftDeadlineReached(DeadlineExpiredError):
+    """Raised by a ``SoftDeadline`` once its soft limit is reached: no new grid case is started after it."""
+
+
 @dataclass
 class RequestBudget:
     """Simple monotonic HTTP request counter with hard ceiling and per-stage accounting."""
@@ -99,3 +103,28 @@ class Deadline:
             "remaining_seconds": round(rem, 3) if rem is not None else None,
             "expired": self.expired,
         }
+
+
+@dataclass
+class SoftDeadline(Deadline):
+    """The scan deadline as the grid stages see it: ``check`` stops them at ``soft_seconds``, while
+    ``timeout_seconds`` stays the hard limit, so every time share computed from it is unchanged. It shares the
+    hard deadline's start, so both measure the same clock."""
+
+    soft_seconds: float | None = None
+
+    @classmethod
+    def of(cls, hard: Deadline, fraction: float) -> SoftDeadline:
+        soft = hard.timeout_seconds * fraction if hard.timeout_seconds is not None else None
+        return cls(timeout_seconds=hard.timeout_seconds, started_monotonic=hard.started_monotonic, soft_seconds=soft)
+
+    @property
+    def soft_reached(self) -> bool:
+        return self.soft_seconds is not None and self.elapsed_seconds() >= self.soft_seconds
+
+    def check(self) -> None:
+        if self.soft_reached:
+            raise SoftDeadlineReached(
+                f"Soft scan deadline reached after {self.elapsed_seconds():.1f}s (soft limit={self.soft_seconds:.1f}s)"
+            )
+        super().check()

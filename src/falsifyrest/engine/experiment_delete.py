@@ -1,11 +1,15 @@
 """The delete experiment: a tester deletes a fresh fixture it should not be able to delete."""
 from __future__ import annotations
 
+from typing import Any
+
 from falsifyrest.engine.experiment_core import ExperimentCore
 from falsifyrest.engine.experiment_support import (
     ExperimentOutcome,
+    owner_copy,
     should_check_collection_after_delete,
     summarize_trials,
+    with_instances,
 )
 from falsifyrest.engine.observer import EffectResult
 from falsifyrest.substrate.http_client import ProtectedOperationError
@@ -157,6 +161,7 @@ class DeleteExperiments(ExperimentCore):
         # 2. Repeated independent tester delete trials
         t_obs: list[Observation] = []
         t_effects: list[EffectResult] = []
+        treated: list[tuple[str, Any]] = []
         all_clean = True
         for _ in range(repetitions):
             fx = self.fixtures.create_fixture(
@@ -186,6 +191,7 @@ class DeleteExperiments(ExperimentCore):
                         tag="observe",
                     )
                 )
+                treated.append((fx.resource.item_path, owner_copy(before, fx.resource.body)))
                 fx_del_resolved = self.fixtures.resolve_delete_op(fx.resource.item_path)
                 fx_del_path = fx_del_resolved[0] if fx_del_resolved is not None else fx.resource.item_path
                 del_obs = self.client.send(
@@ -258,4 +264,4 @@ class DeleteExperiments(ExperimentCore):
                 treatment_observations=tuple(t_obs),
                 treatment_effects=tuple(t_effects),
             )
-        return summarize_trials(del_ctrl, t_obs, t_effects)
+        return with_instances(summarize_trials(del_ctrl, t_obs, t_effects), treated, owner)

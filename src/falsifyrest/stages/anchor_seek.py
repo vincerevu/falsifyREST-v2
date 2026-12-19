@@ -13,6 +13,8 @@ A refusal only anchors when it is genuine (``genuine_refusal``):
 3. a 404 counts only when the path addresses the record by its verified binding: the route's learned binding field
    (``pool.binding_fields``) when there is one, else an identifier the owner's own 2xx body carries under a primary
    id key. A 404 caused by a wrong binding is therefore never an anchor.
+4. with the 404 rule on (``fp_not_found_needs_existence``), each 404/410 also needs another actor's 2xx read of the
+   same path close by in the ledger with no delete in between (``not_found_existence_proven``).
 
 Only reads are sent (owner control plus two principal reads, through the ordinary cell executor), the ledger is
 consulted first so a refusal already observed costs nothing, and the stage spends at most ``budget_share`` of the
@@ -25,6 +27,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
+from falsifyrest.global_oracles.object_exposure import not_found_existence_proven
 from falsifyrest.grid.axes import Action, ActorSlot, Cell, CellOutcome, Channel, StateChange
 from falsifyrest.grid.primitives import CellExecutor
 from falsifyrest.grid.primitives_support import CellMeasurement
@@ -102,8 +105,10 @@ def genuine_refusal(
     resource_body: Any = None,
     pool: SeedPool | None = None,
     min_repeats: int = 2,
+    not_found_proof: bool = False,
 ) -> RefusalCheck:
-    """Whether ``actor`` was genuinely refused ``method path`` (rules 1-3 of the module docstring)."""
+    """Whether ``actor`` was genuinely refused ``method path`` (rules 1-3 of the module docstring; with
+    ``not_found_proof`` also rule 4: every 404/410 had the object's existence shown close by)."""
     concrete = _concrete(path)
     same = [o for o in ledger if o.probe.method.upper() == method.upper() and _concrete(o.probe.path) == concrete]
     owner_ok = [o for o in same if o.probe.actor == owner and _owner_allowed(o)]
@@ -120,6 +125,10 @@ def genuine_refusal(
         concrete, owner_body=owner_ok[0].body_json, route=route, resource_body=resource_body, pool=pool
     ):
         return RefusalCheck(False, "NOT_FOUND_WITHOUT_VERIFIED_BINDING", statuses)
+    if not_found_proof and any(s in (404, 410) for s in statuses):
+        positions = {id(o): i for i, o in enumerate(ledger)}
+        if not all(not_found_existence_proven(ledger, positions[id(o)]) for o in refusals if id(o) in positions):
+            return RefusalCheck(False, "NOT_FOUND_EXISTENCE_UNPROVEN", statuses)
     return RefusalCheck(True, "GENUINE", statuses)
 
 
@@ -215,7 +224,8 @@ def anchor_targets(cases: list[CaseResult], evidence: dict[int, GridEvidence]) -
 
 class _AnchorSeeker:
     def __init__(self, *, client: Any, openapi: OpenAPISpec, pool: SeedPool | None, executor: CellExecutor,
-                 budget: RequestBudget, deadline: Deadline, report: AnchorSeekReport) -> None:
+                 budget: RequestBudget, deadline: Deadline, report: AnchorSeekReport,
+                 not_found_proof: bool = False) -> None:
         self.client = client
         self.openapi = openapi
         self.pool = pool
@@ -225,6 +235,7 @@ class _AnchorSeeker:
         self.report = report
         self.start = budget.used
         self.probed: set[tuple[str, str]] = set()
+        self.not_found_proof = not_found_proof
 
     def _can_probe(self) -> bool:
         spent = self.budget.used - self.start
@@ -233,7 +244,7 @@ class _AnchorSeeker:
     def _check(self, res: Resource, actor: str, route: str | None) -> RefusalCheck:
         return genuine_refusal(
             self.client.ledger, owner=res.owner, actor=actor, path=res.item_path, route=route,
-            resource_body=res.body, pool=self.pool,
+            resource_body=res.body, pool=self.pool, not_found_proof=self.not_found_proof,
         )
 
     def read_refusal(self, res: Resource, actor: str) -> tuple[RefusalCheck, str | None]:
@@ -276,6 +287,8 @@ def _attach(ev: GridEvidence, check: RefusalCheck, read_key: str) -> None:
             anchor=anchor,
             statuses=check.statuses,
             detail="ANCHOR_SEEK_ITEM_READ_REFUSED",
+            # The read was of the case resource itself (P1 compares it with the object the primary cell acted on).
+            instances=(ev.resource.item_path,) if ev.measurements and ev.measurements[0].instances else (),
         )
     )
     ev.anchors.append(anchor)
@@ -292,11 +305,12 @@ def stage_anchor_seek(
     cases: list[CaseResult],
     evidence: dict[int, GridEvidence],
     budget_share: float,
+    not_found_proof: bool = False,
 ) -> AnchorSeekReport:
     """Seek a genuine read refusal for every unanchored change/delete case and re-adjudicate the case with it."""
     report = AnchorSeekReport(enabled=True, budget_cap=max(0, int(budget.limit * budget_share)))
     seeker = _AnchorSeeker(client=client, openapi=openapi, pool=pool, executor=executor, budget=budget,
-                           deadline=deadline, report=report)
+                           deadline=deadline, report=report, not_found_proof=not_found_proof)
     targets = anchor_targets(cases, evidence)
     report.targets = len(targets)
     try:

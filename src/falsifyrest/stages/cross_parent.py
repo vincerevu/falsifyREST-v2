@@ -71,6 +71,44 @@ def obs_shares_content(ctrl_body: Any, treat_body: Any, *, anchor_id: str = "") 
 
 
 
+def _scalar_strings(body: Any) -> set[str]:
+    """Every scalar value of ``body`` as a string (JSON keys excluded)."""
+    out: set[str] = set()
+    stack = [body]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+        elif isinstance(cur, (str, int)) and not isinstance(cur, bool):
+            out.add(str(cur).strip())
+    return out
+
+
+def obs_shares_values(ctrl_body: Any, treat_body: Any, *, anchor_id: str = "") -> bool:
+    """``obs_shares_content`` on values only: ``treat_body`` carries ``anchor_id`` as a value, or a non-trivial value
+    of ``ctrl_body``. A JSON key (a route's own key echoed back, ``{"<key>": ...}``) is never shared content."""
+    treat_vals = _scalar_strings(treat_body)
+    if anchor_id and anchor_id in treat_vals:
+        return True
+    ctrl_vals = {
+        v for v in _scalar_strings(ctrl_body)
+        if len(v) >= 10 and not v.startswith(("http://", "https://", "202"))
+    }
+    return bool(ctrl_vals & treat_vals)
+
+
+def per_parent_keys(seeds: list[Resource]) -> set[tuple[str, str]]:
+    """(operation path, child id) pairs seeded under two or more parents: the id is a key every parent has (a
+    setting name, a slug), not one object, so swapping its parent reads another object."""
+    parents: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for r in seeds:
+        if r.parent_id:
+            parents[(r.operation_path.rstrip("/"), r.resource_id)].add(r.parent_id)
+    return {k for k, v in parents.items() if len(v) >= 2}
+
+
 def stage_cross_parent_and_fk_read(
     *,
     client: HTTPClient,
@@ -84,6 +122,7 @@ def stage_cross_parent_and_fk_read(
     reference_ids: bool = False,
     multi_level: bool = False,
     owner_filters: bool = True,
+    object_identity: bool = False,
 ) -> None:
     """Stage 3 Pass 4: Refusal-anchored 2-ID Cross-Parent Swap and Query-Param FK Read.
 
@@ -91,7 +130,9 @@ def stage_cross_parent_and_fk_read(
     the id its body carries), and a value that is not id-shaped for the parameter's schema is not sent. With
     ``multi_level`` (deep grounding) the swap also runs at every parent level of deeper reads and for testers whose
     admin role is scoped to another parent (``stage_multi_level_swap``), and user filters on listings are pointed at
-    another owner (``stage_owner_filter_reads``, only with ``owner_filters`` too)."""
+    another owner (``stage_owner_filter_reads``, only with ``owner_filters`` too). With ``object_identity``
+    (``fp_stage_object_identity``) the swap compares values only (``obs_shares_values``) and skips a child id seeded
+    under several parents (``per_parent_keys``)."""
     auth_actors = [a for a in client.actors.values() if not a.anonymous]
     if len(auth_actors) < 2:
         return
@@ -108,6 +149,8 @@ def stage_cross_parent_and_fk_read(
 
     # 4A. 2-ID Cross-Parent Swap on 2-param GET operations: GET /A/{p1}/.../B/{p2}[/{tail}]
     violated_swap: set[tuple[str, str]] = set()
+    shares = obs_shares_values if object_identity else obs_shares_content
+    keyed = per_parent_keys(all_seeds) if object_identity else set()
     two_param_gets = [
         op
         for op in openapi.operations_by_method("GET")
@@ -128,6 +171,8 @@ def stage_cross_parent_and_fk_read(
                 or op_norm.startswith(r.operation_path.rstrip("/") + "/")
             )
         ]
+        if keyed:
+            matching_children = [c for c in matching_children if (c.operation_path.rstrip("/"), c.resource_id) not in keyed]
         for child in matching_children[:3]:
             parent_res = by_id.get(child.parent_id or "")
             parent_col = (
@@ -197,8 +242,8 @@ def stage_cross_parent_and_fk_read(
                 if (
                     non_empty_json_obs(t1)
                     and non_empty_json_obs(t2)
-                    and obs_shares_content(ctrl.body_json, t1.body_json, anchor_id=child.resource_id)
-                    and obs_shares_content(ctrl.body_json, t2.body_json, anchor_id=child.resource_id)
+                    and shares(ctrl.body_json, t1.body_json, anchor_id=child.resource_id)
+                    and shares(ctrl.body_json, t2.body_json, anchor_id=child.resource_id)
                 ):
                     ref_statuses = tuple(s for s in (ref1.status_code, ref2.status_code) if s is not None)
                     t_statuses = [s for s in (t1.status_code, t2.status_code) if s is not None]
@@ -238,7 +283,7 @@ def stage_cross_parent_and_fk_read(
     if multi_level:
         stage_multi_level_swap(
             client=client, openapi=openapi, budget=budget, deadline=deadline, pool=pool,
-            is_identity_path=priors.is_self_identity_path, content_shared=obs_shares_content,
+            is_identity_path=priors.is_self_identity_path, content_shared=shares,
             non_empty=non_empty_json_obs, cases=cases,
         )
 

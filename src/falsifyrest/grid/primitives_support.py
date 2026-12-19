@@ -39,6 +39,10 @@ class CellMeasurement:
     control_keys: frozenset[str] = frozenset()
     matched_item_keys: frozenset[str] = frozenset()
     matched_item_string_keys: frozenset[str] = frozenset()
+    # Anchor-object rule (P1): the concrete objects the cell's requests acted on and the protection status each
+    # owner copy stated (``access_signature``). Empty unless the executor records them.
+    instances: tuple[str, ...] = ()
+    instance_access: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def extract_object_keys(body_json: Any) -> frozenset[str]:

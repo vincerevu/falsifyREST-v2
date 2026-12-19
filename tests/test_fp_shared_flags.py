@@ -99,7 +99,7 @@ def _anon_obs(path: str, status: int, op: str, actor: str = "anonymous") -> Obse
 
 # --- where the flags live -------------------------------------------------------------------------------------------
 
-def test_fp_flags_are_off_in_code_and_in_load_config(tmp_path: Path) -> None:
+def test_fp_flags_are_off_in_code_and_the_chosen_set_is_on_in_load_config(tmp_path: Path) -> None:
     assert all(getattr(GridConfig(), f) is False for f in FP_FLAGS)
     (tmp_path / "openapi.json").write_text("{}", encoding="utf-8")
     (tmp_path / "run.yaml").write_text(
@@ -107,7 +107,9 @@ def test_fp_flags_are_off_in_code_and_in_load_config(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     cfg = load_config(tmp_path / "run.yaml")
-    assert all(cfg.effective_settings()["grid"][f] is False for f in FP_FLAGS)
+    # Quality round: load_config turns on the chosen set M1, M2, M3, M5; M4 and M6 stay off.
+    on = {"fp_ids_by_collection", "fp_noauth_same_query", "fp_noauth_observed_refusal", "fp_skip_public_objects"}
+    assert {f: cfg.effective_settings()["grid"][f] for f in FP_FLAGS} == {f: f in on for f in FP_FLAGS}
 
 
 @pytest.mark.parametrize("on", [False, True], ids=["off", "on"])

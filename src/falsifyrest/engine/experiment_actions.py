@@ -7,7 +7,9 @@ from typing import Any
 from falsifyrest.engine.experiment_delete import DeleteExperiments
 from falsifyrest.engine.experiment_support import (
     ExperimentOutcome,
+    owner_copy,
     summarize_trials,
+    with_instances,
 )
 from falsifyrest.engine.fixture_payloads import deep_error_repair, hal_fill_missing, repair_rejected_body
 from falsifyrest.engine.observer import EffectResult
@@ -160,6 +162,7 @@ class ActionExperiments(DeleteExperiments):
         # 2. Repeated independent tester trials on separate fresh fixtures
         t_obs: list[Observation] = []
         t_effects: list[EffectResult] = []
+        treated: list[tuple[str, Any]] = []
         all_clean = True
         for _ in range(repetitions):
             fx = self.fixtures.create_fixture(
@@ -189,6 +192,7 @@ class ActionExperiments(DeleteExperiments):
                         tag="observe",
                     )
                 )
+                treated.append((fx.resource.item_path, owner_copy(before, fx.resource.body)))
                 post_obs = self.client.send(
                     Probe(
                         self._next_id("pa_treat"),
@@ -236,7 +240,7 @@ class ActionExperiments(DeleteExperiments):
                 treatment_observations=tuple(t_obs),
                 treatment_effects=tuple(t_effects),
             )
-        return summarize_trials(post_ctrl, t_obs, t_effects)
+        return with_instances(summarize_trials(post_ctrl, t_obs, t_effects), treated, owner)
 
     def _deep_action_repair(
         self,
@@ -286,8 +290,12 @@ class ActionExperiments(DeleteExperiments):
         disposable: bool = True,
         require_identity: bool = True,
         tag: str = "treatment_assoc",
+        require_restorable: bool = False,
     ) -> ExperimentOutcome:
-        """Controlled idempotent experiment for 2-param association routes (POST/DELETE /parent/{id}/rel/{childId})."""
+        """Controlled idempotent experiment for 2-param association routes (POST/DELETE /parent/{id}/rel/{childId}).
+
+        With ``require_restorable`` a DELETE (owner control or tester trial) is sent only right after the owner's own
+        POST (re)created the link with a clean 2xx: the experiment removes only a link it made itself."""
         pre = self._check_mutation_preconditions(
             owner=owner,
             tester=tester,
@@ -319,7 +327,9 @@ class ActionExperiments(DeleteExperiments):
         for cand_path in (assoc_path, *fallback_paths):
             try:
                 if m == "DELETE":
-                    _send_safe(owner, "POST", cand_path, "assoc_prep", "control")
+                    prep = _send_safe(owner, "POST", cand_path, "assoc_prep", "control")
+                    if require_restorable and not _is_clean_2xx(prep):
+                        continue  # the link cannot be re-made here: never remove one the run did not make
                 ctrl_obs = _send_safe(owner, m, cand_path, "assoc_ctrl", "control")
                 if not _is_clean_2xx(ctrl_obs) and m == "POST":
                     _send_safe(owner, "DELETE", cand_path, "assoc_detach", "control")
@@ -363,7 +373,17 @@ class ActionExperiments(DeleteExperiments):
         for _ in range(repetitions):
             try:
                 if m == "DELETE":
-                    _send_safe(owner, "POST", active_path, "assoc_tprep", "control")
+                    tprep = _send_safe(owner, "POST", active_path, "assoc_tprep", "control")
+                    if require_restorable and not _is_clean_2xx(tprep):
+                        return ExperimentOutcome(
+                            status="INCONSISTENT",
+                            control_ok=True,
+                            identity_verified=True,
+                            reason="ASSOC_LINK_NOT_REMADE",
+                            control_observation=ctrl_obs,
+                            treatment_observations=tuple(t_obs),
+                            treatment_effects=tuple(t_effects),
+                        )
                 obs = _send_safe(tester, m, active_path, "assoc_treat", tag)
                 ok = _is_clean_2xx(obs)
                 t_obs.append(obs)

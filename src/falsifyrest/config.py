@@ -82,8 +82,8 @@ class GridConfig:
     owner_filters: bool = True
     # Authenticated testers send creates that reference the owner's record (``mutation_grid``).
     reference_creates: bool = True
-    # False-positive guards for data shared by design. All off, for a hand-built ``GridConfig`` and for a YAML
-    # config alike, so a scan is unchanged until one is switched on in code.
+    # False-positive guards for data shared by design. All off for a hand-built ``GridConfig``; ``load_config`` turns
+    # on M1, M2, M3 and M5 (M4 and M6 stay off).
     # M1: the NOAUTH shared-content check compares listed ids with the ids shared in the same collection only.
     fp_ids_by_collection: bool = False
     # M2: the NOAUTH probe sends anonymous the query an authenticated caller was sent, and compares like with like.
@@ -98,6 +98,30 @@ class GridConfig:
     fp_skip_public_objects: bool = False
     # M6 (reference only): a read whose every refusal anchor sits on another operation's item route is SUSPECTED.
     fp_cross_route_reads_suspected: bool = False
+    # Quality round. Each flag is off for a hand-built ``GridConfig`` and on in ``load_config``.
+    # P1: a refusal anchors a VIOLATED grid verdict only when it is about the object the tester acted on, or about
+    # a sibling whose owner copy states the same protection (same owner, same access-field values, not public);
+    # otherwise the case is SUSPECTED (``ANCHOR_OBJECT_MISMATCH``).
+    fp_anchor_same_object: bool = False
+    # 404 rule: a not-found answer counts as a refusal in the passive object-exposure oracle and in anchor seeking
+    # only when the object's existence is shown close by (another actor's 2xx read of the same path within
+    # ``NOT_FOUND_PROOF_WINDOW`` requests, with no delete of it in between).
+    fp_not_found_needs_existence: bool = False
+    # Stage object identity: the cross-parent swap compares values only (never the child id echoed as a JSON key)
+    # and skips a child id seeded under several parents (a per-parent key, not an object); the FK-injection parent
+    # fallback matches a referenced id only in collections whose name fits the field.
+    fp_stage_object_identity: bool = False
+    # Side-effect safeguards. A singleton or global configuration operation (state-changing, no object id in the
+    # path, not a create, named or tagged config/settings/admin/system/permissions/default) is never sent.
+    safe_global_config: bool = False
+    # A destructive association control (DELETE of a membership or link) runs only on a parent created for the
+    # cell, and only after the experiment itself has (re)created the link it removes.
+    safe_dedicated_fixtures: bool = False
+    # Graceful deadline: at ``soft_deadline_fraction`` of the scan time no new grid case is scheduled, and the
+    # post-grid stages (anchor seeking, re-adjudication, global oracles, reporting) run on what was collected.
+    # A hard deadline in any stage still writes (partial) artefacts instead of discarding the run.
+    graceful_deadline: bool = False
+    soft_deadline_fraction: float = 0.88
 
 
 @dataclass(frozen=True)
@@ -333,12 +357,19 @@ def load_config(
             deep_action_bodies=False,
             owner_filters=True,
             reference_creates=True,
-            fp_ids_by_collection=False,
-            fp_noauth_same_query=False,
-            fp_noauth_observed_refusal=False,
+            # The chosen false-positive set: M1, M2, M3, M5 on; M4 and M6 off (switch with ``dataclasses.replace``).
+            fp_ids_by_collection=True,
+            fp_noauth_same_query=True,
+            fp_noauth_observed_refusal=True,
             fp_default_security_prior=False,
-            fp_skip_public_objects=False,
+            fp_skip_public_objects=True,
             fp_cross_route_reads_suspected=False,
+            fp_anchor_same_object=True,
+            fp_not_found_needs_existence=True,
+            fp_stage_object_identity=True,
+            safe_global_config=True,
+            safe_dedicated_fixtures=True,
+            graceful_deadline=True,
         ),
         state_reset=raw.get("state_reset"),
     )

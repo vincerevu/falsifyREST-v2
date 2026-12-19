@@ -124,7 +124,7 @@ class ReadCells(CellExecutorBase):
             )
         matched_op = self.openapi.match_path("GET", path)
         op_key = matched_op.key if matched_op else f"GET {path}"
-        return self._read_measurement(
+        measured = self._read_measurement(
             cell,
             actor_name=actor_name,
             outcome=outcome,
@@ -133,6 +133,7 @@ class ReadCells(CellExecutorBase):
             query=query,
             is_listing_channel=is_listing_channel,
         )
+        return self._with_read_object(measured, target_resource, outcome)
 
     def _read_measurement(
         self,

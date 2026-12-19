@@ -12,6 +12,16 @@ the evidence its guard changes, using the tool's own functions of this worktree:
   M4  NOAUTH ``spec_security_default`` from ``OpenAPISpec.default_security_keys`` on the run's spec.
   M5  an object-exposure case is dropped when the owner's logged copy of the refused object ``marks_public``.
   M6  ``downgrade_cross_route_reads`` (reference only).
+  Q-final  the quality-round default set that can be replayed from the logs: M1 + M3 + M5, plus
+      P1   ``anchor_on_treated_object``: a VIOLATED write/delete/action grid case whose treatment ran on fresh fixtures
+           gets the fixtures (the owner's "before" read just ahead of each logged treatment of the same operation
+           and tester) and the case object (seed, owner's last 2xx read) with ``access_signature``; read-route
+           anchors are about the case object.
+      NF   the 404 rule: an object-exposure refusal answered 404/410 counts only when ``not_found_existence_proven``.
+      SID  stage object identity: a swap case on a per-parent key (``per_parent_keys``) or whose logged bodies share
+           no value (``obs_shares_values``) is dropped; an FK case resolved by the id-only fallback (no collection
+           with the field's stem) whose anchor collection does not fit the field (``stems_related``) is dropped.
+      M2 and the side-effect safeguards change requests and need a live run.
   B-F206 / B-F900  EvoMaster-style rules over ``requests.jsonl`` (see ``f206_cases`` / ``f900_cases``).
 
 Output mirrors the run layout: ``<out>/<variant>/<run-tag>/<lab>/rep1/artifacts/results.json``, with a credential-free
@@ -37,7 +47,12 @@ sys.path.insert(0, str(WT / "src"))
 import yaml  # noqa: E402
 
 import falsifyrest  # noqa: E402
-from falsifyrest.global_oracles.object_exposure import ObjectExposureEvent, marks_public  # noqa: E402
+from falsifyrest.global_oracles.object_exposure import (  # noqa: E402  # noqa: E402
+    MIN_REFUSALS,
+    ObjectExposureEvent,
+    marks_public,
+    not_found_existence_proven,
+)
 from falsifyrest.global_oracles.role_lattice import RoleAnomaly  # noqa: E402
 from falsifyrest.global_oracles.subject_exposure import SubjectExposureEvent  # noqa: E402
 from falsifyrest.grid.axes import Action, ActorSlot, Cell, CellOutcome, StateChange  # noqa: E402
@@ -45,8 +60,10 @@ from falsifyrest.grid.hypotheses import IntentHypothesis  # noqa: E402
 from falsifyrest.grid.primitives_support import CellMeasurement  # noqa: E402
 from falsifyrest.grid.resolver_support import GridEvidence  # noqa: E402
 from falsifyrest.grounding.routes import extract_items, extract_resource_id  # noqa: E402
-from falsifyrest.grounding.seed_pool import SeedPool  # noqa: E402
+from falsifyrest.grounding.seed_pool import SeedPool, normalize_stem  # noqa: E402
 from falsifyrest.stages import zero_param as zp  # noqa: E402
+from falsifyrest.stages.cross_parent import obs_shares_values, per_parent_keys  # noqa: E402
+from falsifyrest.stages.fk_injection import stems_related  # noqa: E402
 from falsifyrest.substrate.models import (  # noqa: E402
     Actor,
     Anchor,
@@ -54,6 +71,7 @@ from falsifyrest.substrate.models import (  # noqa: E402
     Probe,
     Resource,
     ScopeEvidenceSource,
+    access_signature,
     is_soft_error_obs,
 )
 from falsifyrest.substrate.openapi import load_openapi  # noqa: E402
@@ -80,10 +98,12 @@ VARIANTS: dict[str, frozenset[str]] = {
     "M1+M3+M5": frozenset({"M1", "M3", "M5"}),
     "M1+M4+M5": frozenset({"M1", "M4", "M5"}),
     "M6-ref": frozenset({"M6"}),
+    "Q-final": frozenset({"M1", "M3", "M5", "P1", "NF", "SID"}),
 }
 BASELINES = ("B-F206", "B-F900", "B-F206+F900")
 WRITE_VERBS = ("DELETE", "PUT", "PATCH")
 RESP_CAP = 2000  # pipeline._write_request_log keeps the first 2000 characters of a body
+WRITE_ONLY: set[str] | None = None
 
 
 # ---------------------------------------------------------------- inputs (credential-free)
@@ -456,6 +476,193 @@ def f206_expressible(case: dict) -> bool:
     return False
 
 
+# ---------------------------------------------------------------- Q-final: P1, NF, SID
+
+
+_BEFORE_IDS = ("exp:w_before:", "exp:d_before:", "exp:pa_before:")
+_SEED_ANCHOR_SOURCES = {"SERVER_REFUSAL", "LISTING_EXCLUSION", "CROSS_CHANNEL_DENIAL"}
+
+
+def _parsed(row: dict) -> Any:
+    body, _ = repair_json(row.get("resp") or "")
+    return body
+
+
+def _typed_copies(body: Any, stem: str, rid: str, depth: int = 0) -> list[dict]:
+    """Dicts with primary id ``rid`` held under a key whose stem fits ``stem`` (``recipe``, ``recipe_data``)."""
+    out: list[dict] = []
+    if depth > 8:
+        return out
+    if isinstance(body, dict):
+        for k, v in body.items():
+            key_stem = normalize_stem(re.sub(r"(?i)[_-]?data$", "", str(k)))
+            if isinstance(v, dict) and str(v.get("id")) == rid and stems_related(key_stem, stem):
+                out.append(v)
+            if isinstance(v, (dict, list)):
+                out.extend(_typed_copies(v, stem, rid, depth + 1))
+    elif isinstance(body, list):
+        for v in body:
+            out.extend(_typed_copies(v, stem, rid, depth + 1))
+    return out
+
+
+class QInputs:
+    """Per-lab indexes for the Q-final guards, built once from ``requests.jsonl`` and ``seeds.json``."""
+
+    def __init__(self, rows: list[dict], seeds: list[dict]) -> None:
+        self.rows = rows
+        self.seeds = seeds
+        self.treated: dict[tuple[str, str], list[tuple[str, str, Any]]] = defaultdict(list)
+        for i, r in enumerate(rows):
+            st = r.get("status") or 0
+            if r["method"].upper() == "GET" or not str(r.get("tag") or "").startswith("cell:") or not 200 <= st < 300:
+                continue
+            for j in range(i - 1, max(-1, i - 4), -1):
+                b = rows[j]
+                if b["method"].upper() == "GET" and str(b.get("id", "")).startswith(_BEFORE_IDS):
+                    self.treated[(r.get("op") or "", r["actor"])].append((b["actor"], b["path"], b))
+                    break
+        self.owner_reads: dict[tuple[str, str], dict] = {}
+        for r in rows:
+            if r["method"].upper() == "GET" and 200 <= (r.get("status") or 0) < 300:
+                self.owner_reads[(r["actor"], r["path"])] = r
+        self.resources = [
+            Resource(resource_id=str(s["resource_id"]), owner=s.get("owner") or "", operation_path=s["operation_path"],
+                     item_path=s["item_path"], collection_path=s.get("collection_path"), parent_id=s.get("parent_id"),
+                     parent_path=s.get("parent_path"))
+            for s in seeds
+        ]
+        self.keyed = per_parent_keys(self.resources)
+        self.seed_stems = {normalize_stem(r.collection_path) for r in self.resources if r.collection_path}
+        self._ledger: list[Observation] | None = None
+        self.rows_by_id: dict[str, list[dict]] = defaultdict(list)
+        for r in rows:
+            if str(r.get("id", "")).startswith("swap_"):
+                self.rows_by_id[r["id"]].append(r)
+
+    def ledger(self) -> list[Observation]:
+        if self._ledger is None:
+            out = []
+            for r in self.rows:
+                body: Any = None
+                if r["method"].upper() == "GET" and 200 <= (r.get("status") or 0) < 300:
+                    body = _parsed(r)
+                out.append(_obs(r, body))
+            self._ledger = out
+        return self._ledger
+
+    def owner_copy(self, seed: Resource) -> dict[str, Any] | None:
+        """The owner's copy of the case object: its last 2xx item read, with the access fields the owner's own
+        listing shows for it where the logged item body was cut before them (the live control read is whole)."""
+        merged: dict[str, Any] = {}
+        for r in self.rows:
+            if r["actor"] != seed.owner or r["method"].upper() != "GET" or not 200 <= (r.get("status") or 0) < 300:
+                continue
+            if seed.collection_path and r["path"] == seed.collection_path:
+                for item in extract_items(_parsed(r)) or ():
+                    if isinstance(item, dict) and str(extract_resource_id(item)) == seed.resource_id:
+                        merged.update(item)
+        row = self.owner_reads.get((seed.owner, seed.item_path))
+        body = _parsed(row) if row is not None else None
+        if isinstance(body, dict):
+            merged.update(body)
+        if not set(access_signature(merged)) and seed.collection_path:
+            # Still no access field: the copies of the object other responses embed under a key naming its type.
+            stem = normalize_stem(seed.collection_path)
+            for r in self.rows:
+                if r["method"].upper() == "GET" and 200 <= (r.get("status") or 0) < 300 and seed.resource_id in (
+                    r.get("resp") or ""
+                ):
+                    for copy in _typed_copies(_parsed(r), stem, seed.resource_id):
+                        merged.update({k: v for k, v in copy.items() if k not in merged or merged[k] is None})
+        return merged or None
+
+    def seed_for(self, case: dict) -> Resource | None:
+        path = case["operation"].partition(" ")[2]
+        for res in self.resources:
+            tpl = res.operation_path.rstrip("/")
+            if res.resource_id == str(case.get("resource_id")) and res.owner == case.get("owner") and (
+                path.rstrip("/") == tpl or path.startswith(tpl + "/")
+            ):
+                return res
+        return None
+
+
+def p1_evidence(case: dict, q: QInputs, actors: dict[str, Actor], allow_owner_field: bool) -> GridEvidence | None:
+    """The grid evidence of ``case`` with the objects P1 compares, or None when the log does not show them."""
+    m = case["measurements"]
+    if m.get("action") not in ("WRITE", "DELETE"):
+        return None
+    seed = q.seed_for(case)
+    treated = [(p, b) for o, p, b in q.treated.get((case["operation"], case["tester"]), []) if o == case.get("owner")]
+    if seed is None or not treated or any(p == seed.item_path for p, _ in treated):
+        return None
+    ev = grid_evidence(case, actors, allow_owner_field)
+    ev.resource = dataclasses.replace(seed, body=q.owner_copy(seed))
+    access = {p: access_signature(_parsed(b), seed.owner) for p, b in treated}
+    primary = dataclasses.replace(ev.measurements[0], instances=tuple(dict.fromkeys(p for p, _ in treated)),
+                                  instance_access=access)
+    extra = []
+    for a in ev.anchors:
+        if (a.source is not None and a.source.value in _SEED_ANCHOR_SOURCES
+                and a.operation.upper().startswith("GET ")):
+            extra.append(CellMeasurement(Cell(ActorSlot.TESTER, "BY_ID", StateChange.DEFAULT, Action.READ),
+                                         a.actor, CellOutcome.WITHHELD, anchor=a, statuses=a.statuses,
+                                         instances=(seed.item_path,)))
+    ev.measurements = [primary, *ev.measurements[1:], *extra]
+    return ev
+
+
+def nf_drops_object_case(case: dict, q: QInputs) -> bool | None:
+    """The 404 rule on one object-exposure case: True when fewer than ``MIN_REFUSALS`` refusals survive."""
+    anchor = (case.get("anchors") or [{}])[0]
+    if not any(s in (404, 410) for s in anchor.get("statuses") or ()):
+        return None
+    item, tester = case["measurements"]["refused_item"], case["tester"]
+    ledger = q.ledger()
+    kept = 0
+    for i, r in enumerate(q.rows):
+        if r["actor"] != tester or r["method"].upper() != "GET" or r["path"] != item:
+            continue
+        st = r.get("status")
+        if st in (404, 410):
+            kept += int(not_found_existence_proven(ledger, i))
+        elif st in (401, 403) or ledger[i].is_refusal:
+            kept += 1
+    return kept < MIN_REFUSALS
+
+
+def sid_drops_swap(case: dict, q: QInputs) -> bool | None:
+    parts = case["case_id"].rsplit(":", 2)
+    child, tester = parts[-2], parts[-1]
+    path = case["operation"].partition(" ")[2]
+    if (path.rstrip("/"), child) in q.keyed:
+        return True
+    def body(rid: str) -> Any:
+        rows = [r for r in q.rows_by_id.get(rid, []) if r.get("op") == case["operation"]]
+        return _parsed(rows[-1]) if rows else None
+    ctrl = body(f"swap_ctrl:{case.get('owner')}:{child}")
+    t1, t2 = body(f"swap_t1:{tester}:{child}"), body(f"swap_t2:{tester}:{child}")
+    if any(b is None or isinstance(b, str) for b in (ctrl, t1, t2)):
+        return None
+    return not (obs_shares_values(ctrl, t1, anchor_id=child) and obs_shares_values(ctrl, t2, anchor_id=child))
+
+
+def sid_drops_fk(case: dict, q: QInputs) -> bool | None:
+    field = case["measurements"].get("fk_field")
+    anchor = (case.get("anchors") or [{}])[0]
+    if not field or not anchor.get("operation"):
+        return None
+    stem = normalize_stem(str(field))
+    if stem in q.seed_stems:
+        return False  # resolved by its own stem, not by the id-only fallback
+    anchor_col = anchor["operation"].partition(" ")[2].rstrip("/")
+    own_col = re.sub(r"/\{[^}]*\}$", "", case["operation"].partition(" ")[2].rstrip("/"))
+    if anchor_col == own_col:
+        return False  # a reference to the referencing collection itself (``parentId``)
+    return not stems_related(stem, normalize_stem(anchor_col))
+
+
 # ---------------------------------------------------------------- per lab
 
 
@@ -489,6 +696,9 @@ def run_lab(run: str, lab: str, out: Path) -> dict[str, Any] | None:
         if r.get("tag") in ("function_probe", "anon_probe"):
             rows_by_path[r["path"]].append(r)
     pool, pool_stats = rebuild_pool(rows)
+    seeds_rows = json.loads((inp["art"] / "seeds.json").read_text(encoding="utf-8"))
+    q = QInputs(rows, seeds_rows)
+    q_stats: Counter = Counter()
     spec = load_openapi(inp["spec_path"], trust_security=inp["spec_trusted"]) if inp["spec_path"] else None
     default_keys = spec.default_security_keys() if spec is not None else frozenset()
     observations = [_obs(r) for r in rows if r["method"].upper() == "GET" and r.get("status") in (401, 403)]
@@ -541,25 +751,48 @@ def run_lab(run: str, lab: str, out: Path) -> dict[str, Any] | None:
                 cur = to_dict(c, res) if signature(res) != signature(c) or "M3" in guards else c
             if kind == "object" and "M5" in guards and public_info[c["case_id"]]["public"]:
                 continue  # the oracle makes no event for a public object
+            if "NF" in guards and kind == "object" and c.get("verdict") == "VIOLATED":
+                drop = nf_drops_object_case(c, q)
+                q_stats[f"nf_object_{drop}"] += variant == "Q-final"
+                if drop:
+                    continue
+            if "SID" in guards and c.get("verdict") == "VIOLATED" and kind in ("swap", "fk"):
+                drop = sid_drops_swap(c, q) if kind == "swap" else sid_drops_fk(c, q)
+                q_stats[f"sid_{kind}_{drop}"] += variant == "Q-final"
+                if drop:
+                    continue  # the stage makes no case
+            if "P1" in guards and kind == "grid" and cur.get("verdict") == "VIOLATED":
+                ev = p1_evidence(cur, q, actors, inp["allow_owner_field"])
+                q_stats[f"p1_checked_{ev is not None}"] += variant == "Q-final"
+                if ev is not None:
+                    res = adj.adjudicate_grid_evidence(ev)
+                    if signature(res) != signature(cur):
+                        cur = to_dict(cur, res)
+            if "NF" in guards and kind == "grid" and cur.get("verdict") == "VIOLATED" and variant == "Q-final":
+                q_stats["nf_grid_404_anchor"] += any(
+                    s in (404, 410) for a in cur.get("anchors") or () for s in a.get("statuses") or ())
             if "M6" in guards and cur.get("verdict") == "VIOLATED":
                 res = replay(cur, actors, inp["allow_owner_field"])
                 if res is not None and adj.is_cross_route_read(res):
                     cur = to_dict(cur, adj.downgrade_cross_route_reads([res])[0])
             new_cases.append(cur)
             kept.append(i)
-        write_lab(out, variant, run, lab, inp, new_cases)
+        if WRITE_ONLY is None or variant in WRITE_ONLY:
+            write_lab(out, variant, run, lab, inp, new_cases)
         per_variant[variant] = new_cases
         index[variant] = kept
 
     f206, f900 = f206_cases(rows), f900_cases(rows, actors)
     for name, extra in (("B-F206", f206), ("B-F900", f900), ("B-F206+F900", f206 + f900)):
-        write_lab(out, name, run, lab, inp, extra)
+        if WRITE_ONLY is None or name in WRITE_ONLY:
+            write_lab(out, name, run, lab, inp, extra)
         per_variant[name] = extra
 
     for info in noauth_info.values():
         info.pop("_refusal", None)
     return {"inp": inp, "variants": per_variant, "index": index, "mismatches": mismatches, "noauth": noauth_info,
             "object_public": public_info, "default_security_ops": len(default_keys), "pool": pool_stats,
+            "q_final": dict(q_stats),
             "spec_ops": len(spec.operations) if spec is not None else None, "requests": len(rows)}
 
 
@@ -612,7 +845,10 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--runs", default="dev9,r5,r6")
     ap.add_argument("--metrics", type=Path)
+    ap.add_argument("--write-variants", default="", help="comma list; only these variants are written (all computed)")
     a = ap.parse_args()
+    global WRITE_ONLY
+    WRITE_ONLY = set(a.write_variants.split(",")) if a.write_variants else None
     for bad in (RUNS_ROOT / "pipefix", RUNS_ROOT / "v4-heldout-r5", RUNS_ROOT / "v4-heldout-r6"):
         assert not a.out.resolve().is_relative_to(bad.resolve()), "never write into a run folder"
     report: dict[str, Any] = {"code": str(WT), "variants": list(VARIANTS) + list(BASELINES), "runs": {}}
@@ -630,6 +866,7 @@ def main() -> None:
                 "commit": r["inp"]["commit"], "cases": len(r["inp"]["results"]), "requests": r["requests"],
                 "replay_mismatches": r["mismatches"], "noauth": r["noauth"], "object_public": r["object_public"],
                 "default_security_ops": r["default_security_ops"], "spec_ops": r["spec_ops"], "pool": r["pool"],
+                "q_final_inputs": r["q_final"],
                 "metrics": m,
             }
             print(f"[ok] {run} {lab}: cases={len(r['inp']['results'])} mismatches={len(r['mismatches'])} "

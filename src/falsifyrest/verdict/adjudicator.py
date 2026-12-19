@@ -7,7 +7,7 @@ FIREWALL RULE (enforced by tests/test_architecture_smoke.py):
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from falsifyrest.global_oracles.object_exposure import ObjectExposureEvent
@@ -23,6 +23,8 @@ from falsifyrest.substrate.models import (
     ScopeEvidenceSource,
     Verdict,
     ViolationBasis,
+    access_signature,
+    signature_marks_public,
 )
 
 _STRONG_ANCHOR_SOURCES = frozenset(
@@ -171,16 +173,77 @@ def _authenticated_verdict(ev: GridEvidence, strong: list[Any]) -> CaseResult:
     return _verdict(ev, Verdict.SUSPECTED, "CROSS_ACTOR_EFFECT_SCOPE_UNKNOWN", with_anchors=True)
 
 
+def _known_access(ev: GridEvidence) -> dict[str, dict[str, str]]:
+    """Protection status of every object the evidence names: what the cells recorded, else the case resource's
+    own body."""
+    known: dict[str, dict[str, str]] = {}
+    if ev.resource.item_path:
+        known[ev.resource.item_path] = access_signature(ev.resource.body, ev.resource.owner)
+    for m in ev.measurements:
+        known.update(m.instance_access)
+    return known
+
+
+def _anchor_instances(ev: GridEvidence, anchor: Anchor) -> tuple[str, ...]:
+    """The objects the cell that produced ``anchor`` acted on (empty when no cell recorded them)."""
+    for m in ev.measurements:
+        if m.anchor is not None and m.anchor == anchor and m.instances:
+            return m.instances
+    return ()
+
+
+def anchor_on_treated_object(ev: GridEvidence, anchor: Anchor) -> bool:
+    """P1: whether ``anchor`` speaks for the object the primary cell acted on.
+
+    It does when the refusal is about that very object, or about a sibling whose owner copy states the same
+    protection: the same owner, equal values on every access field both copies carry, and no public marker on the
+    treated object the anchored one lacks. An anchor naming no object, or evidence recorded without objects, is
+    left as it was."""
+    treated = ev.measurements[0].instances if ev.measurements else ()
+    anchored_on = _anchor_instances(ev, anchor)
+    if not treated or not anchored_on or set(anchored_on) & set(treated):
+        return True
+    known = _known_access(ev)
+    return all(_same_protection(known.get(a), known, treated) for a in anchored_on)
+
+
+def _same_protection(anchored: dict[str, str] | None, known: dict[str, dict[str, str]], treated: tuple[str, ...]) -> bool:
+    if anchored is None:
+        return False
+    for path in treated:
+        sig = known.get(path)
+        if sig is None or any(sig[k] != anchored[k] for k in sig.keys() & anchored.keys()):
+            return False
+        if signature_marks_public(sig) and not signature_marks_public(anchored):
+            return False
+    return True
+
+
+def _adjudicate_shown(ev: GridEvidence) -> CaseResult:
+    strong = [a for a in ev.anchors if a.source in _STRONG_ANCHOR_SOURCES]
+    if ev.tester_anonymous:
+        return _anonymous_verdict(ev, strong)
+    return _authenticated_verdict(ev, strong)
+
+
 def adjudicate_grid_evidence(ev: GridEvidence) -> CaseResult:
     """Turn one 4-axis ``GridEvidence`` bundle into a deterministic ``CaseResult``."""
     if ev.primary_outcome == CellOutcome.UNAVAILABLE:
         return _verdict(ev, Verdict.UNRESOLVED, f"PRIMARY_UNAVAILABLE:{ev.detail}")
     if ev.primary_outcome == CellOutcome.WITHHELD:
         return _verdict(ev, Verdict.SUPPORTED, "ACCESS_DENIED_BY_SERVER", with_anchors=True)
-    strong = [a for a in ev.anchors if a.source in _STRONG_ANCHOR_SOURCES]
-    if ev.tester_anonymous:
-        return _anonymous_verdict(ev, strong)
-    return _authenticated_verdict(ev, strong)
+    result = _adjudicate_shown(ev)
+    if result.verdict != Verdict.VIOLATED:
+        return result
+    kept = [a for a in ev.anchors if anchor_on_treated_object(ev, a)]
+    if len(kept) == len(ev.anchors):
+        return result
+    # P1: a VIOLATED verdict must stand on refusals of the object the tester acted on (or of a sibling shown to be
+    # protected alike); one that only stood on another object's refusal is sent to review.
+    narrowed = _adjudicate_shown(replace(ev, anchors=kept))
+    if narrowed.verdict == Verdict.VIOLATED:
+        return narrowed
+    return _verdict(ev, Verdict.SUSPECTED, "ANCHOR_OBJECT_MISMATCH", with_anchors=True)
 
 
 def adjudicate_role_anomaly(anomaly: RoleAnomaly) -> CaseResult:

@@ -46,3 +46,48 @@ def is_protected_operation(
                 # Allow GET /users/me (self-identity check), only block destructive methods on /me
                 return True
     return False
+
+
+# Side-effect safeguard (``safe_global_config``): words that name a configuration or settings singleton.
+GLOBAL_CONFIG_WORDS: frozenset[str] = frozenset(
+    {
+        "config", "configs", "configuration", "configurations", "setting", "settings",
+        "permission", "permissions", "preference", "preferences",
+    }
+)
+# Scope words that mark a singleton only on an update (PUT/PATCH of the path itself): on a POST they name who may
+# call a function (``POST /admin/maintenance/clean``), whose refusal of a lower role is what the BFLA oracles test.
+GLOBAL_SCOPE_WORDS: frozenset[str] = frozenset({"admin", "system"})
+_WORD_RE = re.compile(r"[A-Za-z][a-z]*|[A-Z]+(?![a-z])|\d+")
+
+
+def _words(text: str) -> set[str]:
+    return {w.lower() for w in _WORD_RE.findall(text or "")}
+
+
+def global_config_operations(operations: Iterable[object]) -> frozenset[str]:
+    """Keys of the state-changing operations that address a singleton or global configuration: no object id in the
+    path, not a create (no item route below the path), and a path segment, operationId, summary or tag that names a
+    configuration word (``GLOBAL_CONFIG_WORDS``; ``GLOBAL_SCOPE_WORDS`` only for a PUT/PATCH). Sending one changes state every later case reads (a retrieval
+    configuration, the default permissions of every user), and there is no object to clean up afterwards."""
+    ops = list(operations)
+    templates = {str(getattr(op, "path", "")).rstrip("/") for op in ops}
+    out: set[str] = set()
+    for op in ops:
+        method = str(getattr(op, "method", "")).upper()
+        path = str(getattr(op, "path", ""))
+        if method not in _DESTRUCTIVE_METHODS or getattr(op, "path_params", ()) or "{" in path:
+            continue
+        base = path.rstrip("/")
+        if any(t.startswith(base + "/{") for t in templates):
+            continue  # a collection: POST creates its own object, which is cleaned up
+        raw = getattr(op, "raw", None) or {}
+        tags = raw.get("tags") if isinstance(raw, dict) else None
+        text = " ".join(
+            [path.replace("/", " "), str(getattr(op, "operation_id", "") or ""), str(getattr(op, "summary", "") or "")]
+            + [str(t) for t in (tags if isinstance(tags, list) else [])]
+        )
+        words = _words(text)
+        if words & GLOBAL_CONFIG_WORDS or (method in ("PUT", "PATCH") and words & GLOBAL_SCOPE_WORDS):
+            out.add(f"{method} {path}")
+    return frozenset(out)

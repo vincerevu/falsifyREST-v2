@@ -69,6 +69,53 @@ def extract_collection_list(body_json: Any) -> list[Any] | None:
     return None
 
 
+# Body fields through which a server states who may see an object (compared lower-cased without separators).
+ACCESS_FLAG_KEYS: frozenset[str] = frozenset(
+    {
+        "public", "ispublic", "publiclyvisible", "publiclyaccessible", "publicaccess",
+        "private", "isprivate", "shared", "isshared",
+    }
+)
+ACCESS_LEVEL_KEYS: frozenset[str] = frozenset(
+    {"visibility", "privacy", "accesslevel", "access", "accesscontrol", "sharing", "audience"}
+)
+OWNER_SIGNATURE_KEY = "__owner__"
+
+
+def _norm_access_key(key: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(key).lower())
+
+
+def access_signature(body: Any, owner: str | None = None) -> dict[str, str]:
+    """The protection status an owner's copy of an object states: its owner and the values of its top-level access
+    fields (``private``, ``is_public``, ``visibility``, ...), as comparable strings. Two copies with equal values on
+    every key both carry state the same protection; a key only one of them carries says nothing."""
+    sig: dict[str, str] = {}
+    obj = unwrap_object(body)
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            name = _norm_access_key(k)
+            if name in ACCESS_FLAG_KEYS or name in ACCESS_LEVEL_KEYS:
+                if isinstance(v, (dict, list)):
+                    continue
+                sig[name] = str(v).strip().lower()
+    if owner:
+        sig[OWNER_SIGNATURE_KEY] = owner
+    return sig
+
+
+def signature_marks_public(sig: dict[str, str]) -> bool:
+    """True when an access signature states the object is visible to everyone."""
+    for k, v in sig.items():
+        if k in ("private", "isprivate") and v == "false":
+            continue
+        if k in ACCESS_FLAG_KEYS and k not in ("private", "isprivate", "shared", "isshared") and v == "true":
+            return True
+        if k in ACCESS_LEVEL_KEYS and v == "public":
+            return True
+    return False
+
+
 def is_soft_error_body(body_json: Any) -> bool:
     """Return True if a JSON object explicitly signals an application-level error envelope."""
     if not isinstance(body_json, dict):

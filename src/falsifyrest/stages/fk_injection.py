@@ -73,6 +73,14 @@ def collect_tenant_exclusive_ids(
     return {rid: next(iter(tenants)) for rid, tenants in id_tenants.items() if len(tenants) == 1}
 
 
+def stems_related(field_stem: str, collection_stem: str) -> bool:
+    """A field stem names a collection when one stem ends with the other (``normalize_stem`` drops separators:
+    ``listitem`` names ``shoppinglistitem``; ``ownerteam`` names ``team``). Stems under three letters name nothing."""
+    if len(field_stem) < 3 or len(collection_stem) < 3:
+        return False
+    return collection_stem.endswith(field_stem) or field_stem.endswith(collection_stem)
+
+
 def resolve_fk_parent_resources(
     *,
     col_path: str,
@@ -81,8 +89,14 @@ def resolve_fk_parent_resources(
     pool: SeedPool,
     fixtures: FixtureManager,
     tenant_exclusive: dict[str, str] | None = None,
+    typed_fallback: bool = False,
 ) -> list[Resource]:
-    """Resolve up to 3 distinct-owner/tenant parent ``Resource`` seeds referenced by ``fk_field``."""
+    """Resolve up to 3 distinct-owner/tenant parent ``Resource`` seeds referenced by ``fk_field``.
+
+    With ``typed_fallback`` (``fp_stage_object_identity``) the data-driven fallback matches the observed id only in a
+    collection whose stem fits the field's (``list_item`` -> ``/shopping-list-item/``) or in the referencing collection
+    itself (a ``parentId`` of the same type): an id alone names a record of any type, and the first seed sharing it
+    is usually of another type."""
     parent_cols: list[str] = []
     for ppath in fixtures._param_producers.get((op_key, fk_field), ()):
         norm = ppath.rstrip("/") or "/"
@@ -98,7 +112,23 @@ def resolve_fk_parent_resources(
         # Data-driven fallback: match an observed nested FK value in col_path to an existing harvested resource.
         sample_fk = pool.nested_field_id(col_path, fk_field)
         if sample_fk:
-            matched_res = pool.find(sample_fk)
+            matched_res = (
+                next(
+                    (
+                        r
+                        for r in pool.all_resources()
+                        if r.resource_id == sample_fk
+                        and r.collection_path
+                        and (
+                            stems_related(stem, normalize_stem(r.collection_path))
+                            or (r.collection_path.rstrip("/") or "/") == (col_path.rstrip("/") or "/")
+                        )
+                    ),
+                    None,
+                )
+                if typed_fallback
+                else pool.find(sample_fk)
+            )
             if matched_res is not None and matched_res.collection_path:
                 parent_cols.append(matched_res.collection_path.rstrip("/") or "/")
 
@@ -202,6 +232,7 @@ def stage_fk_injection(
     verified_identities: dict[str, Any],
     cases: list[CaseResult],
     deep: bool = False,
+    typed_fallback: bool = False,
 ) -> None:
     """Stage 3 Pass 3: Refusal-anchored Cross-Scope Foreign-Key Injection on POST / PATCH / PUT.
 
@@ -264,7 +295,7 @@ def stage_fk_injection(
         for tgt in nested_fk_targets(post_op, fixtures._param_producers, known_stems):
             for parent in resolve_fk_parent_resources(
                 col_path=col_norm, op_key=post_op.key, fk_field=tgt.path[-1], pool=pool, fixtures=fixtures,
-                tenant_exclusive=tenant_exclusive,
+                tenant_exclusive=tenant_exclusive, typed_fallback=typed_fallback,
             ):
                 ref = pool.reference_id(parent.resource_id)
                 if id_shaped(ref, tgt.leaf_schema):
@@ -337,6 +368,7 @@ def stage_fk_injection(
                 pool=pool,
                 fixtures=fixtures,
                 tenant_exclusive=tenant_exclusive,
+                typed_fallback=typed_fallback,
             )
             if not parents:
                 continue

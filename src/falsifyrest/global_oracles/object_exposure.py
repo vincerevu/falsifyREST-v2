@@ -27,6 +27,9 @@ MIN_REFUSALS = 2
 MIN_EXPOSURES = 2
 MIN_SHARED_VALUES = 2
 MIN_VALUE_LENGTH = 8
+# 404 rule: a not-found answer is a refusal only when another actor read the same path (2xx) within this many
+# ledger entries of it, with no successful delete of the path in between: the object existed when it was refused.
+NOT_FOUND_PROOF_WINDOW = 20
 _ISO_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
 
 
@@ -125,10 +128,44 @@ def _opened_elsewhere(open_paths: dict[tuple[str, str], set[str]], obs: Observat
     return bool(paths - {obs.probe.path})
 
 
+def _concrete(path: str) -> str:
+    return path.split("?", 1)[0]
+
+
+def not_found_existence_proven(
+    observations: list[Observation], index: int, *, window: int = NOT_FOUND_PROOF_WINDOW
+) -> bool:
+    """Whether the object behind the not-found answer ``observations[index]`` is shown to exist at that time: another
+    actor read the same path with a clean 2xx within ``window`` ledger entries, and nothing deleted it in between.
+    Any other answer is returned as proven (the rule is about 404/410 only)."""
+    obs = observations[index]
+    if obs.status_code not in (404, 410):
+        return True
+    path = _concrete(obs.probe.path)
+    lo, hi = max(0, index - window), min(len(observations), index + window + 1)
+    for j in range(lo, hi):
+        o = observations[j]
+        if j == index or o.probe.actor == obs.probe.actor or _concrete(o.probe.path) != path:
+            continue
+        if o.probe.method.upper() != "GET" or not _is_readable_json(o):
+            continue
+        a, b = sorted((j, index))
+        deleted = any(
+            observations[k].probe.method.upper() == "DELETE"
+            and _concrete(observations[k].probe.path) == path
+            and observations[k].is_2xx
+            for k in range(a + 1, b)
+        )
+        if not deleted:
+            return True
+    return False
+
+
 def _refusals_and_owner_bodies(
     observations: list[Observation],
     seeds_by_path: dict[str, Resource],
     actors: dict[str, Actor],
+    not_found_proof: bool = False,
 ) -> tuple[dict[tuple[str, str], list[int]], dict[str, Any]]:
     refusals: dict[tuple[str, str], list[int]] = defaultdict(list)
     owner_bodies: dict[str, Any] = {}
@@ -138,7 +175,7 @@ def _refusals_and_owner_bodies(
     for o in observations:
         if o.operation_key and o.probe.method.upper() == "GET" and _is_readable_json(o):
             open_paths[(o.probe.actor, o.operation_key)].add(o.probe.path)
-    for obs in observations:
+    for index, obs in enumerate(observations):
         if obs.probe.method.upper() != "GET":
             continue
         res = seeds_by_path.get(obs.probe.path)
@@ -153,6 +190,7 @@ def _refusals_and_owner_bodies(
             and obs.status_code is not None
             and not _is_admin(actor)
             and _opened_elsewhere(open_paths, obs)
+            and (not not_found_proof or not_found_existence_proven(observations, index))
         ):
             refusals[(obs.probe.actor, res.item_path)].append(obs.status_code)
     return refusals, owner_bodies
@@ -164,14 +202,17 @@ def analyze_object_exposure(
     actors: dict[str, Actor],
     seeds: list[Resource],
     skip_public: bool = False,
+    not_found_proof: bool = False,
 ) -> list[ObjectExposureEvent]:
     """Find objects refused by id to a tester but returned to that tester by another read operation.
 
     With ``skip_public`` (M5), an object whose owner copy marks it public is no target: a refusal on one route of
     an object the server itself calls public speaks for that route's scope, not for the object.
+
+    With ``not_found_proof`` (404 rule), a 404/410 counts as a refusal only when ``not_found_existence_proven``.
     """
     seeds_by_path = {r.item_path: r for r in seeds if r.owner in actors}
-    refusals, owner_bodies = _refusals_and_owner_bodies(observations, seeds_by_path, actors)
+    refusals, owner_bodies = _refusals_and_owner_bodies(observations, seeds_by_path, actors, not_found_proof)
     targets: dict[str, list[tuple[Resource, set[str], tuple[int, ...]]]] = defaultdict(list)
     for (tester, item_path), statuses in refusals.items():
         if skip_public and marks_public(owner_bodies.get(item_path)):

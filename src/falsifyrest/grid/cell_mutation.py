@@ -59,14 +59,14 @@ class MutationCells(ReadCells):
         )
         op_key = f"{method} {resource.operation_path}"
         if outcome.reproduced_effect:
-            return CellMeasurement(
+            return self._with_objects(CellMeasurement(
                 cell,
                 actor_name,
                 CellOutcome.SHOWN,
                 statuses=outcome.treatment_statuses,
                 detail="WRITE_REPRODUCED",
                 evidence_tags=outcome.evidence_tags,
-            )
+            ), outcome)
         if outcome.reproduced_denial:
             anchor = Anchor(
                 kind="SERVER_REFUSAL",
@@ -76,7 +76,7 @@ class MutationCells(ReadCells):
                 statuses=outcome.treatment_statuses,
                 detail="Write denied repeatedly",
             )
-            return CellMeasurement(cell, actor_name, CellOutcome.WITHHELD, anchor=anchor, statuses=outcome.treatment_statuses, detail="WRITE_DENIED")
+            return self._with_objects(CellMeasurement(cell, actor_name, CellOutcome.WITHHELD, anchor=anchor, statuses=outcome.treatment_statuses, detail="WRITE_DENIED"), outcome)
         return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
 
     def _execute_delete(self, cell: Cell, *, resource: Resource, actor_name: str) -> CellMeasurement:
@@ -95,14 +95,14 @@ class MutationCells(ReadCells):
         )
         op_key = f"DELETE {resource.operation_path}"
         if outcome.reproduced_effect:
-            return CellMeasurement(
+            return self._with_objects(CellMeasurement(
                 cell,
                 actor_name,
                 CellOutcome.SHOWN,
                 statuses=outcome.treatment_statuses,
                 detail="DELETE_REPRODUCED",
                 evidence_tags=outcome.evidence_tags,
-            )
+            ), outcome)
         if outcome.reproduced_denial:
             anchor = Anchor(
                 kind="SERVER_REFUSAL",
@@ -112,7 +112,7 @@ class MutationCells(ReadCells):
                 statuses=outcome.treatment_statuses,
                 detail="Delete denied repeatedly",
             )
-            return CellMeasurement(cell, actor_name, CellOutcome.WITHHELD, anchor=anchor, statuses=outcome.treatment_statuses, detail="DELETE_DENIED")
+            return self._with_objects(CellMeasurement(cell, actor_name, CellOutcome.WITHHELD, anchor=anchor, statuses=outcome.treatment_statuses, detail="DELETE_DENIED"), outcome)
         return CellMeasurement(cell, actor_name, CellOutcome.UNAVAILABLE, statuses=outcome.treatment_statuses, detail=outcome.reason)
 
     def _execute_access_field_state(self, cell: Cell, *, resource: Resource, actor_name: str) -> CellMeasurement:
