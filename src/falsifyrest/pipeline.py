@@ -11,6 +11,7 @@ Stages:
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,11 @@ class ScanSummary:
     seed_count: int
     stopped_early: str | None = None
 
+
+
+def declared_channel_key(channel: Any) -> tuple[str, str]:
+    """Hashable identity of a declared channel; query values may be lists or dicts (e.g. from LLM proposals)."""
+    return channel.path_template, json.dumps(channel.query, sort_keys=True, default=str)
 
 def _write_seed_inventory(output_dir: Path, pool: SeedPool) -> Path:
     """Persist where each seed came from (ids, owners, paths; never bodies) for coverage diagnosis."""
@@ -237,10 +243,10 @@ def run_scan(
                 channel_discovery_on = True
                 discovery = ChannelDiscoveryContext(ledger=client.ledger, pool=pool, openapi=openapi)
                 found = declared_channels_from_providers(discovery, only=("object_fingerprint",))
-                known = {(d.path_template, tuple(sorted(d.query.items()))) for d in declared_channels}
+                known = {declared_channel_key(d) for d in declared_channels}
                 declared_channels = [
                     *declared_channels,
-                    *(d for d in found if (d.path_template, tuple(sorted(d.query.items()))) not in known),
+                    *(d for d in found if declared_channel_key(d) not in known),
                 ]
                 channel_report = discovery.report or channel_report
 
