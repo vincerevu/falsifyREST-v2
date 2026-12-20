@@ -41,11 +41,13 @@ def stage_global_oracles(
 
     if config.global_oracles.subject_exposure:
         id_values = {name: ident.unique_values for name, ident in verified_identities.items()}
+        verified_principals = {name: ident.principal for name, ident in verified_identities.items() if ident.principal}
         for event in analyze_subject_exposure(
             observations=client.ledger,
             actors=client.actors,
             identity_values=id_values,
             server_roles=server_roles,
+            verified_principals=verified_principals,
         ):
             cases.append(adjudicate_subject_exposure(event))
 

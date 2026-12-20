@@ -328,13 +328,18 @@ def probe_zero_param_functions(
             and not priors.is_self_identity_path(op.path)
             and not AUTH_FLOW_PATH_RE.search(op.path)
         ]
+        # Probe collection-paired POSTs first, then standalone action POSTs (capped for budget hygiene).
+        paired_posts, standalone_posts = [], []
         for post_op in zero_posts:
-            if is_soft_capped(client.deadline, fraction=0.32):
-                break
             p_norm = post_op.path.rstrip("/")
             parent_norm = "/" + "/".join(p_norm.strip("/").split("/")[:-1]) if "/" in p_norm.strip("/") else ""
-            if p_norm not in zero_get_paths and parent_norm not in zero_get_paths:
-                continue
+            if p_norm in zero_get_paths or parent_norm in zero_get_paths:
+                paired_posts.append(post_op)
+            elif post_op.request_schema:
+                standalone_posts.append(post_op)
+        for post_op in [*paired_posts, *standalone_posts[:25]]:
+            if is_soft_capped(client.deadline, fraction=0.32):
+                break
             for actor_name in auth_actor_names:
                 if not client.budget.can_afford(2) or is_soft_capped(client.deadline, fraction=0.32):
                     break

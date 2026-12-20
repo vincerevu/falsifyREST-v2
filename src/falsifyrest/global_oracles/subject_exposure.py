@@ -100,11 +100,13 @@ def analyze_subject_exposure(
     actors: dict[str, Actor],
     identity_values: dict[str, frozenset[str]] | None = None,
     server_roles: dict[str, str] | None = None,
+    verified_principals: dict[str, str] | None = None,
     min_exposures: int = 2,
 ) -> list[SubjectExposureEvent]:
     """Detect sensitive subject-scoped values leaking to other actors with anti-FP guards."""
     id_vals = identity_values or {}
     roles_map = server_roles or {}
+    principals_map = verified_principals or {}
     # 1. Values ever exposed to anonymous are public -> never subject-private.
     public_values: set[str] = set()
     for obs in observations:
@@ -165,8 +167,9 @@ def analyze_subject_exposure(
     withheld: dict[tuple[str, str], set[str]] = defaultdict(set)
     # Track exposures: exposures[(op_key, tester, subject, fname, val)] -> list[Observation]
     exposures: dict[tuple[str, str, str, str, str], list[Observation]] = defaultdict(list)
-    # Track refusals on the source target for optional field-level refusal anchoring
+    # Track refusals on the source target for optional field-level refusal anchoring (GET only).
     refusals_on_source: dict[tuple[str, str], list[int]] = defaultdict(list)
+    get_2xx_on_source: set[tuple[str, str]] = set()
     # Track per-operation authenticated refusals and 2xx actors for empirical RBAC/ACL gating
     op_auth_refused: dict[str, set[str]] = defaultdict(set)
     op_auth_2xx: dict[str, set[str]] = defaultdict(set)
@@ -175,20 +178,26 @@ def analyze_subject_exposure(
         actor = obs.probe.actor
         if actor not in actors or actors[actor].anonymous:
             continue
-        op_key = obs.operation_key or f"{obs.probe.method.upper()} {obs.probe.path.split('?', 1)[0]}"
+        method = obs.probe.method.upper()
+        op_key = obs.operation_key or f"{method} {obs.probe.path.split('?', 1)[0]}"
         target = obs.probe.path.split("?", 1)[0]
 
         if obs.is_refusal and obs.status_code is not None:
-            refusals_on_source[(actor, f"GET {target}")].append(obs.status_code)
+            if method == "GET":
+                refusals_on_source[(actor, f"GET {target}")].append(obs.status_code)
             op_auth_refused[op_key].add(actor)
             continue
 
         if not obs.is_2xx or not obs.is_json or obs.is_html or obs.probe.tag in ("identity", "cleanup"):
             continue
+        if method == "GET":
+            get_2xx_on_source.add((actor, f"GET {target}"))
         op_auth_2xx[op_key].add(actor)
         dumped = json.dumps(obs.body_json, ensure_ascii=False)
         for val, (subj, fname, source_target) in subject_of.items():
             if actor == subj:
+                continue
+            if principals_map.get(actor) and principals_map.get(actor) == principals_map.get(subj):
                 continue
             if val in actor_sent[actor]:
                 continue
@@ -214,7 +223,7 @@ def analyze_subject_exposure(
 
         _, _, source_target = subject_of[val]
         ref_statuses = tuple(refusals_on_source.get((tester, source_target), ()))
-        refusal_anchored = len(ref_statuses) >= 2
+        refusal_anchored = len(ref_statuses) >= 2 and (tester, source_target) not in get_2xx_on_source
 
         # Administrative RBAC guard: an admin/super/root/host actor reading user/account metadata
         # (or an admin's creator/author email appearing on an authorized resource) without a server
