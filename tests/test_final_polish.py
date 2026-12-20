@@ -10,7 +10,6 @@ import httpx
 
 from falsifyrest.config import (
     BudgetConfig,
-    GlobalOraclesConfig,
     GridConfig,
     PriorsConfig,
     RunConfig,
@@ -410,7 +409,6 @@ def test_owner_field_mismatch_opt_in_tier_and_same_tenant_guard(tmp_path: Path) 
             ),
             budget=BudgetConfig(max_requests=100, timeout_seconds=60.0),
             grid=GridConfig(allow_non_refusal_owner_field=allow_owner_field),
-            global_oracles=GlobalOraclesConfig(role_lattice=False, subject_exposure=False),
             priors=PriorsConfig(enable_name_priors=True),
         )
         return run_scan(cfg, transport=httpx.MockTransport(handler))

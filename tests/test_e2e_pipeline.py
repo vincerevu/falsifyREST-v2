@@ -10,7 +10,6 @@ from typer.testing import CliRunner
 from falsifyrest.cli import app as cli_app
 from falsifyrest.config import (
     BudgetConfig,
-    GlobalOraclesConfig,
     GridConfig,
     LLMConfig,
     PriorsConfig,
@@ -43,12 +42,9 @@ def _make_config(tmp_path: Path) -> RunConfig:
         actors=actors,
         budget=BudgetConfig(max_requests=1000, timeout_seconds=120.0),
         grid=GridConfig(
-            enable_write_delete=True,
-            enable_state_axis=True,
             enable_lifecycle_revoke=True,
             max_cells_per_case=8,
         ),
-        global_oracles=GlobalOraclesConfig(role_lattice=True, subject_exposure=True),
         priors=PriorsConfig(enable_name_priors=True),
         safety=SafetyConfig(protected_operations=("POST /api/auth/logout",)),
     )

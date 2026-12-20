@@ -141,13 +141,11 @@ class GridResolver:
         executor: CellExecutor,
         actors: dict[str, Actor],
         max_cells_per_case: int = 12,
-        enable_state_axis: bool = True,
         allow_non_refusal_owner_field: bool = False,
     ) -> None:
         self.executor = executor
         self.actors = actors
         self.max_cells_per_case = max_cells_per_case
-        self.enable_state_axis = enable_state_axis
         self.allow_non_refusal_owner_field = allow_non_refusal_owner_field
         # Reuse already-measured scope/refusal cells across identical (resource, tester, action-kind, auth-spec).
         self._scope_cache: dict[tuple[str, str, str, str, bool | None], _CachedScopeResolution] = {}
@@ -232,7 +230,6 @@ class GridResolver:
             available_slots=set(slots.keys()),
             action=action,
             declared_channels=declared_channels,
-            enable_state_axis=self.enable_state_axis,
             exclude_by_id_tester=True,
         )
         measured_cells: set[Cell] = {primary_cell}

@@ -226,7 +226,7 @@ def _build_stack(api: _GridMockAPI) -> tuple[HTTPClient, GridResolver]:
         identity=binder,
         disposable=True,
     )
-    resolver = GridResolver(executor=executor, actors=client.actors, max_cells_per_case=8, enable_state_axis=True)
+    resolver = GridResolver(executor=executor, actors=client.actors, max_cells_per_case=8)
     return client, resolver
 
 

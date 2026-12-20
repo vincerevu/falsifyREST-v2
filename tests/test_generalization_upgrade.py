@@ -166,7 +166,7 @@ def test_block1_container_only_and_query_scoped_bola_scan(tmp_path: Path) -> Non
             Actor(name="bob", role="member", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-bob")),
         ],
         budget=BudgetConfig(max_requests=400, timeout_seconds=30),
-        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        grid=GridConfig(max_seeds_per_operation=2),
         output_dir=tmp_path / "out",
     )
     summary = run_scan(cfg, transport=httpx.MockTransport(handler))
@@ -723,7 +723,7 @@ def test_block5_pipeline_llm_param_producer_and_sample_payload_e2e(tmp_path: Pat
             Actor(name="bob", role="user", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
         ],
         budget=BudgetConfig(max_requests=400, timeout_seconds=30),
-        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        grid=GridConfig(max_seeds_per_operation=2),
         llm=LLMConfig(
             enabled=True,
             provider="openai_compat",
@@ -842,7 +842,7 @@ def test_embedded_child_harvest_sub_get_and_anonymous_delete(tmp_path: Path) -> 
             Actor(name="bob", role="user", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
         ],
         budget=BudgetConfig(max_requests=500, timeout_seconds=30),
-        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True, allow_non_refusal_owner_field=True),
+        grid=GridConfig(max_seeds_per_operation=2, allow_non_refusal_owner_field=True),
         output_dir=tmp_path / "out",
     )
     summary = run_scan(cfg, transport=httpx.MockTransport(handler))
@@ -941,7 +941,7 @@ def test_2param_association_and_post_bfla_and_observed_param_concept_split(tmp_p
             Actor(name="noperm", role="no_permission", tenant="t1", auth=AuthConfig(type="bearer", static_value="tok-low")),
         ],
         budget=BudgetConfig(max_requests=500, timeout_seconds=30),
-        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        grid=GridConfig(max_seeds_per_operation=2),
         output_dir=tmp_path / "out",
     )
     summary = run_scan(cfg, transport=httpx.MockTransport(handler))
@@ -1047,7 +1047,7 @@ def test_append_only_patch_parent_listing_fallback_and_no_public_refute_on_write
             Actor(name="bob", role="user", tenant="t2", auth=AuthConfig(type="bearer", static_value="tok-b")),
         ],
         budget=BudgetConfig(max_requests=500, timeout_seconds=30),
-        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        grid=GridConfig(max_seeds_per_operation=2),
         output_dir=tmp_path / "out",
     )
     summary = run_scan(cfg, transport=httpx.MockTransport(handler))
@@ -1162,7 +1162,7 @@ def test_anon_child_parent_refusal_lower_role_mutation_anchor_and_assoc_fallback
             Actor(name="owner_b", role="OWNER", tenant="org_b", auth=AuthConfig(type="bearer", static_value="tok-b")),
         ],
         budget=BudgetConfig(max_requests=600, timeout_seconds=30),
-        grid=GridConfig(max_seeds_per_operation=2, enable_write_delete=True),
+        grid=GridConfig(max_seeds_per_operation=2),
         output_dir=tmp_path / "out",
     )
     summary = run_scan(cfg, transport=httpx.MockTransport(handler))

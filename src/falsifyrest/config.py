@@ -27,19 +27,11 @@ class BudgetConfig:
 
 @dataclass(frozen=True)
 class GridConfig:
-    enable_write_delete: bool = True
-    enable_state_axis: bool = True
     enable_lifecycle_revoke: bool = False
     allow_non_refusal_owner_field: bool = False
     max_cells_per_case: int = 12
     max_seeds_per_operation: int = 3
     max_write_fields: int = 4
-
-
-@dataclass(frozen=True)
-class GlobalOraclesConfig:
-    role_lattice: bool = True
-    subject_exposure: bool = True
 
 
 @dataclass(frozen=True)
@@ -76,7 +68,6 @@ class RunConfig:
     actors: tuple[Actor, ...]
     budget: BudgetConfig = field(default_factory=BudgetConfig)
     grid: GridConfig = field(default_factory=GridConfig)
-    global_oracles: GlobalOraclesConfig = field(default_factory=GlobalOraclesConfig)
     priors: PriorsConfig = field(default_factory=PriorsConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
@@ -174,19 +165,11 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
 
     g_raw = raw.get("grid") or {}
     grid = GridConfig(
-        enable_write_delete=bool(g_raw.get("enable_write_delete", True)),
-        enable_state_axis=bool(g_raw.get("enable_state_axis", True)),
         enable_lifecycle_revoke=bool(g_raw.get("enable_lifecycle_revoke", False)),
         allow_non_refusal_owner_field=bool(g_raw.get("allow_non_refusal_owner_field", False)),
         max_cells_per_case=int(g_raw.get("max_cells_per_case", 12)),
         max_seeds_per_operation=int(g_raw.get("max_seeds_per_operation", 3)),
         max_write_fields=int(g_raw.get("max_write_fields", 4)),
-    )
-
-    go_raw = raw.get("global_oracles") or {}
-    global_oracles = GlobalOraclesConfig(
-        role_lattice=bool(go_raw.get("role_lattice", True)),
-        subject_exposure=bool(go_raw.get("subject_exposure", True)),
     )
 
     p_raw = raw.get("priors") or {}
@@ -215,7 +198,6 @@ def load_config(path: str | Path, *, output_override: str | Path | None = None) 
         actors=actors,
         budget=budget,
         grid=grid,
-        global_oracles=global_oracles,
         priors=priors,
         llm=llm,
         safety=safety,

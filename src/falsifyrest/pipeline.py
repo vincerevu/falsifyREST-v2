@@ -622,7 +622,7 @@ def _stage_mutation_grid(
         post_actions = find_item_post_actions(openapi, resource.operation_path, priors=priors)
         assoc_pairs = find_association_pairs(openapi, resource.operation_path)
 
-        if has_anon and config.grid.enable_write_delete and del_op is not None:
+        if has_anon and del_op is not None:
             ad_key = ("DELETE_ANON", resource.operation_path, "anonymous")
             if ad_key not in tested_mutation_ops and budget.can_afford(15):
                 tested_mutation_ops.add(ad_key)
@@ -639,119 +639,118 @@ def _stage_mutation_grid(
             deadline.check()
             if _mutation_cap_reached():
                 return
-            if config.grid.enable_write_delete:
-                w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
-                if write_method and write_mutations and w_key not in tested_mutation_ops:
-                    tested_mutation_ops.add(w_key)
-                    patch_had_decisive = False
-                    patch_had_violated = False
-                    for idx, changes in enumerate(write_mutations):
-                        if not budget.can_afford(15):
-                            raise BudgetExhaustedError("Budget exhausted before WRITE case")
-                        field_tag = next(iter(changes.keys()), f"f{idx}")
+            w_key = ("WRITE", resource.operation_path, f"{resource.owner}->{tester.name}")
+            if write_method and write_mutations and w_key not in tested_mutation_ops:
+                tested_mutation_ops.add(w_key)
+                patch_had_decisive = False
+                patch_had_violated = False
+                for idx, changes in enumerate(write_mutations):
+                    if not budget.can_afford(15):
+                        raise BudgetExhaustedError("Budget exhausted before WRITE case")
+                    field_tag = next(iter(changes.keys()), f"f{idx}")
+                    for ev in resolver.resolve_case(
+                        resource=resource,
+                        tester_name=tester.name,
+                        action=Action.WRITE,
+                        spec_requires_auth=write_req_auth,
+                        declared_channels=declared_channels,
+                        write_changes=changes,
+                        write_method=write_method,
+                        case_suffix=field_tag if len(write_mutations) > 1 else "",
+                    ):
+                        cr = adjudicate_grid_evidence(ev)
+                        cases.append(cr)
+                        if cr.verdict in (Verdict.VIOLATED, Verdict.SUPPORTED):
+                            patch_had_decisive = True
+                        if cr.verdict == Verdict.VIOLATED:
+                            patch_had_violated = True
+                if write_method == "PATCH" and (not patch_had_decisive or patch_had_violated):
+                    put_method, put_mutations = executor.pick_write_mutations(resource, max_fields=1, methods=("PUT",))
+                    if put_method == "PUT" and put_mutations and budget.can_afford(15):
+                        put_op = openapi.match_path("PUT", resource.item_path)
+                        put_req_auth = put_op.requires_auth if put_op else req_auth
                         for ev in resolver.resolve_case(
                             resource=resource,
                             tester_name=tester.name,
                             action=Action.WRITE,
-                            spec_requires_auth=write_req_auth,
+                            spec_requires_auth=put_req_auth,
                             declared_channels=declared_channels,
-                            write_changes=changes,
-                            write_method=write_method,
-                            case_suffix=field_tag if len(write_mutations) > 1 else "",
+                            write_changes=put_mutations[0],
+                            write_method="PUT",
                         ):
-                            cr = adjudicate_grid_evidence(ev)
-                            cases.append(cr)
-                            if cr.verdict in (Verdict.VIOLATED, Verdict.SUPPORTED):
-                                patch_had_decisive = True
-                            if cr.verdict == Verdict.VIOLATED:
-                                patch_had_violated = True
-                    if write_method == "PATCH" and (not patch_had_decisive or patch_had_violated):
-                        put_method, put_mutations = executor.pick_write_mutations(resource, max_fields=1, methods=("PUT",))
-                        if put_method == "PUT" and put_mutations and budget.can_afford(15):
-                            put_op = openapi.match_path("PUT", resource.item_path)
-                            put_req_auth = put_op.requires_auth if put_op else req_auth
-                            for ev in resolver.resolve_case(
-                                resource=resource,
-                                tester_name=tester.name,
-                                action=Action.WRITE,
-                                spec_requires_auth=put_req_auth,
-                                declared_channels=declared_channels,
-                                write_changes=put_mutations[0],
-                                write_method="PUT",
-                            ):
-                                cases.append(adjudicate_grid_evidence(ev))
+                            cases.append(adjudicate_grid_evidence(ev))
 
-                d_key = ("DELETE", resource.operation_path, f"{resource.owner}->{tester.name}")
-                if d_key not in tested_mutation_ops and del_op is not None:
-                    if not budget.can_afford(15):
-                        raise BudgetExhaustedError("Budget exhausted before DELETE case")
-                    tested_mutation_ops.add(d_key)
-                    for ev in resolver.resolve_case(
-                        resource=resource,
-                        tester_name=tester.name,
-                        action=Action.DELETE,
-                        spec_requires_auth=del_req_auth,
-                        declared_channels=declared_channels,
-                    ):
-                        cases.append(adjudicate_grid_evidence(ev))
+            d_key = ("DELETE", resource.operation_path, f"{resource.owner}->{tester.name}")
+            if d_key not in tested_mutation_ops and del_op is not None:
+                if not budget.can_afford(15):
+                    raise BudgetExhaustedError("Budget exhausted before DELETE case")
+                tested_mutation_ops.add(d_key)
+                for ev in resolver.resolve_case(
+                    resource=resource,
+                    tester_name=tester.name,
+                    action=Action.DELETE,
+                    spec_requires_auth=del_req_auth,
+                    declared_channels=declared_channels,
+                ):
+                    cases.append(adjudicate_grid_evidence(ev))
 
-                for act_op in post_actions:
-                    p_key = (act_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
-                    if p_key in tested_mutation_ops:
+            for act_op in post_actions:
+                p_key = (act_op.key, resource.operation_path, f"{resource.owner}->{tester.name}")
+                if p_key in tested_mutation_ops:
+                    continue
+                if not budget.can_afford(15):
+                    raise BudgetExhaustedError("Budget exhausted before POST sub-action case")
+                tested_mutation_ops.add(p_key)
+                pa_ev = resolver.resolve_post_action_case(
+                    resource=resource,
+                    tester_name=tester.name,
+                    action_op=act_op,
+                    spec_requires_auth=act_op.requires_auth,
+                    declared_channels=declared_channels,
+                )
+                cases.append(adjudicate_grid_evidence(pa_ev))
+
+            for assoc_tpl, post_assoc, del_assoc in assoc_pairs:
+                tpl_parts = [p for p in assoc_tpl.strip("/").split("/") if p]
+                rel_seg = tpl_parts[-2]
+                ref_op = post_assoc or del_assoc
+                if ref_op is None or len(ref_op.path_params) < 2:
+                    continue
+                p1_name, p2_name = ref_op.path_params[0], ref_op.path_params[1]
+                child_ids = _resolve_assoc_child_ids(
+                    rel_seg,
+                    p2_name,
+                    pool=pool,
+                    identity=identity,
+                    actors=client.actors,
+                    owner=resource.owner,
+                    limit=2,
+                )
+                if not child_ids:
+                    continue
+                concrete_paths = [
+                    assoc_tpl.replace(f"{{{p1_name}}}", resource.resource_id).replace(f"{{{p2_name}}}", cid)
+                    for cid in child_ids
+                ]
+                for a_op in (post_assoc, del_assoc):
+                    if a_op is None:
                         continue
-                    if not budget.can_afford(15):
-                        raise BudgetExhaustedError("Budget exhausted before POST sub-action case")
-                    tested_mutation_ops.add(p_key)
-                    pa_ev = resolver.resolve_post_action_case(
-                        resource=resource,
+                    a_key = (a_op.key, resource.resource_id, tester.name)
+                    if a_key in tested_mutation_ops:
+                        continue
+                    if not budget.can_afford(12):
+                        raise BudgetExhaustedError("Budget exhausted before association case")
+                    tested_mutation_ops.add(a_key)
+                    a_ev = resolver.resolve_association_case(
+                        parent_resource=resource,
                         tester_name=tester.name,
-                        action_op=act_op,
-                        spec_requires_auth=act_op.requires_auth,
+                        assoc_op=a_op,
+                        assoc_path=concrete_paths[0],
+                        fallback_paths=tuple(concrete_paths[1:]),
+                        spec_requires_auth=a_op.requires_auth,
                         declared_channels=declared_channels,
                     )
-                    cases.append(adjudicate_grid_evidence(pa_ev))
-
-                for assoc_tpl, post_assoc, del_assoc in assoc_pairs:
-                    tpl_parts = [p for p in assoc_tpl.strip("/").split("/") if p]
-                    rel_seg = tpl_parts[-2]
-                    ref_op = post_assoc or del_assoc
-                    if ref_op is None or len(ref_op.path_params) < 2:
-                        continue
-                    p1_name, p2_name = ref_op.path_params[0], ref_op.path_params[1]
-                    child_ids = _resolve_assoc_child_ids(
-                        rel_seg,
-                        p2_name,
-                        pool=pool,
-                        identity=identity,
-                        actors=client.actors,
-                        owner=resource.owner,
-                        limit=2,
-                    )
-                    if not child_ids:
-                        continue
-                    concrete_paths = [
-                        assoc_tpl.replace(f"{{{p1_name}}}", resource.resource_id).replace(f"{{{p2_name}}}", cid)
-                        for cid in child_ids
-                    ]
-                    for a_op in (post_assoc, del_assoc):
-                        if a_op is None:
-                            continue
-                        a_key = (a_op.key, resource.resource_id, tester.name)
-                        if a_key in tested_mutation_ops:
-                            continue
-                        if not budget.can_afford(12):
-                            raise BudgetExhaustedError("Budget exhausted before association case")
-                        tested_mutation_ops.add(a_key)
-                        a_ev = resolver.resolve_association_case(
-                            parent_resource=resource,
-                            tester_name=tester.name,
-                            assoc_op=a_op,
-                            assoc_path=concrete_paths[0],
-                            fallback_paths=tuple(concrete_paths[1:]),
-                            spec_requires_auth=a_op.requires_auth,
-                            declared_channels=declared_channels,
-                        )
-                        cases.append(adjudicate_grid_evidence(a_ev))
+                    cases.append(adjudicate_grid_evidence(a_ev))
 
             lc_key = ("LIFECYCLE", resource.operation_path, f"{resource.owner}->{tester.name}")
             if (
@@ -1440,32 +1439,29 @@ def _stage_cross_parent_and_fk_read(
 
 def _stage_global_oracles(
     *,
-    config: RunConfig,
     client: HTTPClient,
     verified_identities: dict[str, Any],
     cases: list[CaseResult],
 ) -> None:
-    """Stage 4: Passive Role Lattice + Subject Exposure (0 extra HTTP requests)."""
+    """Stage 4: Passive Role Lattice + Subject Exposure (always enabled, 0 extra HTTP requests)."""
     server_roles = {
         name: ident.server_role for name, ident in verified_identities.items() if ident.server_role
     }
-    if config.global_oracles.role_lattice:
-        for anomaly in analyze_role_lattice(
-            observations=client.ledger,
-            actors=client.actors,
-            server_roles=server_roles,
-        ):
-            cases.append(adjudicate_role_anomaly(anomaly))
+    for anomaly in analyze_role_lattice(
+        observations=client.ledger,
+        actors=client.actors,
+        server_roles=server_roles,
+    ):
+        cases.append(adjudicate_role_anomaly(anomaly))
 
-    if config.global_oracles.subject_exposure:
-        id_values = {name: ident.unique_values for name, ident in verified_identities.items()}
-        for event in analyze_subject_exposure(
-            observations=client.ledger,
-            actors=client.actors,
-            identity_values=id_values,
-            server_roles=server_roles,
-        ):
-            cases.append(adjudicate_subject_exposure(event))
+    id_values = {name: ident.unique_values for name, ident in verified_identities.items()}
+    for event in analyze_subject_exposure(
+        observations=client.ledger,
+        actors=client.actors,
+        identity_values=id_values,
+        server_roles=server_roles,
+    ):
+        cases.append(adjudicate_subject_exposure(event))
 
 
 def run_scan(
@@ -1558,7 +1554,6 @@ def run_scan(
                 executor=executor,
                 actors=client.actors,
                 max_cells_per_case=config.grid.max_cells_per_case,
-                enable_state_axis=config.grid.enable_state_axis,
                 allow_non_refusal_owner_field=config.grid.allow_non_refusal_owner_field,
             )
             balanced_resources = _select_balanced_resources(
@@ -1591,7 +1586,7 @@ def run_scan(
                 pass1_time_cap=pass1_time_cap,
             )
             if config.target.disposable:
-                mutation_req_cap = int(budget.limit * 0.78) if config.grid.enable_write_delete else None
+                mutation_req_cap = int(budget.limit * 0.78)
                 _stage_mutation_grid(
                     config=config,
                     balanced_resources=balanced_resources,
@@ -1609,20 +1604,19 @@ def run_scan(
                     cases=cases,
                     mutation_request_cap=mutation_req_cap,
                 )
-                if config.grid.enable_write_delete:
-                    _stage_fk_injection(
-                        client=client,
-                        openapi=openapi,
-                        budget=budget,
-                        deadline=deadline,
-                        pool=pool,
-                        fixtures=fixtures,
-                        runner=runner,
-                        executor=executor,
-                        priors=priors,
-                        verified_identities=verified_identities,
-                        cases=cases,
-                    )
+                _stage_fk_injection(
+                    client=client,
+                    openapi=openapi,
+                    budget=budget,
+                    deadline=deadline,
+                    pool=pool,
+                    fixtures=fixtures,
+                    runner=runner,
+                    executor=executor,
+                    priors=priors,
+                    verified_identities=verified_identities,
+                    cases=cases,
+                )
             _stage_cross_parent_and_fk_read(
                 client=client,
                 openapi=openapi,
@@ -1642,7 +1636,6 @@ def run_scan(
                 fixtures.cleanup(tfx)
 
         _stage_global_oracles(
-            config=config,
             client=client,
             verified_identities=verified_identities,
             cases=cases,

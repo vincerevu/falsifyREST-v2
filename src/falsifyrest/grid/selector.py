@@ -20,7 +20,6 @@ def build_candidate_cells(
     available_slots: set[ActorSlot],
     action: Action = Action.READ,
     declared_channels: list[DeclaredChannel] | None = None,
-    enable_state_axis: bool = True,
     exclude_by_id_tester: bool = True,
 ) -> list[Cell]:
     """Generate the applicable grid cells for ``resource`` given available actors & channels."""
@@ -51,7 +50,7 @@ def build_candidate_cells(
             cell_action = action if ch == Channel.BY_ID.value else Action.READ
             cells.append(Cell(actor_slot=slot, channel=ch, state=StateChange.DEFAULT, action=cell_action))
 
-    if enable_state_axis and resource.collection_path:
+    if resource.collection_path:
         for slot in (ActorSlot.TESTER, ActorSlot.PEER, ActorSlot.OUTSIDER):
             if slot in available_slots:
                 cells.append(

@@ -18,7 +18,6 @@ import httpx
 
 from falsifyrest.config import (
     BudgetConfig,
-    GlobalOraclesConfig,
     GridConfig,
     PriorsConfig,
     RunConfig,
@@ -295,14 +294,11 @@ def test_realworld_quirks_balanced_coverage_non_enum_patch_delete_500_and_post_o
         ),
         budget=BudgetConfig(max_requests=1500, timeout_seconds=120.0),
         grid=GridConfig(
-            enable_write_delete=True,
-            enable_state_axis=True,
             enable_lifecycle_revoke=False,
             max_cells_per_case=8,
             max_seeds_per_operation=2,
             max_write_fields=3,
         ),
-        global_oracles=GlobalOraclesConfig(role_lattice=True, subject_exposure=True),
         priors=PriorsConfig(enable_name_priors=True),
     )
 
